@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "rootDir": ".",
+    "outDir": "build",
+    "tsBuildInfoFile": "build/tsconfig.tsbuildinfo"
+  },
+  "include": [
+    "apps/*/test/**/*.ts",
+    "packages/*/test/**/*.ts",
+    "examples/**/*.ts"
+  ],
+  "references": [
+    { "path": "./packages/hacore" }
+  ]
+}

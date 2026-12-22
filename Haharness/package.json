@@ -1,0 +1,22 @@
+{
+  "name": "haharness",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "npm run build && node --test \"build/**/test/*.test.js\"",
+    "demo": "npm run build && node build/examples/local-report/index.js",
+    "check": "npm test && npm run demo"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.30",
+    "typescript": "5.9.3"
+  }
+}
