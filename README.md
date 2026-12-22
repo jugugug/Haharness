@@ -2,7 +2,7 @@
 
 Haharness 让不同的 Agent 产品入口按需使用同一套能力。用户从对话开始，也可以在工作中调用文件处理、代码执行等能力。每个入口决定怎样组织工作、展示进度和让用户介入。
 
-首个可运行的部分是 [Hacore](Haharness/packages/hacore/README.md)。它把一组本地 TypeScript 实现连接起来。当前提供内核、验证程序和测试，尚未接入模型或产品界面。
+当前可以在终端使用 [Chat](Haharness/apps/chat/)。Chat 通过 [Hacore](Haharness/packages/hacore/README.md) 调用 [模型能力](Haharness/packages/model/README.md)，目前只接入 DeepSeek。应用在本地运行，模型推理需要联网。
 
 ## 在本地运行
 
@@ -11,10 +11,27 @@ Haharness 让不同的 Agent 产品入口按需使用同一套能力。用户从
 ```powershell
 cd Haharness
 npm.cmd ci
-npm.cmd run demo
 ```
 
-如果 npm 默认缓存目录不可写，可以使用 `npm.cmd ci --cache .npm-cache`。示例本身无需联网或配置密钥。
+如果 npm 默认缓存目录不可写，可以使用 `npm.cmd ci --cache .npm-cache`。
+
+### 使用 Chat
+
+在工程目录 `Haharness/` 下的 `.env` 中填写 `DEEPSEEK_API_KEY`。没有此文件时复制 [.env.example](Haharness/.env.example) 创建。已有同名环境变量时优先读取环境变量。不要提交密钥。
+
+```powershell
+# 一次问答，收到回复后退出
+npm.cmd run chat -- "用一句话介绍你自己"
+
+# 终端连续对话，输入 /exit 退出
+npm.cmd run chat
+```
+
+每次提问都会把本次会话的历史和当前问题发给 DeepSeek，按 API 用量计费。历史只保存在进程内，退出后清空。终端会显示回复、模型名和接口返回的总 token 数（如有）。遇到 HTTP 402 时，请检查 [DeepSeek 开放平台](https://platform.deepseek.com/) 的 API 余额。
+
+### 离线演示
+
+运行 `npm.cmd run demo`。本地报告示例和自动化测试不读取密钥、不调用真实模型。
 
 ```text
 简报 共 3 项检查
@@ -32,6 +49,8 @@ npm.cmd run demo
 | [agent/agent.md](agent/agent.md) | 开发与协作约定 |
 | [Haharness/](Haharness/) | 整个产品的 npm 工作区，所有命令在这里执行 |
 | [Haharness/docs/architecture.md](Haharness/docs/architecture.md) | 产品、能力包和内核的依赖关系 |
+| [Haharness/apps/chat/](Haharness/apps/chat/) | 命令行入口与会话历史 |
+| [Haharness/packages/model/](Haharness/packages/model/) | 文本生成契约与 DeepSeek 实现 |
 | [Haharness/packages/hacore/](Haharness/packages/hacore/) | 内核源码、接入规范、类型和运行测试 |
 | [Haharness/examples/local-report/](Haharness/examples/local-report/) | 本地组合与替换示例 |
 

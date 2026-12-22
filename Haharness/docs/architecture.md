@@ -1,6 +1,21 @@
 # Haharness 的工程边界
 
-整个产品共用一个 npm 工作区、一份锁文件和一套 TypeScript 基础配置。工作区发现 `apps/*` 和 `packages/*`。当前已有 `packages/hacore`，首个真实应用接入时再创建它的目录。
+整个产品共用一个 npm 工作区、一份锁文件和一套 TypeScript 基础配置。工作区发现 `apps/*` 和 `packages/*`。
+
+## Chat 怎样使用模型
+
+```text
+apps/chat 的入口读取本地配置
+  └─ core.register(generateText, createDeepSeek({ apiKey }))
+
+终端提问 → Chat 组装本轮消息 → core.run(generateText, { messages })
+  → packages/model 发起请求 → DeepSeek → 返回文本与用量
+  → Chat 追加成功轮次并输出回复
+```
+
+模型能力只处理当次输入。会话历史由 [Chat](../apps/chat/src/chat.ts) 管理，模型选择、请求格式与响应检查由 [DeepSeek 实现](../packages/model/src/deepseek.ts) 负责。其他产品入口可以调用同一契约并自行构造消息。Hacore 只看见契约和提供方。
+
+当前应用在本机运行。推理调用 DeepSeek 的远程 API，发送本次会话的角色与文本。密钥只用于请求认证，不放入消息或聊天历史。
 
 ## 谁决定用什么能力
 

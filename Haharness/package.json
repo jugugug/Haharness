@@ -11,6 +11,8 @@
   },
   "scripts": {
     "build": "tsc -b",
+    "prechat": "npm run build --silent",
+    "chat": "node apps/chat/dist/cli.js",
     "test": "npm run build && node --test \"build/**/test/*.test.js\"",
     "demo": "npm run build && node build/examples/local-report/index.js",
     "check": "npm test && npm run demo"

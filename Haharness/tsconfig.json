@@ -12,6 +12,8 @@
     "examples/**/*.ts"
   ],
   "references": [
-    { "path": "./packages/hacore" }
+    { "path": "./packages/hacore" },
+    { "path": "./packages/model" },
+    { "path": "./apps/chat" }
   ]
 }
