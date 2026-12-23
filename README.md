@@ -1,19 +1,22 @@
 # Haharness
 
-Haharness 让不同的 Agent 产品入口按需使用同一套能力。用户从对话开始，也可以在工作中调用文件处理、代码执行等能力。每个入口决定怎样组织工作、展示进度和让用户介入。
+[v0.0.1 发布说明](CHANGELOG.md#v001) · [Apache-2.0](LICENSE) · [开发指南](AGENTS.md)
+
+Haharness 是一个使用 TypeScript 构建的 Agent Harness。不同入口可以复用同一套能力，各自决定如何组织工作、展示进度和让用户介入。
 
 当前可以在终端使用 [Chat](Haharness/apps/chat/)。Chat 通过 [Hacore](Haharness/packages/hacore/README.md) 调用 [模型能力](Haharness/packages/model/README.md)，目前只接入 DeepSeek。应用在本地运行，模型推理需要联网。
 
 ## 在本地运行
 
-使用 Node.js 22.16 或更新版本和 npm。从本仓库根目录进入工程目录后运行以下命令。已安装依赖时可以跳过 `npm ci`。
+需要 Node.js 22.16 或更新版本和 npm。以下命令从仓库根目录开始。在 Windows PowerShell 中如果执行策略限制了 `npm`，可以使用 `npm.cmd`。
 
 ```powershell
 cd Haharness
-npm.cmd ci
+npm ci
+npm run check
 ```
 
-如果 npm 默认缓存目录不可写，可以使用 `npm.cmd ci --cache .npm-cache`。
+如果 npm 默认缓存目录不可写，可以使用 `npm ci --cache .npm-cache`。首次安装需要获取开发依赖。安装后，构建、测试与本地示例无需 API Key。
 
 ### 使用 Chat
 
@@ -21,17 +24,17 @@ npm.cmd ci
 
 ```powershell
 # 一次问答，收到回复后退出
-npm.cmd run chat -- "用一句话介绍你自己"
+npm run chat -- "用一句话介绍你自己"
 
 # 终端连续对话，输入 /exit 退出
-npm.cmd run chat
+npm run chat
 ```
 
 每次提问都会把本次会话的历史和当前问题发给 DeepSeek，按 API 用量计费。历史只保存在进程内，退出后清空。终端会显示回复、模型名和接口返回的总 token 数（如有）。遇到 HTTP 402 时，请检查 [DeepSeek 开放平台](https://platform.deepseek.com/) 的 API 余额。
 
 ### 离线演示
 
-运行 `npm.cmd run demo`。本地报告示例和自动化测试不读取密钥、不调用真实模型。
+运行 `npm run demo`。本地报告示例和自动化测试不读取密钥、不调用真实模型。
 
 ```text
 简报 共 3 项检查
