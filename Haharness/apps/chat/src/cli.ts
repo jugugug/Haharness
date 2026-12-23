@@ -1,21 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { parseEnv, stripVTControlCharacters } from 'node:util';
-import { createHacore } from '@haharness/hacore';
-import { createDeepSeek, generateText, ModelError } from '@haharness/model';
+import { stripVTControlCharacters } from 'node:util';
+import { ModelError } from '@haharness/model';
+import { createRuntime } from './runtime.js';
 import { createChat } from './chat.js';
 
-function readApiKey(): string {
-  if (process.env.DEEPSEEK_API_KEY) return process.env.DEEPSEEK_API_KEY;
-  const file = new URL('../../../.env', import.meta.url);
-  if (!existsSync(file)) return '';
-  return parseEnv(readFileSync(file, 'utf8')).DEEPSEEK_API_KEY ?? '';
-}
-
 async function main() {
-  const core = createHacore();
-  core.register(generateText, createDeepSeek({ apiKey: readApiKey() }));
-  const ask = createChat(core);
+  const ask = createChat(createRuntime());
 
   async function answer(question: string) {
     const { text, model, totalTokens } = await ask(question);

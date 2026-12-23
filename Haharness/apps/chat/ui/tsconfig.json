@@ -1,0 +1,15 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "outDir": "../dist/types",
+    "emitDeclarationOnly": true,
+    "tsBuildInfoFile": "../dist/ui.tsbuildinfo"
+  },
+  "references": [{ "path": ".." }],
+  "include": ["*.tsx", "*.ts"]
+}

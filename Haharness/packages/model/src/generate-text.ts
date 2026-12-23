@@ -7,6 +7,9 @@ export interface TextMessage {
 
 export interface GenerateTextInput {
   readonly messages: readonly TextMessage[];
+  /** 提供回调时按增量生成。最终结果仍包含完整文本和用量。 */
+  readonly onDelta?: (text: string) => void;
+  readonly signal?: AbortSignal;
 }
 
 export interface GeneratedText {

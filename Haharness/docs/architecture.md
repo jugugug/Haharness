@@ -5,15 +5,21 @@
 ## Chat 怎样使用模型
 
 ```text
-apps/chat 的入口读取本地配置
+apps/chat 的运行环境读取本地配置
   └─ core.register(generateText, createDeepSeek({ apiKey }))
 
-终端提问 → Chat 组装本轮消息 → core.run(generateText, { messages })
+提问 → Chat 组装本轮消息 → core.run(generateText, { messages, ...options })
   → packages/model 发起请求 → DeepSeek → 返回文本与用量
   → Chat 追加成功轮次并输出回复
 ```
 
 模型能力只处理当次输入。会话历史由 [Chat](../apps/chat/src/chat.ts) 管理，模型选择、请求格式与响应检查由 [DeepSeek 实现](../packages/model/src/deepseek.ts) 负责。其他产品入口可以调用同一契约并自行构造消息。Hacore 只看见契约和提供方。
+
+### 桌面对话
+
+Chat 有终端和桌面两种入口。两者复用 [运行环境](../apps/chat/src/runtime.ts)。Electron 主进程在首次提问时初始化模型，通过 [对话管理](../apps/chat/src/desktop/conversations.ts) 从 SQLite 取出本会话成功的轮次。主进程给每次请求分配一个可取消的信号，允许切换到不同会话。相同会话一次只生成一条回复。
+
+模型实现按 SSE 事件解码，不假设一个网络包恰好是一段文本。每个文本片段经回调和受限 IPC 送入 React 页面。最终结果只保存一次。渲染进程不持有密钥、网络请求权限或原始 IPC 对象。Markdown 禁止执行内嵌 HTML 和远程图片。
 
 当前应用在本机运行。推理调用 DeepSeek 的远程 API，发送本次会话的角色与文本。密钥只用于请求认证，不放入消息或聊天历史。
 

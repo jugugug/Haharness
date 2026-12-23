@@ -10,6 +10,7 @@
 | `npm run build` | 编译工作区、测试与示例，检查 TypeScript 类型 |
 | `npm test` | 构建并运行离线行为测试 |
 | `npm run check` | 构建、测试，再运行本地报告示例 |
+| `npm run test:desktop` | 构建并启动真实 Electron 测试窗口。需要图形环境，模型网络使用替身 |
 | `git diff --check`、`git diff --cached --check` | 分别检查工作区与暂存区的空白错误 |
 
 真实模型调用可能产生费用，只在任务需要时进行。区分模拟结果与真实结果。文档变更校验相对链接、命令和示例。不要把已有构建输出当成本次验证。
