@@ -4,9 +4,9 @@
 
 ## 版本与下一步
 
-- 公开仓库的默认分支 main 与带说明的标签 [v0.0.4](https://github.com/jugugug/Haharness/releases/tag/v0.0.4) 指向 e78fa2b，发布时已核对为最新 Release。该版本保留验收发现的问题。不要移动历史标签。此前公开标签为 v0.0.1。
-- P0、P1、P2 位于本地 dev/chat-continuity，尚未另发版本。启动仍只用 `npm run haharness`，不需常驻服务。界面大改、分组与项目空间、模型管理、Web 深挖、工具管理和 Dream 留待后续确认。
-- 下次接手先核对工作区。开发版用 [0011](../Haharness/docs/decisions/0011-continuity.md) 理解新增边界，[架构](../Haharness/docs/architecture.md) 定位代码。真实模型测试授权已用完，不得沿用。
+- v0.0.5 收录连续对话迭代。发布状态以 [Release](https://github.com/jugugug/Haharness/releases/tag/v0.0.5) 和同名标签为准。默认分支 main 展示最新发布，后续迭代另开开发分支。
+- [待办 CHAT-001](backlog.md) 跟踪隔轮图片追问。固定当前决定暂留 Chat，未来是否用于 Work 尚未决定。界面大改、分组与项目空间、模型管理、Web 深挖、工具管理和 Dream 留待确认。
+- 启动只用 `npm run haharness`。参阅 [0011](../Haharness/docs/decisions/0011-continuity.md) 和[架构](../Haharness/docs/architecture.md)。先前实测授权不得跨轮沿用。
 
 ## 代码路径
 
@@ -16,4 +16,4 @@
 
 ## 复验
 
-见 [连续对话验收](../Haharness/docs/evaluation.md#连续对话验收)。开发版 120 项离线测试及 Electron 测试通过。DeepSeek 进行了 100 次请求，包含基线与定向复测，最后一版仅实测遗忘。没有读取真实会话库。下一次行为改动优先重跑最终指令下的完整基线，并复查未明确说“会话”的作品检索和复杂决定。
+见[连续对话验收](../Haharness/docs/evaluation.md#连续对话验收)。最终指令已补测，行为基线 22/22、连续对话 5/5。额外图片对照暴露了现有评分未覆盖的情况。
