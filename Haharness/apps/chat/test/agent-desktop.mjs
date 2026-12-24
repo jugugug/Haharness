@@ -49,6 +49,12 @@ export async function checkAgent(page, app) {
       await api.ask(crypto.randomUUID(), { type: 'send', question: '测试花灯展台 · ' + name + '区，号码为 ' + (151 + i * 4) });
     }
   });
+  // 预置记录绕过 React 的运行入口。重新载入持久化的终态，避免把迟到事件当作新任务。
+  await page.reload();
+  await page.getByLabel('搜索对话').fill('测试花灯展台');
+  await page.locator('.hit').first().waitFor();
+  await page.getByLabel('搜索对话').clear();
+  await page.getByTitle('查看归档').click();
   const button = (name) => page.getByRole('button', { name, exact: true });
   const input = page.getByLabel('消息', { exact: true });
   const start = async (question) => {
@@ -57,6 +63,9 @@ export async function checkAgent(page, app) {
     await input.fill(question);
     await input.press('Enter');
   };
+  await start('即刻结束的请求');
+  await page.getByTitle('复制回复').waitFor();
+  assert.equal(await page.locator('.run-controls').count(), 0);
   await app.evaluate(() => { globalThis.stage = 'compare'; });
   await start('找出花灯展台的记录，核对前两条原文。');
   await page.getByText(/任务计划 · 0/).waitFor();

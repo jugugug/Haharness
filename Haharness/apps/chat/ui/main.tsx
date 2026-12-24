@@ -50,6 +50,17 @@ function App() {
   const [hidden, hide] = useState(() => localStorage.sidebarHidden === 'true');
   const [dark, setDark] = useState(() => localStorage.dark === 'true');
   const { drafts, patch, attach, storageError } = useDrafts();
+  const [extras, setExtras] = useState<Record<string, { run: string; text: string }>>({});
+  const extra = extras[id];
+  const editExtra = (value?: string) => {
+    const run = current?.messages.at(-1)?.run?.id;
+    setExtras((all) => {
+      const next = { ...all };
+      if (value === undefined || !run) delete next[id];
+      else next[id] = { run, text: value };
+      return next;
+    });
+  };
   const [queue, setQueue] = useState<Record<string, string>>({});
   const [exportStatus, exported] = useState('');
   const [editing, edit] = useState('');
@@ -62,6 +73,9 @@ function App() {
   const draft = drafts[id] ?? emptyDraft;
   const [webFor, enableWeb] = useState<string>();
   const web = webFor === id;
+  const decision = current?.messages.find((m) => m.decision);
+  const shared = current?.messages.flatMap((m, i) =>
+    current.messages[i + 1]?.detached ? [] : m.materials?.filter((p) => p.reusable) ?? []) ?? [];
   useEffect(() => { enableWeb(undefined); }, [id]);
 
   const change = (text: string) => patch(id, (d) => ({ ...d, text }));
@@ -102,7 +116,7 @@ function App() {
 
   async function deliver(destination: string, data: Draft, network: boolean) {
     patch(destination, () => emptyDraft);
-    const ok = await chat.run({ type: 'send', question: data.text.trim(), web: network,
+    const ok = await chat.run({ type: 'send', question: data.text.trim(), web: network, skipFiles: !!data.skipFiles,
       thinking: !!data.thinking, materials: payload(data).materials }, destination);
     if (!ok) patch(destination, (d) => d.text || d.parts.length ? d : data);
   }
@@ -137,6 +151,7 @@ function App() {
         await chat.remove(editing);
         patch(editing, () => emptyDraft);
         withdraw(editing);
+        setExtras((all) => { const next = { ...all }; delete next[editing]; return next; });
       } else {
         if (!title.trim()) return;
         await chat.rename(editing, title.trim(), { pinned: form.has('pinned'), archived: form.has('archived'),
@@ -178,7 +193,12 @@ function App() {
         <button className="icon" onClick={() => chat.setNotice('')} title="关闭"><X/></button>
       </div>}
       <section className={current ? 'chat' : 'chat start'}>
-        {current ? <Transcript key={id} thread={current} run={chat.run} detach={chat.detach} quote={(material) => {
+        {current && decision && <div className="column pinned-decision">
+          <button title={decision.decision} onClick={() => visit({ thread: id, message: decision.id })}>
+            <strong>当前决定</strong><span>{decision.decision}</span></button>
+          <button disabled={busy} onClick={() => void chat.annotate(decision.id, { type: 'decision', text: '' })}>取消固定</button>
+        </div>}
+        {current ? <Transcript annotate={chat.annotate} key={id} thread={current} run={chat.run} detach={chat.detach} quote={(material) => {
             if (queue[id] || draft.parts.length >= 6 || material.text.length > 12000)
               return chat.setNotice('请先撤回排队，或检查引用长度和附件数量。');
             const part = { ...material, key: crypto.randomUUID() };
@@ -186,8 +206,20 @@ function App() {
             input.current?.focus();
           }}/> :
           <h1 className="intro">Haharness</h1>}
-        {current && busy && <RunControls key={current.messages.at(-1)?.run?.id} thread={id} reply={current.messages.at(-1)!}/>}
-        <Composer input={input} empty={!current} draft={draft} change={change}
+        {current && busy && <RunControls key={current.messages.at(-1)?.run?.id} thread={id} reply={current.messages.at(-1)!}
+          extra={extra?.run === current.messages.at(-1)?.run?.id ? extra?.text : undefined} edit={editExtra}/>}
+        {current && extra?.text.trim() && (!busy || extra.run !== current.messages.at(-1)?.run?.id) &&
+          <div className="column run-controls"><div className="run-bar">
+            <span>原任务已结束，这条补充尚未发送</span>
+            <div className="run-buttons">
+              <button onClick={() => editExtra()}>放弃补充</button>
+              <button disabled={!!queue[id]} className="accept" onClick={() => {
+                change([draft.text, extra.text].filter(Boolean).join('\n')); editExtra();
+                input.current?.focus();
+              }}>加入草稿</button>
+            </div>
+          </div><small className="unsent-extra">{extra.text}</small></div>}
+        <Composer shared={shared.length} options={(options) => patch(id, (d) => ({ ...d, ...options }))} input={input} empty={!current} draft={draft} change={change}
           think={() => patch(id, (d) => ({ ...d, thinking: !d.thinking }))}
           last={current?.messages.at(-2)?.content ?? ''} queued={!!queue[id]} withdraw={() => withdraw(id)}
           enqueue={() => setQueue((all) => ({ ...all, [id]: current!.messages.at(-1)!.id }))}

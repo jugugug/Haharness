@@ -1,3 +1,4 @@
+import { attachments } from './attachments.js';
 import { Extracts } from './summary.js';
 import { noRetention } from './memory-tools.js';
 import { Execution } from './execution.js';
@@ -34,7 +35,9 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
     ? message('user', action.question, old.at(-1)?.id ?? null)
     : { ...old[index]! };
   if (action.type === 'send' && action.materials?.length) user.materials = action.materials;
+  if (action.type === 'send' && (action.skipFiles || action.web)) user.skipFiles = true;
   if (action.type === 'edit') {
+    delete user.decision;
     user.content = action.question;
     user.updated = Date.now();
   }
@@ -72,18 +75,28 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
   const earlier = old.slice(0, index);
   const history: TextMessage[] = [];
   const sources: Message[] = [];
+  const eligible: [Message, Message][] = [];
   for (let i = 0; i < earlier.length; i += 2) {
     const reply = earlier[i + 1]!;
     const q = earlier[i]!;
     if (reply.status !== 'complete' || reply.detached || !allowed(q, reply)) continue;
     if (reply.localOnly || q.materials?.some((m) => !m.message)) answer.localOnly = true;
     sources.push(reply.additions?.length ? { ...q, content: withAdditions(q.content, reply), updated: reply.updated } : q);
+    eligible.push([sources.at(-1)!, reply]);
     history.push({ role: 'user', content: withAdditions(q.content, reply) },
       { role: 'assistant', content: reply.content });
   }
   if (user.materials?.some((m) => !m.message)) answer.localOnly = true;
-  const images = user.materials?.flatMap((m) => m.imageUrl ? [m.imageUrl] : []) ?? [];
-  const current: TextMessage[] = [{ role: 'user', content: withAdditions(prompt(user), answer), ...(images.length && { images }) }];
+  const current: TextMessage[] = [];
+  let selected = user.materials ?? [];
+  function refresh(parts = selected) {
+    selected = parts;
+    const images = parts.flatMap((m) => m.imageUrl ? [m.imageUrl] : []);
+    current[0] = { role: 'user', content: withAdditions(prompt({ ...user, materials: parts }), answer),
+      ...(images.length && { images }) };
+  }
+  refresh();
+  const shelf = attachments(sources, earlier.at(-2)?.id, user, answer, refresh);
   if (prefix) current.push({ role: 'assistant', content: prefix },
     { role: 'user', content: '请从上面回答的中断处直接续写，不要重复已有内容或添加开场白。' });
   const auto = !index && !previous?.manualTitle && previous?.title === titleOf(old[0]?.content ?? '');
@@ -93,9 +106,9 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
   // 替换成功前保留原回答和后续消息，失败或退出时恢复，用户始终只有一条时间线。
   const rollback = action.type === 'regenerate' && prior?.status === 'complete' ? prior : undefined;
   const last = earlier.at(-1)?.context;
-  const factor = last?.actual && last.used && !earlier.at(-2)?.materials?.length
+  const factor = last?.actual && last.used && !earlier.at(-1)?.reused?.length && !earlier.at(-2)?.materials?.length
     ? Math.min(1.5, Math.max(0.75, last.factor * (0.7 + 0.3 * last.actual / last.used))) : last?.factor ?? 1;
-  return { thread, user, answer, sources, factor, rollback, history, current, prefix, discarded: old.slice(index + 2) };
+  return { thread, user, answer, sources, eligible, shelf, refresh, factor, rollback, history, current, prefix, discarded: old.slice(index + 2) };
 }
 
 // 模型可能重发整段、末行或较长的尾部。流式首包可能只包含重复片段的一部分。
@@ -164,6 +177,31 @@ export class Conversations {
     return sections.join('\n\n') + '\n';
   }
 
+  annotate(id: string, source: string, change: import('./protocol.js').Annotation) {
+    this.ensureIdle(id);
+    const thread = this.history.get(id);
+    const target = thread?.messages.find((m) => m.id === source);
+    if (!thread || !target) throw new Error('消息不可用');
+    const changed = [target];
+    if (change.type === 'reuse') {
+      const part = target.materials?.[change.index];
+      if (!Number.isSafeInteger(change.index) || !part || part.message || typeof change.enabled !== 'boolean')
+        throw new Error('资料不可用');
+      part.reusable = change.enabled;
+    } else if (change.type === 'decision') {
+      if (typeof change.text !== 'string' || change.text.length > 1200 ||
+          !target.content.includes(change.text) || target.status !== 'complete' || target.detached)
+        throw new Error('请选取原消息中连续的文字');
+      for (const message of thread.messages) if (message.decision) {
+        delete message.decision;
+        if (message !== target) changed.push(message);
+      }
+      if (change.text.trim()) target.decision = change.text.trim();
+    } else throw new Error('无效操作');
+    this.history.save(thread, changed);
+    return thread;
+  }
+
   detach(id: string, source: string, index: number) {
     this.ensureIdle(id);
     const thread = this.history.get(id);
@@ -175,6 +213,7 @@ export class Conversations {
     user.updated = thread.updated = Date.now();
     // 旧回复可能已复述附件。保留可见记录，但从此不回放该段派生历史。
     const changed = thread.messages.slice(start);
+    for (const m of changed) delete m.decision;
     for (const m of changed) if (m.role === 'assistant') {
       m.detached = true;
       delete m.context;
@@ -206,8 +245,8 @@ export class Conversations {
     const state = this.notebook();
     const excluded = this.history.notebook.excluded();
     const allowed = (q: Message, a: Message) => !excluded.has(q.id) && !excluded.has(a.id) &&
-      (state.history || !a.references?.length) && (state.enabled || !a.usedNotes?.length);
-    const { thread, user, answer, sources, factor, rollback, history, current, prefix, discarded } =
+      (state.history || !a.references?.some((r) => r.thread !== id)) && (state.enabled || !a.usedNotes?.length);
+    const { thread, user, answer, sources, eligible, shelf, refresh, factor, rollback, history, current, prefix, discarded } =
       prepare(previous, id, action, allowed);
     this.history.save(thread, [user, answer], rollback ? [] : discarded, rollback);
     const controller = new AbortController();
@@ -234,21 +273,22 @@ export class Conversations {
     };
     const execution = new Execution(answer, publish, () => {
       if (answer.additions?.some(noRetention)) answer.privateTurn = true;
-      current[0] = { ...current[0]!, content: withAdditions(prompt(user), answer) };
+      refresh();
       answer.content = prefix;
+      delete answer.thinkingConfirmed;
       pending = prefix ? '' : undefined;
     });
     this.active.set(id, { execution, controller, flush });
     try {
       start(thread);
       const core = this.runtime();
-      const files = user.materials?.some((m) => !m.message);
+      const files = answer.reused?.length || user.materials?.some((m) => !m.message);
       const network = action.type === 'send' && !!action.web && !files;
       const writable = action.type === 'send' || action.type === 'edit';
-      const tools = chatTools(this.history, id, user, answer, network, writable && !files, execution);
-      const background = () => chatBackground(tools.snapshot(), answer,
+      const tools = chatTools(this.history, id, user, answer, network, writable && !files, execution, eligible, shelf.tools);
+      const background = () => ({ fallback: shelf.fallback, ...chatBackground(tools.snapshot(), answer,
         !!tools.catalog.get('memory.save'), !!tools.catalog.get('memory.forget'), network, sources,
-        (source) => this.extracts.read(source), factor);
+        (source) => this.extracts.read(source), factor, eligible) });
       const reply = await generateReply(core, history, current, {
         signal,
         onDelta: (text) => {
@@ -267,7 +307,7 @@ export class Conversations {
         },
       }, background, {
         thinking: !!answer.thinking, catalog: tools.catalog,
-        onState: execution.state, onRequest: execution.request, checkpoint: execution.checkpoint, revision: execution.revision,
+        onState: execution.state, onRequest: execution.request, checkpoint: execution.checkpoint, revision: execution.revision, revisionSignal: execution.revisionSignal,
         onThinking() {
           if (!signal.aborted && !answer.thinkingConfirmed) {
             answer.thinkingConfirmed = true;

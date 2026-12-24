@@ -147,3 +147,59 @@ test('分组估算经校准后再计图片，拒绝无效成本和必要内容�
   assert.throws(() => build({ ...input, capacity: 80 }), /预算/);
   assert.throws(() => build({ ...input, sections: [{ ...input.sections[0], extra: -1 }] }), /额外/);
 });
+
+test('追问自动附带，旧图按需读取，联网、停用、删除均不能带回原图', async (t) => {
+  const core = createHacore(), db = new Conversations(':memory:', () => core);
+  t.after(() => db.close());
+  core.register(runLoop, boundedLoop);
+  const requests = [], plan = [];
+  core.register(generateMessage, (input) => {
+    requests.push(input);
+    const call = plan.shift();
+    return call ? { text:'', model:'mock', toolCalls:[{ id:'x' + requests.length, name:call[0], arguments:JSON.stringify(call[1]) }] }
+      : { text:'已完成', model:'mock' };
+  });
+  const images = () => requests.at(-1).messages.flatMap((m) => m.images ?? []);
+  const can = (id) => requests.at(-1).tools.some((tool) => tool.id === id);
+  const imageUrl = 'data:image/png;base64,' + card().toString('base64');
+  const source = (await ask(db, '看图', { materials:[{ title:'card.png', imageUrl, text:'测试首帧', reusable:true }] })).thread.messages[0].id;
+  const answer = (await ask(db,'右下角？')).thread.messages.at(-1);
+  assert.deepEqual(images(), [imageUrl]);
+  assert.equal(answer.reused[0].source, source);
+  assert.ok(!can('memory.save') && !can('web.search'));
+  await ask(db,'仅文字',{skipFiles:true});
+  assert.deepEqual(images(), []);
+  assert.ok(!can('attachment.read'));
+  await ask(db,'其他问题',{web:true});
+  assert.ok(!can('attachment.read') && can('web.search'));
+  plan.push(['attachment.list',{}],['attachment.read',{id:1}]);
+  await ask(db,'重新阅读');
+  assert.deepEqual(images(), [imageUrl]);
+  assert.ok(!can('memory.save'));
+  db.annotate('one',source,{type:'reuse',index:0,enabled:false});
+  await ask(db,'停用');
+  assert.ok(!can('attachment.read'));
+  assert.deepEqual(images(), []);
+  db.detach('one',source,0);
+  await ask(db,'删除');
+  assert.ok(!can('attachment.read'));
+  assert.doesNotMatch(JSON.stringify(db.list()), /data:image/);
+});
+
+test('自动延续旧图超预算时回退到按需目录，固定决定继续保留', async (t) => {
+  const core = createHacore(), db = new Conversations(':memory:', () => core);
+  t.after(() => db.close());
+  let narrow = false, received;
+  core.register(buildContext, (input) => createBuilder({estimated:true,count:()=>10})({
+    ...input, capacity:narrow ? 5000 : 10000, reserve:4096 }));
+  core.register(generateMessage, (input) => { received = input; return { text:'OK', model:'test' }; });
+  core.register(runLoop,boundedLoop);
+  const q = (await ask(db,'决定', { materials:[{title:'a',text:'a',imageUrl:'demo',reusable:true}] })).thread.messages[0];
+  db.annotate('one',q.id,{type:'decision',text:'决定'});
+  narrow = true;
+  const r = (await ask(db,'继续')).thread.messages.at(-1);
+  assert.equal(r.status, 'complete');
+  assert.equal(r.reused, undefined);
+  assert.equal(r.context.decision,q.id);
+  assert.ok(received.tools.some((tool) => tool.id === 'attachment.read'));
+});

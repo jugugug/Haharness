@@ -8,6 +8,18 @@
 
 **已确认范围**　优先完善 Memory 2.0。共十项开发方向，另加当前 DeepSeek 的深度思考开关。四项[暂缓](#暂缓范围)。四个阶段已有本地可运行实现和验证记录。已有功能见[使用说明](../../README.md)。下文的拆分、顺序、界面细节和验收样例是工程建议，尚未确定排期。
 
+## v0.0.4 验收后迭代
+
+四阶段快照已发布。以下功能已在本地开发分支完成，见 [0011](decisions/0011-continuity.md) 和 [验收记录](evaluation.md#连续对话验收)。
+
+| 优先级 | 使用路径与验收 | 实现与验证 |
+| --- | --- | --- |
+| P0 | 复制问题、回复、网址、代码，正文输出时补充要求能立即重算，任务先结束则保留输入 | [桌面回归](../apps/chat/test/workspace.mjs) · [工具与中断](../apps/chat/test/tools.test.ts) |
+| P1 | 新图能连续追问，能找回早期原文及授权范围内的旧作品，停用或删除后不会自动重发 | [资料](../apps/chat/test/documents.test.mjs) · [检索](../apps/chat/test/memory.test.ts) |
+| P2 | 复杂决定可固定、替换、跨重启和跳转，当前任务能衔接进度并隔离失效的计划 | [会话](../apps/chat/test/conversations.test.ts) · [模型实测](../apps/chat/test/continuity-live.mjs) |
+
+分组重做和运行中补充界面的整体视觉调整暂缓。启动仍用 `npm run haharness`。
+
 ## 建议推进顺序
 
 | 阶段 | 工作 | 先解决什么 |

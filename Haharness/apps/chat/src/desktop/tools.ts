@@ -1,3 +1,4 @@
+import { recallTools } from './recall-tools.js';
 import { memoryTools, noRetention, pageFields, unsafe } from './memory-tools.js';
 import { ModelError, lookupWeb, type ModelMessage } from '@haharness/model';
 import { rankRecords } from '@haharness/memory';
@@ -38,7 +39,8 @@ function pageUrl(text: string) {
   return url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
 }
 
-export function chatTools(db: History, thread: string, user: Message, answer: Message, network: boolean, writable: boolean, execution?: Execution) {
+export function chatTools(db: History, thread: string, user: Message, answer: Message, network: boolean, writable: boolean, execution?: Execution,
+  earlier: [Message, Message][] = [], files: import('@haharness/tools').Toolset = []) {
   const question = user.content;
   if (noRetention(question)) answer.privateTurn = true;
   // 只接受本次检索签发的引用。真正读取时重新过滤当前库中的记录。
@@ -69,7 +71,8 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     };
   }
   let plans = 0;
-  const local = toolset(memory.tools,
+  const unified = recallTools(thread, earlier, memory.current, history, () => db.notebook.excluded(), issue, refs);
+  const local = toolset(memory.tools, unified, files,
     defineTool({
       id: 'task.plan', title: '更新计划', description: '复杂任务可选。一次提交完整的公开清单，更新时也要提供全部步骤。每项以竖线分隔，例如 检索|读取|核对。completed 为已完成项数，首次填 0。',
       effects: { network: false, writes: false },
@@ -81,6 +84,7 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
           throw new ToolError('请用竖线分隔完整的 1 到 6 步计划，completed 不得超过本次步骤总数，或直接继续工作');
         if (steps.some((s) => s.length > 80 || unsafe.test(s) || /https?:|[{}]/i.test(s)))
           throw new ToolError('请仅提供简短的公开步骤，不含参数或个人信息');
+        if (answer.run) answer.run.planRevision = answer.run.applied;
         if (answer.run) (answer.run.plans ??= []).push({ steps, completed: input.completed });
         return { data: { steps, completed: input.completed }, summary: '计划进度 ' + input.completed + ' / ' + steps.length };
       },
@@ -133,8 +137,10 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     return result;
   });
   const catalog = createCatalog(toolset(local, web), (tool, args) => {
+    if (tool.id.startsWith('attachment.')) return !network;
+    if (tool.id.startsWith('recall.')) return !!earlier.length || db.notebook.read().history || db.notebook.read().enabled;
     if (tool.id === 'task.plan') return plans < 3;
-    if (tool.effects.writes && (!writable || answer.privateTurn || answer.additions?.some(noRetention))) return false;
+    if (tool.effects.writes && (!writable || answer.reused?.length || answer.privateTurn || answer.additions?.some(noRetention))) return false;
     if (tool.id === 'memory.forget' && args && db.notebook.read().enabled) return 'ask';
     if ((tool.id === 'memory.save' || tool.id === 'memory.update') && !memory.canSave()) return false;
     if (tool.id.startsWith('memory.')) return db.notebook.read().enabled;
@@ -210,7 +216,7 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
       const step = projected[i]!;
       if (step.role !== 'tool') continue;
       const name = names.get(step.callId)!;
-      const outdated = stale && /^(memory|history)\.(search|read|list)$/.test(name);
+      const outdated = stale && /^(memory|history|recall)\.(search|read|list)$/.test(name);
       if (memory.modified.size && (name === 'memory.update' || name === 'memory.forget')) stale = true;
       const size = Buffer.byteLength(JSON.stringify(step));
       if (!outdated && size > 6_000 && remaining > 4_000) {

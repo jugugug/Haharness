@@ -1,5 +1,5 @@
 import { parseLocal } from './parse-local.js';
-import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -34,13 +34,13 @@ function parseAction(value: unknown): Action {
           throw new Error('无效的附带资料');
         if (m.imageUrl !== undefined && (typeof m.imageUrl !== 'string' || m.imageUrl.length > 4_000_000 ||
             !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(m.imageUrl))) throw new Error('图片无效');
-        return { ...(m.imageUrl && { imageUrl: m.imageUrl as string }),
+        return { ...(m.reusable === true && !m.message && { reusable: true }), ...(m.imageUrl && { imageUrl: m.imageUrl as string }),
           ...(m.location !== undefined && { location: text(m.location, 200) }),
           title: text(m.title, 160), text: m.text as string,
           ...(m.message !== undefined && { message: threadId(m.message) }) };
       });
       if (materials.reduce((n, m) => n + m.text.length, 0) > 12000) throw new Error('附带资料过长');
-      return { type, question: text(question, 100_000), materials, web: 'web' in value && value.web === true,
+      return { type, ...('skipFiles' in value && value.skipFiles === true && { skipFiles: true }), question: text(question, 100_000), materials, web: 'web' in value && value.web === true,
         thinking: 'thinking' in value && value.thinking === true };
     }
     case 'edit': return { type, target: threadId(target), question: text(question, 100_000) };
@@ -85,12 +85,21 @@ function openWindow() {
       return run(...args);
     });
   }
+  handle('chat:copy', (value) => {
+    if (typeof value !== 'string' || value.length > 2_000_000 || value.includes('\0'))
+      throw new Error('无效复制内容');
+    return clipboard.writeText(value);
+  });
   handle('chat:notebook', () => chats.notebook());
   handle('chat:change', (revision, mutation) => {
     if (typeof revision !== 'string' || !mutation || typeof mutation !== 'object') throw new Error('无效操作');
     return chats.change(revision, mutation as Mutation);
   });
   handle('chat:parse', (name, bytes) => parseLocal(text(name, 160), bytes));
+  handle('chat:annotate', (id, source, change) => {
+    if (!change || typeof change !== 'object') throw new Error('无效标记');
+    return chats.annotate(threadId(id), threadId(source), change as import('./protocol.js').Annotation);
+  });
   handle('chat:detach', (id, source, index) => chats.detach(threadId(id), threadId(source), Number(index)));
   handle('chat:list', () => chats.list());
   handle('chat:rename', (id, title, settings) => {
@@ -129,11 +138,14 @@ function openWindow() {
     throw new Error('无效操作');
   });
   handle('chat:stop', (id) => chats.stop(threadId(id)));
-  handle('chat:ask', (id, action) => chats.ask(threadId(id), parseAction(action), (thread) => {
-    if (!contents.isDestroyed()) contents.send('chat:start', thread);
-  }, (delta) => {
-    if (!contents.isDestroyed()) contents.send('chat:delta', id, delta);
-  }));
+  handle('chat:ask', (id, action, request) => {
+    const token = threadId(request);
+    return chats.ask(threadId(id), parseAction(action), (thread) => {
+      if (!contents.isDestroyed()) contents.send('chat:start', thread, token);
+    }, (delta) => {
+      if (!contents.isDestroyed()) contents.send('chat:delta', id, delta, token);
+    });
+  });
   window.once('closed', () => chats.close());
   window.once('ready-to-show', () => window.show());
   void window.loadURL(page);

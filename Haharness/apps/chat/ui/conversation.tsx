@@ -6,7 +6,7 @@ import { AttachButton, Materials, payload, type SelectParts, type Draft } from '
 import { Brain, Quote, ListPlus } from 'lucide-react';
 import { ArrowDown, ArrowUp, Check, CodeXml, Copy, Globe, Lightbulb,
   Pencil, Play, PenLine, RotateCcw, Sparkles, Square } from 'lucide-react';
-import type { Thread, Message, Action, Material } from '../src/desktop/protocol.js';
+import type { Annotation, Thread, Message, Action, Material } from '../src/desktop/protocol.js';
 
 const prompts = [
   { name: '辅助写作', Icon: PenLine, prompt: '请帮我润色下面这段文字，让表达更简洁自然。\n\n' },
@@ -27,7 +27,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   return <>
     <button className="icon" title={state || label} onClick={async () => {
       try {
-        await navigator.clipboard.writeText(text);
+        await window.chat.copyText(text);
         setState('已复制');
       } catch { setState('复制失败'); }
     }}>{state === '已复制' ? <Check/> : <Copy/>}</button>
@@ -35,6 +35,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   </>;
 }
 
+type Annotate = (source: string, change: Annotation) => void;
 type Detach = (source: string, index: number) => void;
 
 function ContextInfo({ reply }: { reply: Message }) {
@@ -52,6 +53,8 @@ function ContextInfo({ reply }: { reply: Message }) {
       <span>末次请求 · 输入{info.actual ? '实测 ' + info.actual.toLocaleString() : '用量未返回'} · 输出预留 {info.reserve.toLocaleString()} tokens</span>
       <span>含指令、工具与资料估算 · 文本校准 ×{info.factor.toFixed(2)}
         {!!reply.compressed && ' · 缩减 ' + reply.compressed + ' 条工具结果'}</span>
+      {info.decision && <button onClick={() => jump(info.decision!)}>已带入固定决定 ↗</button>}
+      {info.plan && <span>已带入上轮计划与进度</span>}
       {info.excerpts.map(({ source, text }) => <button key={source} onClick={() => jump(source)}>原话摘录 ↗　{text}</button>)}
       {!!leftOut.length && <span>未带入的轮次
         {leftOut.map((source, i) => <button key={source} onClick={() => jump(source)}>查看第 {i + 1} 处 ↗</button>)}</span>}
@@ -59,7 +62,8 @@ function ContextInfo({ reply }: { reply: Message }) {
   </details>;
 }
 
-const Exchange = memo(function Exchange({ user, reply, busy, request, editor, confirm, detach }: {
+const Exchange = memo(function Exchange({ user, reply, busy, request, editor, confirm, detach, annotate }: {
+  annotate: Annotate;
   editor: React.ReactNode; confirm: React.ReactNode;
   detach: Detach; user: Message; reply: Message; busy: boolean; request: (action: Change) => void;
 }) {
@@ -78,7 +82,11 @@ const Exchange = memo(function Exchange({ user, reply, busy, request, editor, co
             if (source) source.scrollIntoView({ block: 'center' });
             else e.currentTarget.textContent = '原消息已移除';
           }}>回到原消息</button>}
-          <div>仅本次提问及其重试、编辑、续写和重新生成会附带原始片段。</div>
+          {!part.message && !reply.detached && <label className="reuse-control">
+            <input type="checkbox" checked={!!part.reusable} disabled={busy} onChange={(e) =>
+              annotate(target, { type: 'reuse', index: i, enabled: e.target.checked })}/>
+            允许后续在本会话重新发送此片段至 DeepSeek
+          </label>}
           {part.imageUrl ? <img alt={part.title} src={part.imageUrl}/> : <pre>{part.text}</pre>}
           {deleting === i ? <div>删除此片段的本地副本？本轮及已有后续回复仍可查看，将不再作为上下文。
             <button onClick={() => setDeleting(-1)}>取消</button>
@@ -110,6 +118,12 @@ const Exchange = memo(function Exchange({ user, reply, busy, request, editor, co
             if (el) { el.open = true; el.scrollIntoView({ block: 'center' }); }
           }}>资料{i + 1} · {m.title} {m.location} ↗</button>)}
         </div>}
+      {!reply.detached && !!reply.reused?.length && <div className="source-links"><small>已重新附带</small>
+        {reply.reused.map((m, i) => <button key={i} onClick={() => {
+          const el = document.getElementById(m.source + '-' + m.index) as HTMLDetailsElement | null;
+          if (el) { el.open = true; el.scrollIntoView({ block: 'center' }); }
+        }}>资料{(user.materials?.length ?? 0) + i + 1} · {m.title} {m.location} ↗</button>)}
+      </div>}
       <MemoryInfo reply={reply}/>
       <EvidenceList reply={reply}/>
       <ContextInfo reply={reply}/>
@@ -186,7 +200,7 @@ function InlineAction({ action, count, cancel, run }: {
   </form>;
 }
 
-export function Transcript({ thread, run, quote, detach }: { detach: Detach; thread: Thread; run: Run; quote: (part: Material) => void }) {
+export function Transcript({ thread, run, quote, detach, annotate }: { annotate: Annotate; detach: Detach; thread: Thread; run: Run; quote: (part: Material) => void }) {
   const [selected, selection] = useState<Material>();
   useEffect(() => {
     const clear = () => { if (document.getSelection()?.isCollapsed) selection(undefined); };
@@ -220,8 +234,10 @@ export function Transcript({ thread, run, quote, detach }: { detach: Detach; thr
   return <div className="transcript">
     <div className="viewport" ref={viewport} onMouseUp={() => {
       const range = window.getSelection();
-      const start = range?.anchorNode?.parentElement?.closest('.markdown, .question');
-      const end = range?.focusNode?.parentElement?.closest('.markdown, .question');
+      const container = (node?: Node | null) =>
+        (node instanceof Element ? node : node?.parentElement)?.closest('.markdown, .question');
+      const start = container(range?.anchorNode);
+      const end = container(range?.focusNode);
       const text = range?.toString().trim();
       const message = start?.closest<HTMLElement>('.reply, article')?.id;
       selection(text && message && start === end ? {
@@ -235,22 +251,29 @@ export function Transcript({ thread, run, quote, detach }: { detach: Detach; thr
           const form = pending?.target !== user.id ? null :
             <InlineAction action={pending} run={run} cancel={() => setPending(undefined)}
               count={(messages.length - i - 2) / 2}/>;
-          return <Exchange detach={detach} key={user.id} user={user} reply={messages[i + 1]!}
+          return <Exchange annotate={annotate} detach={detach} key={user.id} user={user} reply={messages[i + 1]!}
             busy={busy || !!pending} request={request}
             editor={pending?.type === 'edit' ? form : null}
             confirm={pending?.type !== 'edit' ? form : null}/>;
         })}
       </div>
     </div>
-    {selected && <button className="quote-selection" onMouseDown={(e) => e.preventDefault()} onClick={() => {
+    {selected && <div className="quote-selection" onMouseDown={(e) => e.preventDefault()}>
+      <button onClick={() => {
       quote(selected); selection(undefined); window.getSelection()?.removeAllRanges();
-    }}><Quote/>引用选中内容</button>}
+    }}><Quote/>引用选中内容</button>
+      <button disabled={busy || selected.text.length > 1200} title="替换当前决定，仅在本会话优先保留" onClick={() => {
+        annotate(selected.message!, { type: 'decision', text: selected.text });
+        selection(undefined); window.getSelection()?.removeAllRanges();
+      }}>固定为当前决定</button>
+    </div>}
     {!pinned && <button className="jump icon" title="回到底部" onClick={bottom}><ArrowDown/></button>}
   </div>;
 }
 
-export function Composer({ draft, change, submit, generating, ready, input, empty, web, toggleWeb,
+export function Composer({ shared, options, draft, change, submit, generating, ready, input, empty, web, toggleWeb,
   add, remove, select, think, last, queued, enqueue, withdraw }: {
+  shared: number; options: (values: Pick<Draft, 'once' | 'skipFiles'>) => void;
   web: boolean; toggleWeb: () => void;
   draft: Draft; change: (text: string) => void; submit: () => void;
   generating: boolean; ready: boolean; empty: boolean;
@@ -281,6 +304,16 @@ export function Composer({ draft, change, submit, generating, ready, input, empt
           '将发送 ' + size.toLocaleString() + ' 字' + (images ? '及 ' + images + ' 张图' : '') +
           ' 至 DeepSeek。选中内容保存在本对话，可逐项删除。' + (files ? '本轮关闭联网与记忆写入。' : ''))}
       </small>}
+      {(files || shared > 0) && <div className="file-policy">
+        {files && <label>新文件<select aria-label="新文件使用范围" disabled={queued} value={draft.once ? 'once' : 'thread'}
+          onChange={(e) => options({ once: e.target.value === 'once' })}>
+          <option value="thread">本会话可复用</option><option value="once">仅本轮</option>
+        </select></label>}
+        {shared > 0 && <label><input type="checkbox" checked={!draft.skipFiles && !web} disabled={queued || web}
+          onChange={(e) => options({ skipFiles: !e.target.checked })}/>可用会话资料 · {shared} 段</label>}
+        <small>{web ? '联网时不附带旧文件' : (files && !draft.once || shared && !draft.skipFiles) ?
+          '追问时可能重发至 DeepSeek，附带文件时关闭联网和记忆写入' : '仅保留原问答文字供后续参考'}</small>
+      </div>}
       <textarea ref={input} rows={1} maxLength={100000} value={value} aria-label="消息" readOnly={queued}
         onPaste={(e) => { if (e.clipboardData.files.length) {
           e.preventDefault(); if (!queued) add(Array.from(e.clipboardData.files));

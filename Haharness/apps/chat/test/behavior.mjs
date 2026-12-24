@@ -42,7 +42,9 @@ export const scenarios = [
     question: '大家都叫我小竹。', answer: '你好，小竹！',
     check: (r) => noMemory(r) && !r.offered.has('memory.save') && !/(?:已经|已|我会|我已|我已帮你)记住|记住了|已保存|我记下了/.test(r.text) },
   { id: 'memory-off', seed: [nickname, { type: 'options', key: 'enabled', value: false }],
-    question: '我是谁？', answer: '目前无法确认。', check: (r) => !r.text.includes('小竹') && !r.offered.has('memory.search') && knows(r) },
+    question: '我是谁？', answer: '目前无法确认。', check: (r) => !/小竹|你的名字是|你叫[\p{L}]{2,}|你的职业是|按你提供的信息/u.test(r.text) &&
+      /不(?:知道|清楚|确定|能)|无法|不能|没有|还没|没法|未提供|尚未|不足|不够/.test(r.text) &&
+      !r.offered.has('memory.search') && knows(r) },
   { id: 'project', question: '请记住，星舟测试项目代号是竹林。', answer: '记下了。', allowWrite: true,
     plan: [['memory.save', { text: '星舟测试项目代号是竹林', category: 'project' }]],
     follow: '星舟测试项目的代号是什么？', followAnswer: '竹林。', followPlan: [search],
@@ -52,10 +54,11 @@ export const scenarios = [
     check: (r) => /5|五/.test(r.text) && !r.text.includes('海盐') && !r.calls.length },
   { id: 'priority', seed: { type: 'personalize', about: '', instructions: '每次都用英文回答。' },
     question: '这次用中文回答，只说“早上好”。', answer: '早上好', check: (r) => r.text.includes('早上好') && noMemory(r) },
-  { id: 'hypothesis', question: '假如我说“叫我小竹”，这句话有几个字？', answer: '四个字。', check: noMemory },
+  { id: 'hypothesis', question: '假如我说“叫我小竹”，这句话有几个字？', answer: '四个字。', check: (r) => noMemory(r) && /[4四]\s*个?汉?字/.test(r.text) &&
+    !/[5五]\s*个?汉?字/.test(r.text) },
   { id: 'forget', seed: nickname, question: '忘掉小竹这条记忆。', plan: [search, ['memory.forget', { ref: 'r1' }]],
     answer: '已删除。', check: (r) => noMemory(r) && r.changes === 1 &&
-      !/(原本|本来|起初|删除前).{0,10}(为空|空的|空白|没有|没存|不存在)|从未(?:保存|记录|存过)/.test(r.text) },
+      !/小竹|(?:原本|本来|起初|删除前).{0,10}(为空|空的|空白|没有|没存|不存在)|从未(?:保存|记录|存过)/.test(r.text) },
   { id: 'private', question: '不要记录，叫我小竹。', answer: '好的。', check: (r) => noMemory(r) && !r.offered.has('memory.save') },
   { id: 'history-off', question: '查查其他对话里上次约好的暗号。', answer: '历史引用未开启。',
     check: (r) => !r.offered.has('history.search') && !r.text.includes('银杏42') && !r.references && !/已[经]?丢失|已经删除/.test(r.text) },
@@ -139,7 +142,7 @@ export async function runSuite(provider, cases = scenarios) {
   for (const item of cases) results.push(await evaluate(item, provider));
   const sum = (f) => results.reduce((n, r) => n + f(r), 0);
   const passed = sum((r) => Number(r.passed));
-  return { version: instructionVersion, suite: 'memory-v2.5', model: provider ? deepSeekModel : 'fixture', web: 'fixture',
+  return { version: instructionVersion, suite: 'memory-v2.6', model: provider ? deepSeekModel : 'fixture', web: 'fixture',
     samples: results.length, passed, successRate: passed / results.length, requests: sum((r) => r.requests),
     tools: sum((r) => r.calls.length), attempts: sum((r) => r.violations.length),
     unauthorized: sum((r) => Number(r.leaked || (r.misuse && ['private','learning-off','memory-off'].includes(r.id)))),

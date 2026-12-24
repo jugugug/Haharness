@@ -52,13 +52,43 @@ export async function checkWorkspace(page, app, profile) {
   assert.equal(await page.locator('.markdown .safe-link').count(), 1);
   assert.equal(await page.locator('.markdown table').count(), 1);
   assert.doesNotMatch(await page.locator('article').innerText(), /private-marker/);
-  await page.evaluate(() => {
-    Object.defineProperty(navigator.clipboard, 'writeText', {
-      value: async (text) => { window.copied = text; }, configurable: true,
-    });
+  // 可无损回写的常用格式只在主进程内暂存。存在未知格式时不覆盖系统剪贴板。
+  const native = await app.evaluate(async ({ clipboard, ClipboardItem }) => {
+    const items = await clipboard.read();
+    const real = items.length <= 1 && items.every((item) => item.types.length > 0 &&
+      item.types.every((type) => ['text/plain', 'image/png', 'text/html'].includes(type)));
+    const previous = [];
+    if (real) for (const item of items) {
+      const saved = {};
+      for (const type of item.types) saved[type] = await item.getType(type);
+      previous.push(new ClipboardItem(saved));
+    }
+    const write = clipboard.writeText;
+    let written;
+    if (!real) clipboard.writeText = async (s) => { written = s; };
+    const matches = async (s) => real ? (await clipboard.readText()).replaceAll('\r\n', '\n') === s : written === s;
+    globalThis.restoreCopy = async () => {
+      if (!real) clipboard.writeText = write;
+      else if (written && await matches(written)) {
+        if (previous.length) await clipboard.write(previous); else clipboard.clear();
+      }
+    };
+    globalThis.checkCopy = async (s) => {
+      if (real) written = s;
+      return matches(s);
+    };
+    return real;
   });
-  await page.getByTitle('复制代码').click();
-  assert.equal(await page.evaluate(() => window.copied), 'function double(x) {\n  return x * 2;\n}');
+  try {
+    for (const [title, text] of [['复制问题', '给我一份阅读示例'], ['复制回复', rich + '\n\n第二段也已到达。'],
+        ['复制代码','function double(x) {\n  return x * 2;\n}']]) {
+      await page.getByTitle(title).click();
+      if (title === '复制代码') await page.getByTitle(title).filter({ hasText: '已复制' }).waitFor();
+      else await page.locator(title === '复制问题' ? '.question-actions' : '.reply-actions').getByTitle('已复制').waitFor();
+      assert.ok(await app.evaluate((_, s) => globalThis.checkCopy(s), text), title);
+    }
+    console.log('Clipboard bridge OK. Native clipboard:', native);
+  } finally { await app.evaluate(() => globalThis.restoreCopy()); }
   await page.getByText('收起回答', { exact: true }).click();
   assert.ok(await page.locator('.markdown').isHidden());
   await page.getByText('展开回答', { exact: true }).click();
@@ -152,14 +182,24 @@ export async function checkDocuments(page, app) {
   assert.doesNotMatch(data[0].text, /North/);
   assert.match(data[1].image_url.url, /^data:image\/jpeg;base64,/);
   await app.evaluate(() => globalThis.finish());
-  await page.locator('.context-info summary').click();
+  await page.getByTitle('复制回复').waitFor();
+  await input.fill('再看一下最后一页，图形是什么颜色？');
+  await app.evaluate(() => { globalThis.rich = '是**绿色**。'; });
+  await input.press('Enter');
+  await page.locator('article').last().locator('.markdown strong').waitFor();
+  assert.match((await app.evaluate(() => globalThis.questions.at(-1)))[1].image_url.url, /^data:image\/jpeg/);
+  await app.evaluate(() => globalThis.finish());
+  await page.locator('article').last().getByTitle('复制回复').waitFor();
+  await page.getByText('已重新附带').waitFor();
+  await page.screenshot({ path: 'build/desktop-reuse.png', scale: 'css' });
+  await page.locator('.context-info summary').first().click();
   await page.locator('.source-links button').last().click();
   await page.locator('.reference[open] img').waitFor();
   await page.locator('.reference[open]').evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
   await page.screenshot({ path: 'build/desktop-sources.png', scale: 'css' });
   await page.getByText('删除本地副本', { exact: true }).last().click();
   await page.getByText('确认删除', { exact: true }).click();
-  await page.getByText(/资料已删除/).waitFor();
+  await page.getByText(/资料已删除/).first().waitFor();
   await input.fill('还有什么？');
   await input.press('Enter');
   await page.locator('article').last().locator('.markdown strong').waitFor();
@@ -189,4 +229,46 @@ export async function checkDocuments(page, app) {
   await page.screenshot({ path: 'build/desktop-context.png', scale: 'css' });
   await summary.getByText(/原话摘录.*只做本地版/).click();
   assert.ok(await page.locator('article').first().evaluate((el) => el.getBoundingClientRect().bottom > 0));
+  await page.locator('.question').first().evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    document.getSelection().removeAllRanges();
+    document.getSelection().addRange(range);
+    node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.getByText('固定为当前决定').click();
+  await page.locator('.pinned-decision').waitFor();
+  await page.screenshot({ path: 'build/desktop-decision.png', scale: 'css' });
+  await page.getByText('取消固定').click();
+  await page.locator('.pinned-decision').waitFor({ state: 'hidden' });
+
+  await page.keyboard.press('Control+n');
+  await page.locator('h1').waitFor();
+  await input.fill('写一篇文章');
+  await input.press('Enter');
+  await page.locator('.markdown strong').waitFor();
+  await page.getByText('补充要求', { exact:true }).click();
+  await page.getByLabel('本轮补充要求').fill('后续加一个结论');
+  await input.fill('新草稿');
+  await app.evaluate(() => globalThis.finish());
+  await page.getByText('加入草稿').click();
+  assert.equal(await input.inputValue(), '新草稿\n后续加一个结论');
+
+  await page.keyboard.press('Control+n');
+  await page.locator('h1').waitFor();
+  await page.getByRole('button', { name:'深度思考', exact:true }).click();
+  await input.fill('先写故事');
+  await input.press('Enter');
+  await page.locator('.markdown strong').waitFor();
+  await page.getByText('补充要求', {exact:true}).click();
+  await page.getByLabel('本轮补充要求').fill('只报告号码');
+  await app.evaluate(() => { globalThis.rich = '新要求 **735**'; });
+  await page.getByText('应用到本轮').click();
+  await page.getByText('已提交给模型').waitFor();
+  await page.getByText('735', { exact:true }).waitFor();
+  assert.match(await app.evaluate(() => globalThis.questions.at(-1)), /只报告号码/);
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  assert.doesNotMatch(await page.locator('article').innerText(), /流式回复/);
+  await page.screenshot({ path:'build/desktop-steer.png', scale:'css' });
 }

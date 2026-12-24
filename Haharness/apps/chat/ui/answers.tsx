@@ -30,9 +30,9 @@ function CodeBlock({ children, language }: { children: React.ReactNode; language
     <div><button onClick={() => fold(!closed)} aria-expanded={!closed}>
       {closed ? <ChevronDown/> : <ChevronUp/>}{language || '代码'}</button>
       <button title="复制代码" onClick={async () => {
-        try { await navigator.clipboard.writeText((code.current?.textContent ?? '').replace(/\n$/, '')); set('已复制'); }
+        try { await window.chat.copyText((code.current?.textContent ?? '').replace(/\n$/, '')); set('已复制'); }
         catch { set('请手动复制'); }
-      }}>{feedback ? <Check/> : <Copy/>}{feedback || '复制'}</button>
+      }}>{feedback === '已复制' ? <Check/> : <Copy/>}{feedback || '复制'}</button>
     </div>
     <pre hidden={closed} ref={code}>{children}</pre>
   </div>;

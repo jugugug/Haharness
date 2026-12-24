@@ -9,6 +9,8 @@ export interface Part extends Material {
   selected?: number[];
 }
 export interface Draft {
+  once?: boolean;
+  skipFiles?: boolean;
   text: string;
   parts: Part[];
   thinking?: boolean;
@@ -36,7 +38,7 @@ export function useDrafts() {
   function patch(id: string, change: (draft: Draft) => Draft) {
     set((all) => {
       const next = { ...all }, d = change(all[id] ?? emptyDraft);
-      if (!d.text && !d.parts.length && !d.thinking) delete next[id];
+      if (!d.text && !d.parts.length && !d.thinking && !d.once && !d.skipFiles) delete next[id];
       else next[id] = d;
       return next;
     });
@@ -81,7 +83,7 @@ function selection(part: Part, question: string) {
 export function payload(draft: Draft) {
   const selected = draft.parts.map((p) => selection(p, draft.text));
   const materials: Material[] = draft.parts.flatMap<Material>(({ title, text, message, segments }, i) =>
-    segments ? selected[i]!.map((n) => ({ title, ...segments[n]! })) :
+    segments ? selected[i]!.map((n) => ({ title, ...segments[n]!, reusable: !draft.once })) :
       [{ title, text, ...(message && { message }) }]);
   const size = materials.reduce((n, p) => n + p.text.length, 0);
   const images = materials.filter((m) => m.imageUrl).length;

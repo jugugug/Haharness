@@ -269,6 +269,16 @@ try {
   await page.getByText(/网页来源 · 1/).click();
   await page.getByText(/example.org\/haharness/).waitFor();
   await page.getByTitle('复制网址').waitFor();
+  await app.evaluate(({ clipboard }) => {
+    const saved = clipboard.writeText;
+    clipboard.writeText = async (s) => { globalThis.copiedUrl = s; };
+    globalThis.restoreUrl = () => { clipboard.writeText = saved; };
+  });
+  try {
+    await page.getByTitle('复制网址').click();
+    await page.getByTitle('已复制').waitFor();
+    assert.equal(await app.evaluate(() => globalThis.copiedUrl), 'https://example.org/haharness');
+  } finally { await app.evaluate(() => globalThis.restoreUrl()); }
   await page.screenshot({ path: 'build/desktop-tools.png', scale: 'css' });
   await page.getByLabel('消息', { exact: true }).fill('普通追问');
   await page.getByTitle('发送消息 (Enter)').click();

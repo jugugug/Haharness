@@ -3,12 +3,14 @@ import type { Desktop, Thread } from './protocol.js';
 
 const { contextBridge, ipcRenderer } = electron;
 const desktop: Desktop = {
+  copyText: (value) => ipcRenderer.invoke('chat:copy', value),
   notebook: () => ipcRenderer.invoke('chat:notebook'),
   change: (revision, mutation) => ipcRenderer.invoke('chat:change', revision, mutation),
   parseFile: (name, bytes) => ipcRenderer.invoke('chat:parse', name, bytes),
+  annotate: (id, source, change) => ipcRenderer.invoke('chat:annotate', id, source, change),
   detach: (id, source, index) => ipcRenderer.invoke('chat:detach', id, source, index),
   list: () => ipcRenderer.invoke('chat:list'),
-  ask: (id, action) => ipcRenderer.invoke('chat:ask', id, action),
+  ask: (id, action, request = crypto.randomUUID()) => ipcRenderer.invoke('chat:ask', id, action, request),
   control: (id, run, action) => ipcRenderer.invoke('chat:control', id, run, action),
   stop: (id) => ipcRenderer.invoke('chat:stop', id),
   rename: (id, title, options) => ipcRenderer.invoke('chat:rename', id, title, options),
@@ -16,12 +18,12 @@ const desktop: Desktop = {
   exportMarkdown: (id) => ipcRenderer.invoke('chat:export', id),
   remove: (id) => ipcRenderer.invoke('chat:remove', id),
   onStart(listener) {
-    const handler = (_event: unknown, thread: Thread) => listener(thread);
+    const handler = (_event: unknown, thread: Thread, request: string) => listener(thread, request);
     ipcRenderer.on('chat:start', handler);
     return () => { ipcRenderer.off('chat:start', handler); };
   },
   onDelta(listener) {
-    const handler = (_event: unknown, id: string, text: string) => listener(id, text);
+    const handler = (_event: unknown, id: string, text: string, request: string) => listener(id, text, request);
     ipcRenderer.on('chat:delta', handler);
     return () => { ipcRenderer.off('chat:delta', handler); };
   },

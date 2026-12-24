@@ -8,6 +8,7 @@ type Options = Omit<GenerateTextInput, 'messages'>;
 export interface Background {
   system: string;
   materials: { id: string; text: string; group: string; priority: number }[];
+  fallback?: () => boolean;
   factor?: number;
   excerpt?: (index: number) => string;
   report: (result: ContextReport, excerpts: Map<number, string>) => void;
@@ -17,7 +18,7 @@ export interface Background {
 export async function generateReply(core: RunContext, history: readonly TextMessage[],
   current: readonly TextMessage[], options: Options, background?: Background | (() => Background),
   agent?: Pick<LoopInput, 'thinking' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'projectSteps' |
-    'checkpoint' | 'revision' | 'onState' | 'onRequest'>) {
+    'checkpoint' | 'revisionSignal' | 'revision' | 'onState' | 'onRequest'>) {
   const read = () => typeof background === 'function' ? background() : background;
   if (agent && core.has(runLoop)) {
     return core.run(runLoop, {
@@ -35,7 +36,7 @@ export async function generateReply(core: RunContext, history: readonly TextMess
 }
 
 async function prepare(core: RunContext, history: readonly TextMessage[], current: readonly TextMessage[],
-  background: Background | undefined, working: string[]) {
+  background: Background | undefined, working: string[]): Promise<TextMessage[]> {
   const groups: TextMessage[][] = [];
   for (const message of history) {
     const last = groups.at(-1);
@@ -53,7 +54,7 @@ async function prepare(core: RunContext, history: readonly TextMessage[], curren
   if (background) sections.push({ id: 'identity',
     parts: [background.system, intro + boundary], required: true });
   for (const { id, text, group, priority } of materials) {
-    sections.push({ id, parts: [text], group, priority, dedupeKey: text });
+    sections.push({ id, parts: [text], group, priority, required: id === 'decision', dedupeKey: text });
   }
   sections.push({ id: 'current', parts: current.map((m) => m.content), required: true,
     extra: current.reduce((n, m) => n + (m.images?.length ?? 0) * 2048, 0) });
@@ -74,7 +75,7 @@ async function prepare(core: RunContext, history: readonly TextMessage[], curren
           if (sections[i]!.required || i >= groups.length - 2 && !omitted.has('turn:' + i)) continue;
           const text = background.excerpt(i);
           if (!text) continue;
-          const priority = i === 0 ? 89 : /决定|只做|确认|必须|待办|因为|下一步|todo|must/i.test(text) ? 88 : 85;
+          const priority = i === 0 ? 89 : /决定|只做|确认|就按|按第|选择|作废|最终|改用|改成|改为|必须|待办|因为|下一步|todo|must/i.test(text) ? 88 : 85;
           sections[i] = { id: 'summary:' + i, group: 'summary', priority,
             parts: [JSON.stringify({ 早期用户原话摘录: text })] };
           excerpts.set(i, text);
@@ -104,6 +105,8 @@ async function prepare(core: RunContext, history: readonly TextMessage[], curren
       content: intro + context.map((m) => m.text).join('\n') + boundary + question.content } : question, ...rest);
     return messages;
   } catch (error) {
+    if (error instanceof ContextOverflow && background?.fallback?.())
+      return prepare(core, history, current, background, working);
     if (error instanceof ContextOverflow) throw new ModelError(error.message);
     throw error;
   }

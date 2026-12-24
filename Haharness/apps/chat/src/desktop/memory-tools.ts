@@ -84,7 +84,7 @@ export function memoryTools(book: Notebook, thread: string, user: Message, answe
   const tools = toolset(
     defineTool({
       id: 'memory.search', title: '搜索记忆', effects: read,
-      description: '已有基础资料不足时查找记忆，按内容或类型检索，省略 query 列出可用记忆。更新或遗忘前先取得本轮 ref。',
+      description: '仅查个人资料，作品或一般回忆请用 recall.search，按内容或类型检索，省略 query 列出可用记忆。更新或遗忘前先取得本轮 ref。',
       fields: { query: { type: 'string', maxLength: 160, optional: true }, ...pageFields },
       execute({ query = '', offset = 0, limit = 5 }) {
         const notes = current().notes.map((n) => ({ ...n, scope: 'user', title: categories[n.category] + ' ' + n.category }));

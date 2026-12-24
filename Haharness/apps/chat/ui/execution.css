@@ -39,3 +39,5 @@
 @media(max-height:620px) {
   .chat:has(.run-controls) .composer { max-height:32vh; }
 }
+
+.unsent-extra { max-height:5em; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }

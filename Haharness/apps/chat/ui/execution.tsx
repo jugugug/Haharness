@@ -36,13 +36,15 @@ function Approval({ approval, send }: {
   </section>;
 }
 
-export function RunControls({ thread, reply }: { thread: string; reply: Message }) {
-  const [extra, edit] = useState<string>();
+export function RunControls({ thread, reply, extra, edit }: {
+  thread: string; reply: Message; extra: string | undefined; edit: (text?: string) => void;
+}) {
   const [error, warn] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const run = reply.run;
   if (!run || reply.status !== 'generating') return null;
   const pending = reply.actions?.filter((a) => a.status === 'pending') ?? [];
-  const status = run.paused ? '已暂停后续步骤' : run.approval ? '等待你的选择' : pending.length > 1 ?
+  const status = run.paused ? '已暂停后续步骤' : (reply.additions?.length ?? 0) > run.applied ? '已接收补充，正在调整任务' : run.approval ? '等待你的选择' : pending.length > 1 ?
     pending.length + ' 项读取中' : pending[0]?.title ?? (reply.content ? '正在回答' : run.step > 1 ? '正在核对结果' : '正在处理');
   async function send(command: Intervention) {
     try {
@@ -70,12 +72,15 @@ export function RunControls({ thread, reply }: { thread: string; reply: Message 
     {run.paused && <small>当前请求可能仍会返回。继续前不启动新步骤，运行时限仍生效。</small>}
     {extra !== undefined && <form onSubmit={async (event) => {
       event.preventDefault();
-      if (extra.trim() && await send({ type: 'supplement', text: extra.trim() })) edit(undefined);
+      if (!extra.trim() || submitting) return;
+      setSubmitting(true);
+      if (await send({ type: 'supplement', text: extra.trim() })) edit(undefined);
+      setSubmitting(false);
     }}>
-      <textarea autoFocus aria-label="本轮补充要求" rows={2} maxLength={2000} value={extra}
+      <textarea autoFocus readOnly={submitting} aria-label="本轮补充要求" rows={2} maxLength={2000} value={extra}
         onChange={(event) => edit(event.target.value)} placeholder="调整本轮任务的范围或回答方式…"/>
-      <div><small>下一步生效，已完成的操作保留。补充不会扩大权限。</small>
-        <button disabled={!extra.trim()} className="accept">应用到本轮</button></div>
+      <div><small>提交后中断旧推理，保留已完成的操作。补充不会扩大权限。</small>
+        <button disabled={submitting || !extra.trim()} className="accept">应用到本轮</button></div>
     </form>}
     {error && <small className="error">{error}</small>}
   </div>;
@@ -86,6 +91,7 @@ export function RunLog({ reply }: { reply: Message }) {
   const actions = reply.actions ?? [];
   const plans = reply.run?.plans ?? [];
   const plan = plans.at(-1);
+  const revised = !!plan && (reply.run?.planRevision ?? 0) < (reply.additions?.length ?? 0);
   const completed = actions.filter((a) => a.status === 'success').length;
   return <>
     {reply.additions?.map((text, i) => <div className="addition" key={i}>
@@ -96,7 +102,7 @@ export function RunLog({ reply }: { reply: Message }) {
         {!!reply.run?.elapsed && <time> · {(reply.run.elapsed / 1000).toFixed(1)} 秒</time>}
         {actions.some((a) => a.status === 'failed') && ' · 有未完成操作'}</summary>
       {plan && <div className="plan">
-        <strong><ListChecks/>任务计划 · {plan.completed}/{plan.steps.length}</strong>
+        <strong><ListChecks/>{revised ? '修订前计划' : '任务计划'} · {plan.completed}/{plan.steps.length}</strong>
         {plan.steps.map((step, i) => <div key={i} className={i < plan.completed ? 'done' : ''}>
           <span>{i < plan.completed ? <Check/> : i + 1}</span>{step}</div>)}
         {plans.length > 1 && <details><summary>之前的计划 · {plans.length - 1}</summary>

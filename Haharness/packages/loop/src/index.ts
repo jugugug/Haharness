@@ -16,6 +16,8 @@ export interface LoopInput {
   maxParallel?: number;
   failureMode?: 'report' | 'stop';
   checkpoint?: (signal: AbortSignal) => Promise<void>;
+  /** 仅中断过期的模型推理，工具和整轮取消仍使用任务信号。 */
+  revisionSignal?: () => AbortSignal;
   revision?: () => number;
   onRequest?: (step: number) => void;
   maxTokens?: number;
@@ -105,14 +107,29 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal): Pro
     const base = input.prepare ? await untilAbort(input.prepare(core, tools, working), signal) : input.messages;
     await checkpoint();
     if (changed()) { step--; continue; }
+    const revisionSignal = input.revisionSignal?.();
+    const inference = revisionSignal ? AbortSignal.any([signal, revisionSignal]) : signal;
     onState?.('thinking');
     input.onRequest?.(step);
-    const reply = await untilAbort(core.run(generateMessage, {
-      messages: [...base, ...working], tools, signal, ...(input.thinking && { thinking: true }),
-      ...(input.thinking && input.onThinking && { onThinking: input.onThinking }), ...(onDelta ? { onDelta: (value: string) => {
-        if (!signal.aborted && !changed()) onDelta(value);
-      } } : {}),
-    }), signal);
+    let reply;
+    try {
+      inference.throwIfAborted();
+      reply = await untilAbort(core.run(generateMessage, {
+        messages: [...base, ...working], tools, signal: inference, ...(input.thinking && { thinking: true }),
+        ...(input.thinking && input.onThinking && { onThinking: () => {
+          if (!inference.aborted && !changed()) input.onThinking?.();
+        } }), ...(onDelta ? { onDelta: (value: string) => {
+          if (!inference.aborted && !changed()) onDelta(value);
+        } } : {}),
+      }), inference);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!changed()) throw error;
+      measured = false;
+      input.onToolStep?.();
+      if (step === maxSteps) throw new LoopLimit('步数用尽，补充要求尚未处理，请重新发送。');
+      continue;
+    }
     await checkpoint();
     measured &&= reply.totalTokens !== undefined;
     tokens += reply.totalTokens ?? 0;

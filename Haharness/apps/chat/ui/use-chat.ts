@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Action, Desktop, Organization, Thread } from '../src/desktop/protocol.js';
+import type { Annotation, Action, Desktop, Organization, Thread } from '../src/desktop/protocol.js';
 
 declare global {
   interface Window { chat: Desktop }
@@ -10,7 +10,7 @@ export function useChat() {
   const [active, select] = useState('');
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState('');
-  const running = useRef(new Set<string>());
+  const running = useRef(new Map<string, string>());
   const current = threads.find((thread) => thread.id === active);
 
   useEffect(() => {
@@ -18,10 +18,12 @@ export function useChat() {
       setThreads(all);
       setReady(true);
     }).catch(() => setNotice('无法读取本地会话，请重启应用。'));
-    const start = window.chat.onStart((thread) => {
+    const start = window.chat.onStart((thread, request) => {
+      if (running.current.get(thread.id) !== request) return;
       setThreads((all) => [thread, ...all.filter((t) => t.id !== thread.id)]);
     });
-    const delta = window.chat.onDelta((id, text) => {
+    const delta = window.chat.onDelta((id, text, request) => {
+      if (running.current.get(id) !== request) return;
       setThreads((all) => all.map((thread) => {
         if (thread.id !== id) return thread;
         const last = thread.messages.at(-1);
@@ -36,11 +38,12 @@ export function useChat() {
   const run = useCallback(async (action: Action, destination = active) => {
     if (!ready || running.current.has(destination) || (!destination && action.type !== 'send')) return false;
     const id = destination || crypto.randomUUID();
-    running.current.add(id);
+    const token = crypto.randomUUID();
+    running.current.set(id, token);
     if (!destination) select(id);
     setNotice('');
     try {
-      const result = await window.chat.ask(id, action);
+      const result = await window.chat.ask(id, action, token);
       setThreads((all) => [result.thread, ...all.filter((t) => t.id !== id)]
         .sort((a, b) => b.updated - a.updated));
       if (result.notice) setNotice(result.notice);
@@ -65,6 +68,13 @@ export function useChat() {
     if (active === id) select('');
   }
 
+  const annotate = useCallback(async (source: string, change: Annotation) => {
+    try {
+      const next = await window.chat.annotate(active, source, change);
+      setThreads((all) => all.map((thread) => thread.id === active ? next : thread));
+    } catch { setNotice('标记失败，请选择原文中连续的 1–1,200 字，并等待当前任务结束。'); }
+  }, [active]);
+
   const detach = useCallback(async (source: string, index: number) => {
     try {
       const next = await window.chat.detach(active, source, index);
@@ -72,5 +82,5 @@ export function useChat() {
     } catch { setNotice('暂时无法删除资料，请等当前回复完成后重试。'); }
   }, [active]);
 
-  return { detach, threads, active, current, ready, select, run, rename, remove, notice, setNotice };
+  return { annotate, detach, threads, active, current, ready, select, run, rename, remove, notice, setNotice };
 }

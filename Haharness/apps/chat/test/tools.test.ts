@@ -54,7 +54,7 @@ test('跨多步检索记忆、历史、网页并阅读，保留来源和一条�
   assert.ok(!requests.at(-1)!.some((s) => s.startsWith('web.')));
   db.change(db.notebook().revision, { type: 'options', key: 'history', value: false });
   await ask('c', '普通问题');
-  assert.deepEqual(requests.at(-1), ['memory.search', 'memory.read', 'memory.save', 'memory.update', 'memory.forget', 'task.plan']);
+  assert.deepEqual(requests.at(-1), ['memory.search', 'memory.read', 'memory.save', 'memory.update', 'memory.forget', 'recall.search', 'recall.read', 'task.plan']);
 });
 
 test('无本轮来源的链接和伪造的记忆引用不会触发读取，动态关闭设置阻止旧权限继续工作', async (t) => {
@@ -192,4 +192,66 @@ test('只搜索没有引用时，候选不记为已读，代码和未签发编�
   const sources = result.thread.messages.at(-1)!.evidence!;
   assert.equal(sources.length, 1);
   assert.ok(sources[0]!.found && !sources[0]!.read && !sources[0]!.cited);
+});
+
+for (const thinking of [false, true]) test('正文输出中修订即时打断推理并屏蔽迟到错误 ' + thinking, async (t) => {
+  const core = createHacore(), db = new Conversations(':memory:', () => core);
+  t.after(() => db.close());
+  core.register(runLoop, boundedLoop);
+  let requests = 0, run = '', aborted = false;
+  const arrived = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  core.register(generateMessage, async ({ onDelta, messages, signal, onThinking }) => {
+    if (++requests === 1) {
+      onThinking?.();
+      onDelta?.('旧正文');
+      signal!.addEventListener('abort', () => { aborted = true; });
+      arrived.resolve();
+      await release.promise;
+      onDelta?.('迟到');
+      throw new Error('旧请求失败');
+    }
+    assert.match(messages.at(-1)!.content, /只输出新结果/);
+    return { text: '新结果', model: 'fixture' };
+  });
+  const chunks: string[] = [];
+  const result = db.ask('a', { type: 'send', question: '旧要求', thinking },
+    (thread) => { run = thread.messages.at(-1)!.run!.id; }, (v) => chunks.push(v));
+  await arrived.promise;
+  db.control('a', run, { type: 'supplement', text: '只输出新结果' });
+  try {
+    assert.ok(aborted);
+    const last = (await result).thread.messages.at(-1)!;
+    assert.equal(last.content, '新结果');
+    assert.equal(last.run!.applied, 1);
+    assert.equal(requests, 2);
+  } finally { release.resolve(); }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(chunks, ['旧正文']);
+});
+
+test('上轮有效计划可衔接，任务修订后旧计划不再作为有效进度', async (t) => {
+  const core = createHacore(), db = new Conversations(':memory:', () => core);
+  t.after(() => db.close());
+  core.register(runLoop, boundedLoop);
+  let prompt = '';
+  core.register(generateMessage, ({ messages }) => {
+    prompt = messages.at(-1)!.content;
+    if (prompt.endsWith('先计划')) return { model:'test', text:'', toolCalls:[
+      { id:'p', name:'task.plan', arguments:'{"steps":"查资料|写结论","completed":1}' }] };
+    return { model:'test', text:'已接收' };
+  });
+  for (const revise of [false,true]) {
+    const id = String(revise);
+    let changed = false;
+    await db.ask(id, { type:'send',question:'先计划' }, (thread) => {
+      const run = thread.messages.at(-1)!.run!;
+      if (run.plans?.length && revise && !changed) {
+        changed = true;
+        db.control(id, run.id, { type:'supplement', text:'取消原计划' });
+      }
+    }, () => {});
+    const next = await db.ask(id, { type:'send', question:'目前进展' }, () => {}, () => {});
+    assert.equal(prompt.includes('上轮模型报告的计划'), !revise);
+    assert.equal(!!next.thread.messages.at(-1)!.context?.plan, !revise);
+  }
 });

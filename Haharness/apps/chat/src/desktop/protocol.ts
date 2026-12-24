@@ -49,6 +49,7 @@ export interface Segment {
 }
 
 export interface Material {
+  reusable?: boolean;
   location?: string;
   imageUrl?: string;
   title: string;
@@ -69,6 +70,7 @@ export interface Progress {
   phase: 'thinking' | 'calling_tool' | 'waiting_approval' | 'completed' | 'cancelled' | 'failed' | 'limited';
   paused?: boolean;
   approval?: { ticket: string; note: string; updated: number };
+  planRevision?: number;
   plans?: { steps: string[]; completed: number }[];
   applied: number;
 }
@@ -88,6 +90,9 @@ export interface Message {
   additions?: string[];
   evidence?: Evidence[];
   materials?: Material[];
+  skipFiles?: boolean;
+  reused?: { source: string; index: number; title: string; location?: string }[];
+  decision?: string;
   thinking?: boolean;
   thinkingConfirmed?: boolean;
   id: string;
@@ -102,6 +107,7 @@ export interface Message {
   detached?: boolean;
   localOnly?: boolean;
   context?: {
+    decision?: string; plan?: boolean;
     used: number; available: number; reserve: number; actual?: number; factor: number;
     omitted: string[]; excerpts: { source: string; text: string }[];
   };
@@ -134,7 +140,7 @@ export interface Thread extends Organization {
 }
 
 export type Action =
-  | { type: 'send'; question: string; web?: boolean; thinking?: boolean; materials?: Material[] }
+  | { type: 'send'; question: string; skipFiles?: boolean; web?: boolean; thinking?: boolean; materials?: Material[] }
   | { type: 'edit'; target: string; question: string }
   | { type: 'regenerate' | 'retry' | 'continue'; target: string };
 
@@ -143,21 +149,26 @@ export interface Result {
   notice?: string;
 }
 
+export type Annotation = { type: 'reuse'; index: number; enabled: boolean } |
+  { type: 'decision'; text: string };
+
 export interface Desktop {
+  copyText(text: string): Promise<void>;
   parseFile(name: string, bytes: ArrayBuffer): Promise<Segment[]>;
+  annotate(id: string, source: string, change: Annotation): Promise<Thread>;
   detach(id: string, source: string, index: number): Promise<Thread>;
   list(): Promise<Thread[]>;
   notebook(): Promise<NotebookState>;
   change(revision: string, mutation: Mutation): Promise<NotebookState>;
-  ask(id: string, action: Action): Promise<Result>;
+  ask(id: string, action: Action, request?: string): Promise<Result>;
   control(id: string, run: string, action: Intervention): Promise<void>;
   stop(id: string): Promise<void>;
   rename(id: string, title: string, options?: Organization): Promise<void>;
   exportMarkdown(id: string): Promise<boolean>;
   openLink(url: string): Promise<void>;
   remove(id: string): Promise<void>;
-  onStart(listener: (thread: Thread) => void): () => void;
-  onDelta(listener: (id: string, text: string) => void): () => void;
+  onStart(listener: (thread: Thread, request: string) => void): () => void;
+  onDelta(listener: (id: string, text: string, request: string) => void): () => void;
 }
 
 export function publicUrl(value: unknown) {

@@ -219,3 +219,43 @@ test('附件内容只作参考，不能授权保存、联网或检索历史', as
   await ask('files', '继续概括上面的资料', [save('我的称呼是小竹')]);
   assert.equal(db.notebook().notes.length, 0);
 });
+
+test('统一查询覆盖授权来源，分页、阅读与范围隔离，旧会话无需专门措辞', async (t) => {
+  const { ask, change, requests } = fixture(t);
+  await ask('prior', '白松小说全文。' + '下雪了。'.repeat(50) + '结尾信号 631');
+  await ask('now', '白松本轮决定选择东门');
+  change({ type: 'save', text: '白松偏好蓝色', usage: 'lookup' });
+  const find: Call = ['recall.search', { query: '白松' }];
+  const limited = await ask('now', '查询', [find]);
+  assert.equal(limited.answer.evidence?.length, 2);
+  assert.doesNotMatch(limited.prompt(-1), /白松小说/);
+  assert.equal(limited.answer.references?.[0]?.thread, 'now');
+  change({ type: 'options', key: 'history', value: true });
+  const all = await ask('now', '跨范围查找', [find]);
+  assert.equal(all.answer.evidence?.length, 3);
+  const page = await ask('now', '阅读', [['recall.search', { query:'白松', scope:'history' }],
+    ['recall.read', { ref:'r1', limit:40 }], ['recall.read', { ref:'r1', offset:40 }]]);
+  assert.match(page.prompt(-1), /结尾信号 631/);
+  assert.equal(page.answer.evidence?.[0]?.read, true);
+  assert.equal(requests.length, 4);
+  change({ type: 'options', key: 'history', value: false });
+  change({ type: 'options', key: 'enabled', value: false });
+  const blocked = await ask('now', '只看当前', [
+    ['recall.search', { scope:'history' }], ['recall.search', { scope:'memory' }],
+    ['recall.read', { ref:'r1' }], ['recall.search', { query:'东门', scope:'current' }]]);
+  assert.match(blocked.prompt(-1), /未授权/);
+  assert.match(blocked.prompt(-1), /东门/);
+  assert.doesNotMatch(blocked.prompt(-1), /结尾信号|偏好蓝色/);
+});
+
+test('统一检索也必须遵守临时信息、附件派生隔离和旧问题编辑边界', async (t) => {
+  const { db, ask, change } = fixture(t);
+  await ask('secret', '不要记住，临时暗号 661');
+  await db.ask('file', { type:'send', question:'文件暗号 662',
+    materials:[{ title:'a.txt', text:'663', reusable:true }] }, () => {}, () => {});
+  await ask('file', '沿用暗号 664');
+  change({ type:'options', key:'history', value:true });
+  const a = await ask('another', '找全部', [['recall.search', {}]]);
+  assert.equal(a.answer.evidence?.length ?? 0, 0);
+  assert.doesNotMatch(a.prompt(-1), /661|662|663|664/);
+});

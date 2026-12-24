@@ -13,6 +13,8 @@ export class Execution {
     this.progress = answer.run = { id: crypto.randomUUID(), started: Date.now(), step: 0, phase: 'thinking', applied: 0 };
   }
 
+  private inference = new AbortController();
+  revisionSignal = () => this.inference.signal;
   revision = () => this.answer.additions?.length ?? 0;
   checkpoint = async (signal: AbortSignal) => {
     while (this.waiting) {
@@ -67,6 +69,8 @@ export class Execution {
         if (!text || text.length > 2000 || this.revision() >= 8) throw new Error('补充内容超限');
         (this.answer.additions ??= []).push(text);
         this.supplement();
+        this.inference.abort();
+        this.inference = new AbortController();
         this.decide?.(false);
         break;
       }
