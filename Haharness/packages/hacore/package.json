@@ -1,6 +1,6 @@
 {
   "name": "@haharness/hacore",
-  "version": "0.0.1",
+  "version": "0.0.4",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",

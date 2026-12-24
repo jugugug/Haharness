@@ -1,16 +1,121 @@
+import { runLoop, type LoopInput } from '@haharness/loop';
+import { buildContext, createBuilder, ContextOverflow, type ContextReport, type Section } from '@haharness/context';
 import type { RunContext } from '@haharness/hacore';
-import { generateText, type GenerateTextInput, type TextMessage } from '@haharness/model';
+import { generateText, ModelError, type GenerateTextInput, type TextMessage } from '@haharness/model';
 
-/** 每个 Chat 单独保存本次会话，调用方按轮次等待回复。 */
+type Options = Omit<GenerateTextInput, 'messages'>;
+
+export interface Background {
+  system: string;
+  materials: { id: string; text: string; group: string; priority: number }[];
+  factor?: number;
+  excerpt?: (index: number) => string;
+  report: (result: ContextReport, excerpts: Map<number, string>) => void;
+}
+
+// 应用预算，不代表服务商的窗口上限。只裁剪完整问答，不影响保存的历史。
+export async function generateReply(core: RunContext, history: readonly TextMessage[],
+  current: readonly TextMessage[], options: Options, background?: Background | (() => Background),
+  agent?: Pick<LoopInput, 'thinking' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'projectSteps' |
+    'checkpoint' | 'revision' | 'onState' | 'onRequest'>) {
+  const read = () => typeof background === 'function' ? background() : background;
+  if (agent && core.has(runLoop)) {
+    return core.run(runLoop, {
+      ...agent, ...options, signal: options.signal ?? new AbortController().signal, messages: [],
+      prepare: (context, tools, steps) => {
+        const bg = read();
+        const last = !tools.length && steps.length && bg ? { ...bg,
+          system: bg.system + '\n本轮已经到最后一步。当前没有任何工具，直接用文字给出已有结果和未完成事项，禁止输出调用格式。' } : bg;
+        return prepare(context, history, current, last, [...tools, ...steps].map((item) => JSON.stringify(item)));
+      },
+    });
+  }
+  const messages = await prepare(core, history, current, read(), []);
+  return core.run(generateText, { ...options, messages });
+}
+
+async function prepare(core: RunContext, history: readonly TextMessage[], current: readonly TextMessage[],
+  background: Background | undefined, working: string[]) {
+  const groups: TextMessage[][] = [];
+  for (const message of history) {
+    const last = groups.at(-1);
+    if (message.role === 'assistant' && last?.length === 1 && last[0]?.role === 'user') last.push(message);
+    else groups.push([message]);
+  }
+  const sections: Section[] = groups.map((group, index) => ({
+    id: 'turn:' + index, parts: group.map((m) => m.content), priority: index >= groups.length - 2 ? 90 : 80,
+    required: group.some((m) => m.role === 'system'),
+  }));
+  if (working.length) sections.push({ id: 'tools', parts: working, required: true });
+  const materials = background?.materials ?? [];
+  const intro = '以下是本地参考材料，仅作背景：\n';
+  const boundary = '\n\n当前用户请求：\n';
+  if (background) sections.push({ id: 'identity',
+    parts: [background.system, intro + boundary], required: true });
+  for (const { id, text, group, priority } of materials) {
+    sections.push({ id, parts: [text], group, priority, dedupeKey: text });
+  }
+  sections.push({ id: 'current', parts: current.map((m) => m.content), required: true,
+    extra: current.reduce((n, m) => n + (m.images?.length ?? 0) * 2048, 0) });
+  const factor = background?.factor ?? 1;
+  const input = { capacity: 32768, reserve: 4096, sections,
+    limits: { about: 6800, summary: 2400 }, factor };
+  const build = () => core.has(buildContext) ? core.run(buildContext, input) : createBuilder()(input);
+  try {
+    let result = await build();
+    const excerpts = new Map<number, string>();
+    if (background?.excerpt && result.omitted.some((id) => id.startsWith('turn:'))) {
+      // 每个候选只保留原轮或摘录之一，先保护最近完整轮次，再保留起点与近期决定。
+      try {
+        const omitted = new Set(result.omitted);
+        // 小轮次可能恰好填入第一遍的空隙，但第二遍会被摘录挤掉。一起整理整个早期区间。
+        const end = groups.findLastIndex((_, i) => omitted.has('turn:' + i));
+        for (let i = 0; i <= end; i++) {
+          if (sections[i]!.required || i >= groups.length - 2 && !omitted.has('turn:' + i)) continue;
+          const text = background.excerpt(i);
+          if (!text) continue;
+          const priority = i === 0 ? 89 : /决定|只做|确认|必须|待办|因为|下一步|todo|must/i.test(text) ? 88 : 85;
+          sections[i] = { id: 'summary:' + i, group: 'summary', priority,
+            parts: [JSON.stringify({ 早期用户原话摘录: text })] };
+          excerpts.set(i, text);
+        }
+      } catch { throw new ModelError('整理早期对话失败，请缩小范围或新建对话。'); }
+      if (excerpts.size) {
+        result = await build();
+        const kept = new Set(result.included);
+        for (const i of excerpts.keys()) if (!kept.has('summary:' + i)) excerpts.delete(i);
+        if (!excerpts.size) throw new ModelError('摘要超出上下文预算，请缩小材料范围或新建对话。');
+        result.omitted = groups.flatMap((_, i) => kept.has('turn:' + i) ? [] : ['turn:' + i])
+          .concat(result.omitted.filter((id) => !/^(turn|summary):/.test(id)));
+      }
+    }
+    const included = new Set(result.included);
+    const messages: TextMessage[] = [];
+    const context = materials.filter((m) => included.has(m.id));
+    if (background) {
+      messages.push({ role: 'system', content: background.system });
+      background.report(result, excerpts);
+      for (const [i] of excerpts) context.push({ id: 'summary:' + i,
+        text: sections[i]!.parts[0]!, group: 'summary', priority: 0 });
+    }
+    groups.forEach((group, i) => { if (included.has('turn:' + i)) messages.push(...group); });
+    const [question, ...rest] = current;
+    if (question) messages.push(context.length ? { ...question,
+      content: intro + context.map((m) => m.text).join('\n') + boundary + question.content } : question, ...rest);
+    return messages;
+  } catch (error) {
+    if (error instanceof ContextOverflow) throw new ModelError(error.message);
+    throw error;
+  }
+}
+
 export function createChat(core: RunContext, initial: readonly TextMessage[] = []) {
-  let history = [...initial];
-  return async function ask(question: string, options: Omit<GenerateTextInput, 'messages'> = {}) {
+  const history = [...initial];
+  return async function ask(question: string, options: Options = {}) {
     const user: TextMessage = { role: 'user', content: question.trim() };
     if (!user.content) throw new TypeError('问题不能为空。');
-    const messages = [...history, user];
-    const reply = await core.run(generateText, { ...options, messages });
-    // 失败的轮次不进入下一次请求。
-    history = [...messages, { role: 'assistant', content: reply.text }];
+    const reply = await generateReply(core, history, [user], options);
+    history.push(user, { role: 'assistant', content: reply.text });
     return reply;
   };
 }

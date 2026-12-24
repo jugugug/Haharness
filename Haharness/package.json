@@ -1,6 +1,6 @@
 {
   "name": "haharness",
-  "version": "0.0.1",
+  "version": "0.0.4",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -13,13 +13,14 @@
   },
   "scripts": {
     "build": "tsc -b && npm run build:ui",
-    "build:ui": "esbuild apps/chat/ui/main.tsx --bundle --minify --outfile=apps/chat/dist/ui.js",
-    "predesktop": "npm run build --silent",
-    "desktop": "electron apps/chat",
+    "build:ui": "esbuild apps/chat/ui/main.tsx --bundle --minify --outfile=apps/chat/dist/ui.js --loader:.woff2=file --loader:.woff=file --loader:.ttf=file --asset-names=fonts/[name]-[hash]",
+    "prehaharness": "npm run build --silent",
+    "haharness": "electron apps/chat",
+    "desktop": "npm run haharness --",
     "test:desktop": "npm run build && node apps/chat/test/desktop.mjs",
     "prechat": "tsc -b apps/chat",
     "chat": "node apps/chat/dist/cli.js",
-    "test": "npm run build && node --test \"build/**/test/*.test.js\"",
+    "test": "npm run build && node --test \"build/**/test/*.test.js\" apps/chat/test/behavior.test.mjs apps/chat/test/documents.test.mjs",
     "demo": "npm run build && node build/examples/local-report/index.js",
     "check": "npm test && node build/examples/local-report/index.js"
   },

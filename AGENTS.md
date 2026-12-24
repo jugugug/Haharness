@@ -1,9 +1,10 @@
 # Haharness
 
-从仓库根目录进入项目。开始工作前读 [agent/agent.md](agent/agent.md)，它是所有开发工具共用的协作规范。若工具无法跟随链接，请直接打开该路径。当前实现以源代码、测试和 [README](README.md) 为准。
+接手时依次读取 [协作规范](agent/agent.md)、[开发背景](agent/context.md) 和 [当前交接](agent/handoff.md)。若编码工具无法跟随链接，请按路径打开文件。先理解为什么这样做，再核对工作区。
 
 - Git 根目录在这里。npm 工程在内层 `Haharness/`。使用 Node.js 22.16+，在工程目录运行 `npm ci` 和 `npm run check`。
 - 改应用看 `Haharness/apps/`，改能力看 `Haharness/packages/`。先看对应的契约和测试，保留已有工作。
-- 默认验证用 `npm run check`，修改桌面端还要运行 `npm run test:desktop`。`npm run chat` 和 `npm run desktop` 中发送的对话会交给 DeepSeek 并产生费用。不要读取、打印、提交或转发本地密钥。
+- 桌面统一用 `npm run haharness` 启动。修改桌面端还要运行 `npm run test:desktop`。桌面和命令行真实对话会发给 DeepSeek 并可能付费。不要读取、打印、提交或转发本地密钥。
+- 查现状看 [README](README.md)、实现和测试。改变既有设计前查 [决策记录](Haharness/docs/decisions/README.md)，选定范围看 [开发计划](Haharness/docs/roadmap.md)。计划不代表已经实现。
 - 新增应用或能力、修改核心时看 [开发清单](agent/development.md)。交接和发布看 [交接与发布](agent/delivery.md)。
-- 新工具优先使用这个入口。若工具要求专用规则文件，只引用此入口，避免复制整套规则。
+- 新接入的编码助手优先使用这个入口。若需要专用规则文件，只引用此入口，避免复制整套规则。

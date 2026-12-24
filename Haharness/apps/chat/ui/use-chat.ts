@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import type { Desktop, Thread, Turn } from '../src/desktop/protocol.js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Action, Desktop, Organization, Thread } from '../src/desktop/protocol.js';
 
 declare global {
   interface Window { chat: Desktop }
@@ -10,47 +10,53 @@ export function useChat() {
   const [active, select] = useState('');
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState('');
+  const running = useRef(new Set<string>());
   const current = threads.find((thread) => thread.id === active);
-
-  function updateLast(id: string, edit: (turn: Turn) => Turn) {
-    setThreads((all) => all.map((thread) => {
-      const last = thread.turns.at(-1);
-      if (thread.id !== id || last?.status !== 'generating') return thread;
-      return { ...thread, turns: [...thread.turns.slice(0, -1), edit(last)] };
-    }));
-  }
 
   useEffect(() => {
     window.chat.list().then((all) => {
       setThreads(all);
       setReady(true);
     }).catch(() => setNotice('无法读取本地会话，请重启应用。'));
-    return window.chat.onDelta((id, text) => {
-      updateLast(id, (turn) => ({ ...turn, answer: turn.answer + text }));
+    const start = window.chat.onStart((thread) => {
+      setThreads((all) => [thread, ...all.filter((t) => t.id !== thread.id)]);
     });
+    const delta = window.chat.onDelta((id, text) => {
+      setThreads((all) => all.map((thread) => {
+        if (thread.id !== id) return thread;
+        const last = thread.messages.at(-1);
+        if (last?.status !== 'generating') return thread;
+        return { ...thread, messages: [...thread.messages.slice(0, -1),
+          { ...last, content: last.content + text }] };
+      }));
+    });
+    return () => { start(); delta(); };
   }, []);
 
-  async function send(question: string) {
-    if (!ready || !question || current?.turns.at(-1)?.status === 'generating') return;
-    const id = current?.id ?? crypto.randomUUID();
-    const turn: Turn = { question, answer: '', status: 'generating' };
-    const thread: Thread = {
-      id, title: current?.title ?? question.replace(/\s+/g, ' ').slice(0, 60),
-      updated: Date.now(), turns: [...(current?.turns ?? []), turn],
-    };
-    select(id);
-    setThreads((all) => [thread, ...all.filter((item) => item.id !== id)]);
+  const run = useCallback(async (action: Action, destination = active) => {
+    if (!ready || running.current.has(destination) || (!destination && action.type !== 'send')) return false;
+    const id = destination || crypto.randomUUID();
+    running.current.add(id);
+    if (!destination) select(id);
+    setNotice('');
     try {
-      const final = await window.chat.ask(id, question);
-      updateLast(id, () => final);
+      const result = await window.chat.ask(id, action);
+      setThreads((all) => [result.thread, ...all.filter((t) => t.id !== id)]
+        .sort((a, b) => b.updated - a.updated));
+      if (result.notice) setNotice(result.notice);
+      return true;
     } catch {
-      updateLast(id, (last) => ({ ...last, status: 'error', error: '本轮未保存，请检查本地存储。' }));
+      setNotice('无法执行操作，请检查本地存储或稍后重试。');
+      if (!destination) select((value) => value === id ? '' : value);
+      return false;
+    } finally {
+      running.current.delete(id);
     }
-  }
+  }, [active, ready]);
 
-  async function rename(id: string, title: string) {
-    await window.chat.rename(id, title);
-    setThreads((all) => all.map((t) => t.id === id ? { ...t, title } : t));
+  async function rename(id: string, title: string, options: Organization) {
+    await window.chat.rename(id, title, options);
+    setThreads((all) => all.map((t) => t.id === id ? { ...t, title, ...options } : t));
   }
 
   async function remove(id: string) {
@@ -59,5 +65,12 @@ export function useChat() {
     if (active === id) select('');
   }
 
-  return { threads, current, ready, select, send, rename, remove, notice, setNotice };
+  const detach = useCallback(async (source: string, index: number) => {
+    try {
+      const next = await window.chat.detach(active, source, index);
+      setThreads((all) => [next, ...all.filter((t) => t.id !== active)]);
+    } catch { setNotice('暂时无法删除资料，请等当前回复完成后重试。'); }
+  }, [active]);
+
+  return { detach, threads, active, current, ready, select, run, rename, remove, notice, setNotice };
 }

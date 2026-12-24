@@ -1,8 +1,10 @@
+import { checkAgent } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron } from 'playwright-core';
+import { checkWorkspace, checkDocuments } from './workspace.mjs';
 import executablePath from 'electron';
 
 const profile = await mkdtemp(join(tmpdir(), 'haharness-desktop-'));
@@ -22,16 +24,58 @@ async function start() {
   // 仅替换测试进程的网络端点，仍然执行 Chat、Hacore、解析器、IPC 和渲染。
   await app.evaluate(() => {
     globalThis.fetch = async (_, { body, signal }) => {
-      const { messages, stream } = JSON.parse(body);
+      const { messages, stream, tools, thinking } = JSON.parse(body);
+      globalThis.thinking = thinking.type;
+      const last = messages.at(-1);
+      const url = 'https://example.org/haharness';
+      if (tools?.[0].type === 'deepseek_web_search') {
+        if (globalThis.pauseWeb) return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => { globalThis.webStopped = true; reject(signal.reason); });
+        });
+        const sources = [{ url, title: '工具调用示例' }];
+        return Response.json({ model: 'offline', choices: [{ finish_reason: 'stop', message: {
+          role: 'assistant', content: '网页摘要', server_tool_calls: [{ calls: [
+            { type: 'deepseek_web_search', status: 'completed', sources }] }],
+        } }] });
+      }
+      const mixed = messages.findLast((m) => m.role === 'user')?.content.toString().endsWith('大家都喊我青禾，查一下工具设计。');
+      if (mixed && last.role === 'user' && tools?.some((t) => t.function?.name === 'memory_save')) {
+        const tool_calls = [{ index: 0, id: 'save-1', type: 'function',
+          function: { name: 'memory_save', arguments: '{"text":"大家都喊我青禾","category":"nickname"}' } }];
+        const event = { model: 'offline', choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] };
+        return new Response('data: ' + JSON.stringify(event) + '\n\ndata: [DONE]\n\n');
+      }
+      if (((mixed && last.tool_call_id === 'save-1') ||
+          (last.role === 'user' && last.content.toString().endsWith('联网查询工具设计'))) &&
+          tools?.some((tool) => tool.function?.name === 'web_search')) {
+        const tool_calls = [{ index: 0, id: 'web-1', type: 'function',
+          function: { name: 'web_search', arguments: '{"text":"工具设计"}' } }];
+        const event = { model: 'offline', choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] };
+        return new Response('data: ' + JSON.stringify(event) + '\n\ndata: [DONE]\n\n');
+      }
+      globalThis.offeredWeb = !!tools?.some((tool) => tool.function?.name === 'web_search');
       if (!stream) throw new Error('expected stream');
-      globalThis.questions = messages.map((message) => message.content);
+      globalThis.identity = messages[0].content;
+      globalThis.questions = messages.filter((m) => m.role !== 'system').map((message) => message.content);
+      if (globalThis.failOnce) {
+        globalThis.failOnce = false;
+        return new Response('', { status: 429 });
+      }
       return new Response(new ReadableStream({
         start(controller) {
           function write(content, finish_reason = null) {
             const chunk = { model: 'offline', choices: [{ delta: { content }, finish_reason }] };
             controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(chunk) + '\n\n'));
           }
-          write('这是一个**流式回复**。');
+          if (thinking.type === 'enabled') {
+            const step = { model: 'offline', choices: [{ delta: { reasoning_content: 'private-marker' }, finish_reason: null }] };
+            controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(step) + '\n\n'));
+          }
+          if (globalThis.rich) {
+            write(globalThis.rich);
+            globalThis.rich = '';
+          } else write(mixed ? '青禾，查到了一个**工具设计**示例。' : '这是一个**流式回复**。');
+          if (messages.at(-1).content.toString().startsWith('请从上面回答')) write('接着**续写**。');
           signal.addEventListener('abort', () => controller.error(new Error('aborted')));
           globalThis.finish = () => {
             write('\n\n第二段也已到达。', 'stop');
@@ -52,10 +96,12 @@ try {
   assert.equal(await page.locator('.intro svg, .brand svg').count(), 0);
   await page.screenshot({ path: 'build/desktop-home.png', scale: 'css' });
   const divider = page.getByRole('separator');
-  const box = await divider.boundingBox();
-  await page.mouse.move(box.x + 4, 200);
+  await page.bringToFront();
+  await divider.hover({ position: { x: 4, y: 200 } });
   await page.mouse.down();
+  await page.mouse.move(320, 200, { steps: 6 });
   await page.mouse.move(320, 200);
+  await page.locator('[role="separator"][aria-valuenow="320"]').waitFor();
   await page.mouse.up();
   assert.equal(await divider.getAttribute('aria-valuenow'), '320');
   await page.getByTitle('隐藏侧栏', { exact: false }).click();
@@ -63,6 +109,49 @@ try {
   await page.getByTitle('显示侧栏', { exact: false }).click();
   assert.equal(await divider.getAttribute('aria-valuenow'), '320');
 
+  const settings = page.getByRole('button', { name: '设置', exact: true });
+  const memoryTab = page.getByRole('button', { name: '记忆', exact: true });
+  const about = page.getByLabel('关于你', { exact: true });
+  const closeSettings = page.getByTitle('关闭设置');
+  await settings.click();
+  assert.equal(await about.inputValue(), '');
+  await about.fill('在测试环境进行设计');
+  const custom = page.getByLabel('自定义指令');
+  await custom.fill('默认先给结论，使用简洁的中文。');
+  await page.locator('.instruction-preview summary').click();
+  await page.getByText(/用户长期交流偏好/).waitFor();
+  await page.screenshot({ path: 'build/desktop-instructions.png', scale: 'css' });
+  await custom.fill('');
+  await page.getByText('保存', { exact: true }).click();
+  await page.locator('.settings .save:disabled').waitFor();
+  await memoryTab.click();
+  await page.getByText('添加记忆').click();
+  await page.getByLabel('记忆内容').fill('喜欢简洁');
+  await page.getByLabel('记忆类型').selectOption('preference');
+  const base = page.getByRole('button', { name: /基础记忆/ });
+  assert.equal(await base.getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: /按需记忆/ }).click();
+  await page.screenshot({ path: 'build/desktop-memory-editor.png', scale: 'css' });
+  await page.getByText('保存', { exact: true }).click();
+  await page.getByText('按需 1').click();
+  await page.getByText('长期偏好 · 手动填写').waitFor();
+  await page.getByText('全部', {exact:true}).click();
+  await page.screenshot({ path: 'build/desktop-memory-list.png', scale: 'css' });
+  await page.getByLabel('搜索记忆').fill('简洁');
+  await page.getByTitle('编辑记忆').click();
+  assert.equal(await base.getAttribute('aria-pressed'), 'false');
+  await base.click();
+  await page.getByLabel('记忆内容').fill('简洁清晰');
+  await page.getByText('保存', { exact: true }).click();
+  await page.getByText('简洁清晰').first().waitFor();
+  await page.getByText('基础 2').waitFor();
+  await page.getByTitle('删除记忆').click();
+  await page.getByText('确认删除').click();
+  await page.getByText('没有匹配的记忆').waitFor();
+  await page.getByText('清空记忆').click();
+  await page.getByText('确认删除').click();
+  await page.getByText('管理记忆 · 0').waitFor();
+  await closeSettings.click();
   const input = page.locator('textarea');
   await input.fill('请做一个流式输出测试');
   await input.press('Enter');
@@ -77,10 +166,10 @@ try {
   await page.getByLabel('搜索对话').fill('不存在的关键词');
   await page.getByText('没有匹配的对话').waitFor();
   await page.getByTitle('清空搜索').click();
-  await page.getByText('深色外观').click();
+  await page.getByTitle('深色外观').click();
   await page.locator('html.dark').waitFor();
   await page.screenshot({ path: 'build/desktop-dark.png', scale: 'css' });
-  await page.getByText('浅色外观').click();
+  await page.getByTitle('浅色外观').click();
   await input.fill('这轮需要中止');
   await input.press('Enter');
   await page.getByTitle('停止生成').click();
@@ -94,8 +183,67 @@ try {
   await page.getByTitle('停止生成').waitFor();
   await page.locator('.markdown').last().getByText('流式回复').waitFor();
   const questions = await app.evaluate(() => globalThis.questions);
+  assert.match(await app.evaluate(() => globalThis.identity), /Haharness.*deepseek-flash/);
   assert.equal(questions.length, 3);
   assert.ok(!questions.includes('这轮需要中止'));
+  await app.evaluate(() => globalThis.finish());
+  await page.locator('article').last().getByTitle('复制回复').waitFor();
+  const box2 = page.getByLabel('消息', { exact: true });
+  await box2.fill('草稿');
+  const first = page.locator('article').first();
+  await first.hover();
+  await first.getByTitle('重新生成').click();
+  await first.getByText(/移除后续 2 轮/).waitFor();
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  await first.getByText('取消', { exact: true }).click();
+  await first.getByTitle('编辑消息').click();
+  await first.getByText(/移除后续 2 轮/).waitFor();
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  const editor = first.getByLabel('编辑问题');
+  assert.equal(await editor.inputValue(), '请做一个流式输出测试');
+  await editor.press('Shift+Enter');
+  assert.ok((await editor.inputValue()).includes('\n'));
+  await editor.press('Escape');
+  await first.getByText('请做一个流式输出测试', { exact: true }).waitFor();
+  assert.equal(await page.locator('article').count(), 3);
+  await first.getByTitle('编辑消息').click();
+  await page.getByLabel('编辑问题').fill('替换后的问题');
+  await page.screenshot({ path: 'build/desktop-edit.png', scale: 'css' });
+  await first.getByRole('button', { name: '发送', exact: true }).click();
+  await page.locator('.markdown strong').waitFor();
+  assert.equal(await page.locator('article').count(), 1);
+  assert.equal(await box2.inputValue(), '草稿');
+  assert.deepEqual(await app.evaluate(() => globalThis.questions), ['替换后的问题']);
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('重新生成').click();
+  await page.getByTitle('停止生成').waitFor();
+  await page.locator('.markdown strong').waitFor();
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  assert.equal(await page.locator('article').count(), 1);
+  await app.evaluate(() => { globalThis.failOnce = true; });
+  await box2.press('Enter');
+  await page.getByText(/HTTP 429/).waitFor();
+  await page.getByText('重试', { exact: true }).click();
+  await page.locator('article').last().locator('.markdown strong').waitFor();
+  await page.getByTitle('停止生成').click();
+  await page.getByText('继续生成', { exact: true }).click();
+  await page.getByTitle('停止生成').waitFor();
+  await page.locator('article').last().locator('.markdown strong').nth(1).waitFor();
+  assert.equal((await app.evaluate(() => globalThis.questions)).at(-2), '这是一个**流式回复**。');
+  await app.evaluate(() => globalThis.finish());
+  await page.locator('article').last().getByTitle('重新生成').waitFor();
+  assert.equal(await page.locator('article').count(), 2);
+  await box2.fill('中断测试');
+  await box2.press('Enter');
+  await page.locator('article').last().locator('.markdown strong').waitFor();
+  await app.close();
+  page = await start();
+  await page.getByTitle('替换后的问题').click();
+  await page.getByText('上次生成已中断').waitFor();
+  assert.equal(await page.locator('article').count(), 3);
+  await page.getByText('继续生成', { exact: true }).click();
+  await page.locator('article').last().locator('.markdown strong').nth(1).waitFor();
   await page.keyboard.press('Control+n');
   await page.locator('h1').waitFor();
   await app.evaluate(() => globalThis.finish());
@@ -107,6 +255,103 @@ try {
   await page.getByText('删除', { exact: true }).click();
   await page.getByText('确认删除', { exact: true }).click();
   await page.getByText('暂无历史对话').waitFor();
+  const web = page.getByRole('button', { name: '联网', exact: true });
+  assert.equal(await web.getAttribute('aria-pressed'), 'false');
+  await web.click();
+  await page.getByText(/额外产生 API 用量/).waitFor();
+  await page.getByLabel('消息', { exact: true }).fill('联网查询工具设计');
+  await page.getByTitle('发送消息 (Enter)').click();
+  await page.getByText('获得 1 个网页来源').waitFor();
+  await page.locator('.markdown strong').waitFor();
+  assert.equal(await web.getAttribute('aria-pressed'), 'false');
+  await app.evaluate(() => globalThis.finish());
+  await page.getByText(/工具调用 · 1 次/).click();
+  await page.getByText(/网页来源 · 1/).click();
+  await page.getByText(/example.org\/haharness/).waitFor();
+  await page.getByTitle('复制网址').waitFor();
+  await page.screenshot({ path: 'build/desktop-tools.png', scale: 'css' });
+  await page.getByLabel('消息', { exact: true }).fill('普通追问');
+  await page.getByTitle('发送消息 (Enter)').click();
+  await page.locator('article').last().locator('.markdown strong').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.offeredWeb), false);
+  await page.getByTitle('停止生成').click();
+  await page.getByText('已停止生成').waitFor();
+  await app.evaluate(() => { globalThis.pauseWeb = true; });
+  await web.click();
+  await page.getByLabel('消息', { exact: true }).fill('联网查询工具设计');
+  await page.getByTitle('发送消息 (Enter)').click();
+  const last = page.locator('article').last();
+  await last.getByText('执行中').waitFor();
+  await page.getByTitle('停止生成').click();
+  await last.getByText('已停止生成').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.webStopped), true);
+  await last.locator('.tool-log summary').click();
+  await last.getByText('未完成', { exact: true }).waitFor();
+  await app.evaluate(() => { globalThis.pauseWeb = false; });
+  await page.keyboard.press('Control+n');
+  await page.locator('h1').waitFor();
+  await web.click();
+  await page.getByLabel('消息', { exact: true }).fill('大家都喊我青禾，查一下工具设计。');
+  await page.getByTitle('发送消息 (Enter)').click();
+  await page.getByText('获得 1 个网页来源').waitFor();
+  await page.locator('.markdown strong').waitFor();
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  await page.getByText(/工具调用 · 2 次/).click();
+  await page.getByText(/网页来源 · 1/).click();
+  await page.locator('.memory-event').getByText('查看').waitFor();
+  await page.screenshot({ path: 'build/desktop-memory-tools.png', scale: 'css' });
+  await page.locator('.memory-event').getByText('查看').click();
+  await page.getByText('大家都喊我青禾', { exact: true }).waitFor();
+  await page.getByText('称呼 · 聊天中了解').waitFor();
+  await page.getByTitle('关闭设置').click();
+  await page.getByText('撤销', { exact: true }).click();
+  await page.getByText('已撤销', { exact: false }).waitFor();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '记忆', exact: true }).click();
+  await page.getByText('管理记忆 · 0').waitFor();
+  await page.screenshot({ path: 'build/desktop-memory-settings.png', scale: 'css' });
+  await page.getByText('添加记忆').click();
+  await page.getByLabel('记忆类型').selectOption('nickname');
+  await page.getByLabel('记忆内容').fill('叫我小竹');
+  await page.getByText('保存', { exact: true }).click();
+  await page.getByText('称呼 · 手动填写').waitFor();
+  await page.getByTitle('关闭设置').click();
+  await page.getByTitle('深色外观').click();
+  await page.locator('html.dark').waitFor();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '记忆', exact: true }).click();
+  await page.getByText('基础 1').waitFor();
+  await page.screenshot({ path: 'build/desktop-memory-dark.png', scale: 'css' });
+  await page.getByTitle('关闭设置').click();
+  await page.keyboard.press('Control+n');
+  await page.locator('h1').waitFor();
+  await page.getByLabel('消息', { exact: true }).fill('我是谁？');
+  await page.getByTitle('发送消息 (Enter)').click();
+  await page.locator('.markdown strong').waitFor();
+  const messages = await app.evaluate(() => globalThis.questions);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /已保存的基础记忆.*叫我小竹[\s\S]*我是谁/);
+  assert.doesNotMatch(messages[0], /青禾/);
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  await checkWorkspace(page, app, profile);
+  await checkDocuments(page, app);
+  await checkAgent(page, app);
+  await app.close();
+  page = await start();
+  await page.getByTitle('查看归档').click();
+  await page.getByTitle('阅读笔记').click();
+  assert.equal(await page.getByLabel('消息', { exact: true }).inputValue(), '保留的草稿');
+  await page.getByTitle('对话选项').click();
+  assert.ok(await page.getByLabel('置顶').isChecked());
+  assert.ok(await page.getByLabel('归档').isChecked());
+  assert.equal(await page.getByLabel('分组', {exact:true}).inputValue(), '读书');
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByLabel('搜索对话').fill('找出花灯展台');
+  await page.locator('.hit').first().click();
+  await page.getByText('候选 5 · 已读 2 · 明确引用 1').waitFor();
+  await page.getByText('已提交给模型').waitFor();
   console.log('Electron offline smoke test passed');
 } finally {
   if (app?.process().exitCode === null) await app.close();

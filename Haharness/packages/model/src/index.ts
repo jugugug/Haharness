@@ -1,4 +1,5 @@
-export { createDeepSeek } from './deepseek.js';
+export { createDeepSeek, createDeepSeekMessages, createDeepSeekWeb, deepSeekModel, OutputLimitError } from './deepseek.js';
+export * from './message.js';
 export {
   generateText,
   ModelError,

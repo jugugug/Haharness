@@ -19,9 +19,15 @@ console.log(reply.text);
 - 使用 [DeepSeek Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 的 `deepseek-flash`，关闭思考模式。只将角色和文本作为对话数据发送。
 - 每次调用最多发送一次请求。整段回复超时为 60 秒，流式回复总超时为 180 秒。不会跟随重定向或自动重试。失败抛出 `ModelError`，不会把请求头、服务端错误正文或密钥放进错误信息。HTTP 状态的含义见 [官方错误码](https://api-docs.deepseek.com/zh-cn/quick_start/error_codes/)。
 
+## 结构化消息和联网
+
+`generateMessage` 由 `createDeepSeekMessages` 提供。输入包含 messages、tools 和可选的 signal、onDelta。工具 ID 中的点映射为下划线，映射冲突会在本地拒绝。支持流式和整段返回。模型可返回非空最终文本或带 ID 的 toolCalls，arguments 保留 JSON 原文。流式按 index 拼接，等待完整终止事件后才返回调用。下一步必须按调用 ID 提供 tool 消息。模型包不执行客户端函数。
+
+`lookupWeb` 由 `createDeepSeekWeb` 提供，使用相同密钥和端点。每次只传入一个查询或链接及固定指令，声明对应的 [服务端联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)。只有成功的服务端调用并有网页来源才返回摘要和 pages。摘要由模型生成，不能等同于网页原文。服务端决定实际搜索和抓取行为，可能产生额外费用。
+
 ## 流式调用
 
-传入可选的 `onDelta` 回调开启流式模式。回调只接收新增片段。调用方可以通过 `AbortController.abort()` 停止生成。回调和取消信号只在本地工作，只有完整结束的消息才会作为 Promise 的成功结果返回。
+传入可选的 `onDelta` 回调开启流式模式。回调只接收新增片段。调用方可以通过 `AbortController.abort()` 停止生成。回调和取消信号只在本地工作，只有完整结束的消息才会作为 Promise 的成功结果返回。流式输出达到长度限制会抛出 ModelError 的子类 OutputLimitError，使用者可以保留已经接收的片段并提供续写操作。
 
 ```ts
 const controller = new AbortController();
@@ -31,3 +37,13 @@ const reply = await core.run(generateText, {
   signal: controller.signal,
 });
 ```
+
+### 结构化消息的思考模式
+
+`generateMessage` 的 `thinking` 默认关闭。开启后用 `onThinking` 通知收到思考信号，回调不提供原文。适配器遵循 [DeepSeek 思考模式协议](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)，以本轮返回的工具调用数组为弱引用键，在同一个实现内回传工具步骤需要的协议片段。后续步骤要保留原始 `toolCalls` 数组，不要复制或反序列化它。缺失配对时拒绝继续。思考正文不进入普通历史、事件或导出。纯文本和独立网页查询仍关闭思考。
+
+## 图像与输入用量
+
+结构化 `generateMessage` 的 user 消息可带 `images`，适配器将正文和最多 4 张本地 PNG 或 JPEG 数据 URL 依次编码为[视觉输入](https://api-docs.deepseek.com/zh-cn/guides/vision/)。不接受远程图片地址，普通 `generateText` 不接受图片。返回的 `promptTokens` 来自服务端本次输入统计，缺失时不估填。`totalTokens` 还包括输出。
+
+DeepSeek 结构化调用只认工具协议字段。适配器检查混入普通回答的 DSML 调用标记，包含跨流式片段的标记。遇到异常时中止并提示重试，不把正文解析为可执行操作。

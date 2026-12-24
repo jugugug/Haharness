@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { sqliteMemory } from '@haharness/memory';
+import { createHacore } from '@haharness/hacore';
+import { generateText, ModelError, OutputLimitError } from '@haharness/model';
+import { Conversations } from '@haharness/chat/conversations';
+
+function fixture(t: TestContext) {
+  const folder = mkdtempSync(join(tmpdir(), 'conversations-'));
+  const path = join(folder, 'db');
+  const core = createHacore();
+  let chats: Conversations | undefined;
+  t.after(() => { chats?.close(); rmSync(folder, { recursive: true }); });
+  const open = () => {
+    chats?.close();
+    chats = new Conversations(path, () => core);
+    return chats;
+  };
+  return { core, path, open };
+}
+
+const noop = () => {};
+const send = (db: Conversations, question: string, id = 'A') =>
+  db.ask(id, { type: 'send', question }, noop, noop);
+
+test('旧 JSON 迁移只执行一次，历史编辑覆盖后删除后续，失败重生成保留原文', async (t) => {
+  const { core, path, open } = fixture(t);
+  const old = new DatabaseSync(path);
+  old.exec('CREATE TABLE threads (id TEXT, title TEXT, updated INTEGER, turns TEXT)');
+  old.prepare('INSERT INTO threads VALUES (?,?,?,?)').run('A', '自定义标题', 10, JSON.stringify([
+    { question: 'Q1', answer: 'A1', status: 'complete' },
+    { question: 'Q2', answer: 'A2', status: 'stopped' },
+    { question: 'Q3', answer: '', status: 'error', error: '出错' },
+  ]));
+  old.close();
+  const db = open();
+  const first = db.list()[0]!;
+  assert.equal(first.messages.length, 6);
+  assert.equal(first.messages[5]!.error, '出错');
+  const target = first.messages[0]!.id;
+  core.register(generateText, () => { throw new ModelError('失败'); });
+  const result = await db.ask('A', { type: 'regenerate', target }, noop, noop);
+  assert.match(result.notice!, /保留/);
+  assert.deepEqual(db.list(), [first]);
+  const requests: string[][] = [];
+  core.replace(generateText, ({ messages }) => {
+    requests.push(messages.filter((m) => m.role !== 'system').map((m) => m.content));
+    return { text: 'new', model: 'offline' };
+  });
+  await db.ask('A', { type: 'edit', question: 'edited', target }, noop, noop);
+  const after = open();
+  const thread = after.list()[0]!;
+  assert.equal(thread.title, first.title);
+  assert.deepEqual(thread.messages.map((m) => m.content), ['edited', 'new']);
+  assert.equal(thread.messages[1]!.parent, target);
+  await after.ask('A', { type: 'regenerate', target }, noop, noop);
+  await send(after, 'Q4');
+  assert.deepEqual(requests, [['edited'], ['edited'], ['edited', 'new', 'Q4']]);
+  after.remove('A');
+  assert.deepEqual(open().list(), []);
+});
+
+test('错误重试、截断续写只更新同一回答，下一轮仅带完整结果', async (t) => {
+  const { core, open } = fixture(t);
+  const requests: string[][] = [];
+  core.register(generateText, ({ messages, onDelta }) => {
+    requests.push(messages.filter((m) => m.role !== 'system').map((m) => m.content));
+    if (requests.length === 1) throw new ModelError('失败');
+    if (requests.length === 2) {
+      onDelta?.('已完成部分');
+      throw new OutputLimitError('截断');
+    }
+    return { text: '已完成部分和续写', model: 'offline', totalTokens: 15 };
+  });
+  const db = open();
+  const { thread } = await send(db, '问题');
+  const target = thread.messages[0]!.id;
+  const retry = await db.ask('A', { type: 'retry', target }, noop, noop);
+  assert.equal(retry.thread.messages[1]!.status, 'truncated');
+  await db.ask('A', { type: 'continue', target }, noop, noop);
+  const saved = db.list()[0]!;
+  assert.equal(saved.messages.length, 2);
+  assert.equal(saved.messages[1]!.id, thread.messages[1]!.id);
+  assert.equal(saved.messages[1]!.totalTokens, 15);
+  await send(db, '继续讨论');
+  assert.deepEqual(requests.slice(0, 2), [['问题'], ['问题']]);
+  assert.deepEqual(requests[2]!.slice(0, 2), ['问题', '已完成部分']);
+  assert.deepEqual(requests[3], ['问题', '已完成部分和续写', '继续讨论']);
+});
+
+test('首段到达即可关闭；并发隔离、重启不发请求，恢复中断记录', async (t) => {
+  const { core, open } = fixture(t);
+  const ready = Promise.withResolvers<void>();
+  let count = 0;
+  core.register(generateText, async ({ onDelta, signal, messages }) => {
+    if (++count === 1) {
+      onDelta?.('片段');
+      ready.resolve();
+      await new Promise<void>((resolve) => signal!.addEventListener('abort', () => resolve()));
+      throw new Error();
+    }
+    assert.equal(messages.length, 2);
+    assert.equal(messages[0]?.role, 'system');
+    return { model: 'offline', text: 'ok' };
+  });
+  const db = open();
+  const running = send(db, 'Q');
+  await ready.promise;
+  assert.equal(db.list()[0]?.messages[1]?.status, 'generating');
+  await assert.rejects(send(db, '重复'), /正在生成/);
+  await send(db, 'other', 'B');
+  const after = open();
+  await running;
+  const last = after.list().find((item) => item.id === 'A')!.messages[1]!;
+  assert.equal(last.status, 'interrupted');
+  assert.equal(last.content, '片段');
+  assert.equal(count, 2);
+  await send(after, '新问题');
+});
+
+test('续写失败再重试使用原续写请求，不重复问题或失败片段', async (t) => {
+  const { core, open } = fixture(t);
+  const requests: string[][] = [];
+  core.register(generateText, ({ messages, onDelta }) => {
+    requests.push(messages.filter((m) => m.role !== 'system').map((m) => m.content));
+    if (requests.length === 1) {
+      onDelta?.('开头');
+      throw new OutputLimitError('截断');
+    }
+    if (requests.length === 2) {
+      onDelta?.('网络中断前的内容');
+      throw new ModelError('网络异常');
+    }
+    return { text: '结尾', model: 'offline' };
+  });
+  const db = open();
+  const target = (await send(db, 'Q')).thread.messages[0]!.id;
+  await db.ask('A', { type: 'continue', target }, noop, noop);
+  const result = await open().ask('A', { type: 'retry', target }, noop, noop);
+  assert.deepEqual(requests[1], requests[2]);
+  assert.deepEqual(result.thread.messages.map((m) => m.content), ['Q', '开头结尾']);
+});
+
+test('旧库迁移中发现无效记录时回滚，旧表仍可修复并重新迁移', (t) => {
+  const { open, path } = fixture(t);
+  const old = new DatabaseSync(path);
+  old.exec("CREATE TABLE threads (id TEXT, title TEXT, updated INTEGER, turns TEXT); " +
+    "INSERT INTO threads VALUES ('A','一',10,'[]'),('B','二',20,'invalid')");
+  old.close();
+  assert.throws(open);
+  const check = new DatabaseSync(path);
+  assert.equal(check.prepare('SELECT * FROM threads').all().length, 2);
+  assert.equal(check.prepare('SELECT * FROM memory_v1').all().length, 0);
+  check.exec("UPDATE threads SET turns='[]' WHERE id='B'");
+  check.close();
+  assert.equal(open().list().length, 2);
+});
+
+test('历史回答重新生成成功后只剩新的回答，后续上下文不包含被替换的内容', async (t) => {
+  const { core, open } = fixture(t);
+  const calls: string[][] = [];
+  core.register(generateText, ({ messages }) => {
+    calls.push(messages.filter((m) => m.role !== 'system').map((m) => m.content));
+    return { text: '回答' + calls.length, model: 'offline' };
+  });
+  const db = open();
+  const target = (await send(db, '第一问')).thread.messages[0]!.id;
+  await send(db, '第二问');
+  await db.ask('A', { type: 'regenerate', target }, noop, noop);
+  const after = open();
+  assert.deepEqual(after.list()[0]!.messages.map((m) => m.content), ['第一问', '回答3']);
+  await send(after, '追问');
+  assert.deepEqual(calls.slice(2), [['第一问'], ['第一问', '回答3', '追问']]);
+});
+
+test('真实续写场景：短编号行跨多个增量重发时只展示和保存一次', async (t) => {
+  const { core, open } = fixture(t);
+  const prefix = '05：鸟语花香\n06：万';
+  const parts = ['0', '6：', '万紫', '千红'];
+  core.register(generateText, ({ messages, onDelta }) => {
+    if (messages.length === 2) {
+      onDelta?.(prefix);
+      throw new OutputLimitError('截断');
+    }
+    for (const part of parts) onDelta?.(part);
+    return { text: parts.join(''), model: 'offline' };
+  });
+  const db = open();
+  const target = (await send(db, '列举成语')).thread.messages[0]!.id;
+  let delta = '';
+  await db.ask('A', { type: 'continue', target }, noop, (text) => { delta += text; });
+  assert.equal(delta, '紫千红');
+  assert.equal(open().list()[0]!.messages[1]!.content, prefix + delta);
+});
+
+test('裁剪按整轮，原文仍保留，超预算的必要内容不发送', async (t) => {
+  const { core, open } = fixture(t);
+  const sizes: number[] = [];
+  core.register(generateText, ({ messages }) => {
+    sizes.push(messages.length);
+    return { model: 'offline', text: 'a'.repeat(15000) };
+  });
+  const db = open();
+  await send(db, 'b'.repeat(15000));
+  const result = await send(db, 'next');
+  assert.equal(result.thread.messages.length, 4);
+  assert.equal(result.thread.messages[3]!.omitted, 1);
+  const large = await send(db, 'x'.repeat(35000));
+  assert.match(large.thread.messages[5]!.error!, /预算/);
+  assert.deepEqual(sizes, [2, 2]);
+});
+
+test('兼容旧笔记，读取不扩大外发范围，手动升级用途后跨重启保留', async (t) => {
+  const { core, path, open } = fixture(t);
+  const old = new DatabaseSync(path);
+  const store = sqliteMemory(old, 'personal');
+  const scope = 'local-user';
+  store.change([
+    { put: { scope, id: 'a', kind: 'note', text: '旧基础资料', source: 'learned',
+      metadata: { kind: 'about', origin: 'learned' } } },
+    { put: { scope, id: 'b', kind: 'note', text: '旧私有内容', source: 'explicit',
+      metadata: { kind: 'saved', origin: 'explicit', source: { thread: 'old', message: 'foo' } } } },
+  ]);
+  old.close();
+  let prompt = '';
+  core.register(generateText, ({ messages }) => {
+    prompt = JSON.stringify(messages);
+    return { text: '收到', model: 'fixture' };
+  });
+  const db = open();
+  await send(db, '你好');
+  assert.match(prompt, /旧基础资料/);
+  assert.doesNotMatch(prompt, /旧私有内容/);
+  db.change(db.notebook().revision, { type: 'save', id: 'b', text: '旧私有内容', usage: 'base' });
+  const again = open();
+  assert.equal(again.notebook().notes.find((n) => n.id === 'b')?.source?.message, 'foo');
+  await send(again, '你好', 'B');
+  assert.match(prompt, /旧私有内容/);
+});
+
+test('分组、置顶、归档、手动标题跨重启保留，导出只选定的对话', async (t) => {
+  const { core, open } = fixture(t);
+  core.register(generateText, () => ({ model: 'offline', text: '文档简报' }));
+  const first = open();
+  await send(first, '其他秘密', 'other');
+  const a = await first.ask('one', { type: 'send', question: '# 简报\n材料', materials: [
+    { title: '资料.md', text: '待核验的原文' }] }, noop, noop);
+  assert.equal(a.thread.title, '简报');
+  assert.match(first.markdown('one'), /资料.md[\s\S]+待核验的原文/);
+  first.rename('one', '手写标题', { archived: true, group: '设计', pinned: true });
+  const id = a.thread.messages[0]!.id;
+  await first.ask('one', { type: 'edit', target: id, question: '新问题' }, noop, noop);
+  const restored = open();
+  const state = restored.list().find((thread) => thread.id === 'one')!;
+  assert.equal(state.title, '手写标题');
+  assert.equal(state.archived, true);
+  assert.equal(state.pinned, true);
+  assert.equal(state.group, '设计');
+  const md = restored.markdown('one');
+  assert.match(md, /手写标题[\s\S]+新问题[\s\S]+文档简报/);
+  assert.doesNotMatch(md, /其他秘密|reasoning_content/);
+  restored.remove('one');
+  assert.throws(() => restored.markdown('one'));
+});

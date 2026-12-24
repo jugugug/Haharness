@@ -1,27 +1,75 @@
 # Haharness 的工程边界
 
+本页描述当前实现。了解边界的来由可查[设计取舍](principles.md)与[决策记录](decisions/README.md)。后续改动见[开发计划](roadmap.md)。
+
 整个产品共用一个 npm 工作区、一份锁文件和一套 TypeScript 基础配置。工作区发现 `apps/*` 和 `packages/*`。
 
-## Chat 怎样使用模型
+在工程目录使用 `npm run haharness` 完成构建并启动 Electron。主进程和 React 渲染进程随应用一起启动，通过预加载桥通信，不依赖本机 HTTP 服务。命令行 Chat 是可选入口。
+
+## 桌面 Agent 如何运行
+
+应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、runLoop 和 buildContext。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
+
+1. [Chat 工具](../apps/chat/src/desktop/tools.ts) 复用历史过滤函数。memory.search 和 memory.read 可读取关于你和已保存记忆，memory.save、memory.update、memory.forget 执行单条变更。history.list、history.search 和 history.read 只访问其他会话可引用的问答。阅读引用只在本轮有效。
+2. [Tools](../packages/tools/README.md) 在每次执行前检查参数和权限。web.search 和 web.read 通过可替换查询函数使用 lookupWeb，单独按需请求 DeepSeek。只有联网开关开启的本次发送会装配联网权限。
+3. [Loop](../packages/loop/README.md) 通过同一 Hacore 运行上下文调用模型和工具。每步由 Chat 重新构建上下文，将工具描述和完整调用、结果序列计入必要预算。只传回工具结果的公开数据。工具请求前的临时输出会清除，最终回答仍占单个位置。
+4. 本地回答元数据保存执行摘要、相关记忆标识、历史引用和网页来源。原始工具参数和工具响应不会单独写入时间线。退出时取消，启动不会恢复执行。
+
+## 纯文本路径
+
+命令行和未装配 Loop 的宿主可使用 generateText。桌面运行时统一走 generateMessage，即使工具列表为空也允许直接回答。
 
 ```text
 apps/chat 的运行环境读取本地配置
   └─ core.register(generateText, createDeepSeek({ apiKey }))
 
-提问 → Chat 组装本轮消息 → core.run(generateText, { messages, ...options })
+提问 → Chat 决定历史范围和必要消息 → Context 按预算选组 → Chat 组装本轮消息 → core.run(generateText, { messages, ...options })
   → packages/model 发起请求 → DeepSeek → 返回文本与用量
   → Chat 追加成功轮次并输出回复
 ```
 
-模型能力只处理当次输入。会话历史由 [Chat](../apps/chat/src/chat.ts) 管理，模型选择、请求格式与响应检查由 [DeepSeek 实现](../packages/model/src/deepseek.ts) 负责。其他产品入口可以调用同一契约并自行构造消息。Hacore 只看见契约和提供方。
+模型能力只处理当次输入。[Chat](../apps/chat/src/chat.ts) 定义上下文策略和对话行为，模型选择、请求格式与响应检查由 [DeepSeek 实现](../packages/model/src/deepseek.ts) 负责。其他产品入口可以调用同一契约并自行构造消息。Hacore 只看见契约和提供方。
+
+### 信息与上下文
+
+[Memory](../packages/memory/README.md) 提供固定命名空间内的记录读写和查询。[桌面历史](../apps/chat/src/desktop/history.ts) 持有 SQLite 连接并同步调用 Memory 接口，使用 chat 空间和会话 ID 范围。宿主也可以在 Hacore 注册相同的读写能力。Memory 不解析消息角色或选择要发给模型的材料。
+
+[Context](../packages/context/README.md) 提供通用分组选择和用量报告。Chat 将已完成的问答按轮分组，当前请求必须完整保留。续写将原问题、已生成文本和续写指令一起设为必要内容。应用暂用 32768 的估算预算，预留 4096 给输出。这是应用侧选择策略，服务端实际用量由模型报告。Hacore 的 RunContext 只负责能力调用。
+
+### 桌面记忆与身份
+
+宿主绑定两个固定的 Memory 空间。chat 保存原始消息，personal 保存当前本机用户的偏好、可编辑的自由文本与长期记忆。用户无需建立档案。Memory 只提供记录、查找和排序，Context 只处理分组、去重键、优先级和容量。两者均不导入产品或模型。
+
+- [Notebook](../apps/chat/src/desktop/notebook.ts) 负责设置与记忆修改，分别保存事实类型、使用方式、来源与时间。旧版按原来的可见性补齐默认值，详见[记忆分层决定](decisions/0007-memory-usage.md)。修订号防止慢请求覆盖用户刚改过的记录。删除时只保留需排除的消息 ID，原始会话独立管理。
+- [记忆工具](../apps/chat/src/desktop/memory-tools.ts) 由主模型在 Loop 中按需调用，没有预先分类或独立学习请求。新增时模型选择事实类型。写入需能追溯到本轮用户原话。更正保留用户指定的用途。宿主校验开关、敏感内容、修订号和本轮引用。仅发送或编辑可写。关闭自动了解且无明确写入指令时隐藏新增和更新工具，授权检查在执行时再次生效，单条遗忘必须有用户原话中的唯一目标，并在桌面接受本次删除。批量清空只在设置中确认。每次成功操作都会刷新本轮修订号，外部修改导致旧运行中止。已提交操作不随生成失败回滚。
+- [对话背景](../apps/chat/src/desktop/recall.ts) 按使用方式挑选基础资料，由 Context 在独立分组预算内选择，首选称呼优先。开启个人记忆时可提示仍有按需资料，正文需查阅后才提供。每步通过[运行时指令](../apps/chat/src/desktop/instructions.ts)组织产品与模型身份、本地时间、读写与联网边界、当前目标和长期指令。UI 与请求复用长期指令格式。行为回归见[评估说明](evaluation.md)。不会预先检索其他会话。历史工具只在开关开启后读取允许引用的问答，支持日期和分页，按实际结果记录来源。Loop 再次调用模型前会移除过期查询内容，保留配对 ID。记忆操作与联网权限独立，联网只限当次发送。
+- 命令行提供产品身份和当前模型信息，不读取桌面记忆或数据库。
+
+### 第二阶段的桌面状态
+
+[输入草稿](../apps/chat/ui/drafts.tsx)以会话 ID 隔离，空 ID 代表新对话。排队绑定当前回答，等待明确成功才提交。主进程校验资料数量、长度和选项。已发送的附件或引用作为用户消息的独立字段保存，原始片段只在所属轮次计入输入预算，记忆写入证据仍只取提问原文。用户本地搜索可以查看归档和材料，不会自动扩大历史工具范围。
+
+会话头元数据记录手动标题、置顶、分组和归档。导出和外链确认在主进程执行，页面不能指定本地写入路径。回答仅从本地打包资源加载代码高亮、KaTeX 样式与字体。详细取舍见[决策 0008](decisions/0008-chat-turns.md)。
+
+### 第三阶段的上下文与文件
+
+[应用策略](../apps/chat/src/chat.ts)协调当前问题、历史整轮、原话摘录和模型工作序列。[分组预算](../packages/context/README.md)支持非文本额外成本与校准系数。Loop 聚合整轮用量，另传末次输入量，避免将多步总计当作一次输入。增量摘录按消息 ID 和更新时间缓存，重新选择前过滤权限失效和撤回的消息。每次调用只读取当前可用来源。长工具结果可缩成摘录或失效提示，调用数组和配对关系保持不变。
+
+[受限桥接](../apps/chat/src/desktop/main.ts)接收文件名与字节，[解析线程](../apps/chat/src/desktop/parse-local.ts)返回有位置标记的片段。渲染层在本地选择，提交时只传选中内容，主进程重新检查范围。模型适配器将图片编入用户消息，原始文件、未选部分及本地路径均不进入请求。文件当轮不提供联网和记忆写入。已发送的片段、上下文报告和失效状态随消息元数据持久化。详见[决策 0009](decisions/0009-context-files.md)。
+
+### 第四阶段的执行控制
+
+[Loop](../packages/loop/src/index.ts) 在调用组之间和模型请求前后检查暂停、取消与修订。独立的本地读取限并发，结果按请求顺序回传。记忆写入、计划变更、联网和需要确认的操作保序。工具事件通过 callId 关联具体操作，模型接收的调用数组仍保持原身份。
+
+[运行控制](../apps/chat/src/desktop/execution.ts) 隔离不同会话和同一回答的不同运行。补充作为本轮用户要求保留，原问题仍是记忆写入和链接授权的依据。应用启动后只恢复结果和公开记录，不恢复旧授权。用户在[界面](../apps/chat/ui/execution.tsx)中可以核对模型提出的计划和实际执行的动作。候选、已读和明确引用分别按实际返回、工具类型和最终回答标记计算。[决策 0010](decisions/0010-agent-control.md)
 
 ### 桌面对话
 
-Chat 有终端和桌面两种入口。两者复用 [运行环境](../apps/chat/src/runtime.ts)。Electron 主进程在首次提问时初始化模型，通过 [对话管理](../apps/chat/src/desktop/conversations.ts) 从 SQLite 取出本会话成功的轮次。主进程给每次请求分配一个可取消的信号，允许切换到不同会话。相同会话一次只生成一条回复。
+Chat 有终端和桌面两种入口。两者复用 [运行环境](../apps/chat/src/runtime.ts)。Electron 主进程在首次提问时初始化模型，通过 [对话管理](../apps/chat/src/desktop/conversations.ts) 选择操作位置之前的完整问答。编辑覆盖原问题，重新生成和重试复用同一回答位置，续写追加到已有文本。没有对话分支。主进程给每次请求分配一个可取消的信号，允许切换到不同会话。相同会话一次只生成一条回复。
 
-模型实现按 SSE 事件解码，不假设一个网络包恰好是一段文本。每个文本片段经回调和受限 IPC 送入 React 页面。最终结果只保存一次。渲染进程不持有密钥、网络请求权限或原始 IPC 对象。Markdown 禁止执行内嵌 HTML 和远程图片。
+模型实现按 SSE 事件解码，不假设一个网络包恰好是一段文本。每个文本片段经回调和受限 IPC 送入 React 页面。先原子保存问题和生成占位，再按约 250 毫秒的时间窗口写入新增后的回答，终态覆盖同一记录。替换完整回答期间临时保存原回答用于回滚，成功后移除回滚数据及失效的后续消息。旧 threads 表在事务内一次性迁移，重启时将遗留的生成状态恢复为中断或回滚到原回答。渲染进程不持有密钥、网络请求权限或原始 IPC 对象。Markdown 禁止执行内嵌 HTML 和远程图片。
 
-当前应用在本机运行。推理调用 DeepSeek 的远程 API，发送本次会话的角色与文本。密钥只用于请求认证，不放入消息或聊天历史。
+当前应用在本机运行。推理调用 DeepSeek 的远程 API，发送选中的上下文、可用工具说明和本轮操作结果。密钥只用于请求认证，不放入消息或聊天历史。
 
 ## 谁决定用什么能力
 

@@ -3,6 +3,7 @@ import { defineCapability } from '@haharness/hacore';
 export interface TextMessage {
   readonly role: 'system' | 'user' | 'assistant';
   readonly content: string;
+  readonly images?: readonly string[];
 }
 
 export interface GenerateTextInput {
@@ -15,6 +16,7 @@ export interface GenerateTextInput {
 export interface GeneratedText {
   readonly text: string;
   readonly model: string;
+  readonly promptTokens?: number;
   readonly totalTokens?: number;
 }
 

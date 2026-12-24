@@ -1,0 +1,231 @@
+import { memoryTools, noRetention, pageFields, unsafe } from './memory-tools.js';
+import { ModelError, lookupWeb, type ModelMessage } from '@haharness/model';
+import { rankRecords } from '@haharness/memory';
+import { createCatalog, defineTool, ToolError, toolset, webTools, type ToolEvent } from '@haharness/tools';
+import type { History } from './history.js';
+import { historyCandidates } from './recall.js';
+import type { Execution } from './execution.js';
+import type { Evidence, Message } from './protocol.js';
+
+const effects = { writes: false, network: false, independent: true };
+
+export function markCitations(answer: Message) {
+  const visible = answer.content.replace(/\x60\x60\x60[\s\S]*?\x60\x60\x60|\x60[^\x60]*\x60/g, '');
+  const refs = new Set(Array.from(visible.matchAll(/【(r\d+)】/g), (m) => m[1]));
+  const urls = new Set(Array.from(visible.matchAll(/\]\((https?:\/\/[^\s)]+)\)/gi), (m) => pageUrl(m[1]!)));
+  for (const item of answer.evidence ?? []) {
+    item.cited = item.kind === 'web' ? urls.has(pageUrl(item.id)) : !!item.ref && refs.has(item.ref);
+  }
+}
+const range = {
+  since: { type: 'string', maxLength: 10, optional: true, description: '起始本地日期 YYYY-MM-DD（含）' },
+  until: { type: 'string', maxLength: 10, optional: true, description: '结束本地日期 YYYY-MM-DD（含）' },
+  ...pageFields,
+} as const;
+
+function day(value: string, end = false) {
+  const date = new Date(value + 'T00:00:00');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || date.getDate() !== Number(value.slice(-2))) {
+    throw new ToolError('请提供有效日期 YYYY-MM-DD');
+  }
+  if (end) date.setDate(date.getDate() + 1);
+  return date.getTime();
+}
+const reference = { ref: { type: 'string', maxLength: 12 } } as const;
+
+function pageUrl(text: string) {
+  const url = URL.parse(text);
+  return url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
+}
+
+export function chatTools(db: History, thread: string, user: Message, answer: Message, network: boolean, writable: boolean, execution?: Execution) {
+  const question = user.content;
+  if (noRetention(question)) answer.privateTurn = true;
+  // 只接受本次检索签发的引用。真正读取时重新过滤当前库中的记录。
+  const refs = new Map<string, string>();
+  const offsetRef = Math.max(0, ...(answer.evidence ?? []).map((s) => Number(s.ref?.slice(1)) || 0));
+  function issue(key: string) {
+    const existing = answer.evidence?.find((s) => (s.kind === 'history' ? 'turn:' : 'note:') + s.id === key);
+    if (!refs.has(key)) refs.set(key, existing?.ref ?? 'r' + (offsetRef + refs.size + 1));
+    return refs.get(key)!;
+  }
+  const memory = memoryTools(db.notebook, thread, user, answer, issue, refs);
+  function history({ since, until }: { since?: string; until?: string } = {}) {
+    const from = since ? day(since) : -Infinity;
+    const to = until ? day(until, true) : Infinity;
+    if (from >= to) throw new ToolError('起始日期不能晚于结束日期');
+    return historyCandidates(db.list().filter((t) => t.id !== thread),
+      db.notebook.excluded(), memory.current().enabled).filter((t) => t.updated >= from && t.updated < to);
+  }
+  type Turn = ReturnType<typeof history>[number];
+  const source = (item: Turn) => ({ kind: 'history', id: item.id, scope: item.scope, updated: item.updated });
+  function hits(all: Turn[], { offset = 0, limit = 5 }: { offset?: number; limit?: number }) {
+    const items = all.slice(offset, offset + limit);
+    return {
+      data: { items: items.map((item) => ({ ref: issue('turn:' + item.id), title: item.title.slice(0, 80),
+        date: new Date(item.updated).toISOString(), excerpt: item.text.slice(0, 120) })),
+        nextOffset: offset + items.length < all.length ? offset + items.length : null },
+      summary: '找到 ' + items.length + ' 条历史记录', sources: items.map(source),
+    };
+  }
+  let plans = 0;
+  const local = toolset(memory.tools,
+    defineTool({
+      id: 'task.plan', title: '更新计划', description: '复杂任务可选。一次提交完整的公开清单，更新时也要提供全部步骤。每项以竖线分隔，例如 检索|读取|核对。completed 为已完成项数，首次填 0。',
+      effects: { network: false, writes: false },
+      fields: { steps: { type: 'string', maxLength: 380 }, completed: { type: 'integer', minimum: 0, maximum: 6 } },
+      execute(input) {
+        plans++;
+        const steps = input.steps.split(/(?:[|｜；;\r\n]|\\n)+/).map((s) => s.trim()).filter(Boolean);
+        if (!steps.length || steps.length > 6 || input.completed > steps.length)
+          throw new ToolError('请用竖线分隔完整的 1 到 6 步计划，completed 不得超过本次步骤总数，或直接继续工作');
+        if (steps.some((s) => s.length > 80 || unsafe.test(s) || /https?:|[{}]/i.test(s)))
+          throw new ToolError('请仅提供简短的公开步骤，不含参数或个人信息');
+        if (answer.run) (answer.run.plans ??= []).push({ steps, completed: input.completed });
+        return { data: { steps, completed: input.completed }, summary: '计划进度 ' + input.completed + ' / ' + steps.length };
+      },
+    }),
+    defineTool({
+      id: 'history.search', title: '搜索历史对话', description: '按关键词查询其他会话的问答，可限定日期和分页。',
+      effects, fields: { query: { type: 'string', maxLength: 160 }, ...range },
+      execute: (input) => hits(rankRecords(history(input), { text: input.query, limit: 1000 }).map((m) => m.record), input),
+    }),
+    defineTool({
+      id: 'history.list', title: '查看近期对话', description: '按时间列出其他会话的最新可引用问答，可限定日期和分页。',
+      effects, fields: range,
+      execute(input) {
+        const latest = new Map<string, Turn>();
+        for (const item of history(input).sort((a, b) => b.updated - a.updated)) {
+          if (!latest.has(item.scope)) latest.set(item.scope, item);
+        }
+        return hits([...latest.values()], input);
+      },
+    }),
+    defineTool({
+      id: 'history.read', title: '阅读历史片段', description: '阅读历史检索返回的 ref，未读完时用 nextOffset 继续读取。',
+      effects, fields: { ...reference, offset: pageFields.offset,
+        limit: { type: 'integer', minimum: 1, maximum: 1800, optional: true, description: '每页字符数' } },
+      execute({ ref, offset = 0, limit = 1600 }) {
+        const item = history().find((t) => refs.get('turn:' + t.id) === ref);
+        if (!item) throw new ToolError('引用无效，请重新检索');
+        const text = '用户：' + item.q.content + '\n助手：' + item.response;
+        const nextOffset = offset + limit < text.length ? offset + limit : null;
+        return { data: { content: text.slice(offset, offset + limit), nextOffset },
+          summary: nextOffset ? '已读取片段，可继续翻页' : '已读至结尾', sources: [source(item)] };
+      },
+    }),
+  );
+  const urls = new Set(Array.from(question.matchAll(/https?:\/\/[^\s<>"'，。！？）】]+/gi),
+    ([s]) => pageUrl(s.replace(/[),.]+$/, ''))).filter(Boolean));
+  const web = webTools(async (request, { core, signal }) => {
+    if (request.kind === 'search' && !unsafe.test(request.text)) {
+      const action = answer.actions?.findLast((a) => a.status === 'pending' && a.title === '联网搜索');
+      if (action) {
+        action.query = request.text;
+        execution?.refresh();
+      }
+    }
+    const result = await core.run(lookupWeb, { ...request, signal });
+    if (request.kind === 'search') for (const page of result.pages.slice(0, 4)) {
+      const url = pageUrl(page.url);
+      if (url) urls.add(url);
+    }
+    return result;
+  });
+  const catalog = createCatalog(toolset(local, web), (tool, args) => {
+    if (tool.id === 'task.plan') return plans < 3;
+    if (tool.effects.writes && (!writable || answer.privateTurn || answer.additions?.some(noRetention))) return false;
+    if (tool.id === 'memory.forget' && args && db.notebook.read().enabled) return 'ask';
+    if ((tool.id === 'memory.save' || tool.id === 'memory.update') && !memory.canSave()) return false;
+    if (tool.id.startsWith('memory.')) return db.notebook.read().enabled;
+    if (tool.id.startsWith('history.')) return db.notebook.read().history;
+    if (!network) return false;
+    if (tool.id === 'web.read' && args) return urls.has(pageUrl(String(args.text)));
+    if (tool.id === 'web.search' && args) {
+      return !/https?:\/\/|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
+    }
+    return true;
+  }, {
+    approve: async (tool, args, signal) => tool.id === 'memory.forget' && !!execution &&
+      execution.confirm(memory.deletion(String(args.ref)), signal),
+  });
+
+  function snapshot() {
+    try { return memory.current(); }
+    catch { throw new ModelError('记忆设置或内容已变化，请重新发送。'); }
+  }
+  const pending = new Map<string, { index: number; start: number }>();
+  function report({ title, phase, result, id, callId = id }: ToolEvent) {
+    snapshot();
+    const log = answer.actions ??= [];
+    if (phase === 'requested') {
+      pending.set(callId, { index: log.length, start: performance.now() });
+      log.push({ title, summary: '执行中', status: 'pending' });
+    }
+    const entry = pending.get(callId);
+    if (entry && result) {
+      const action = log[entry.index]!;
+      if (result.status === 'success' && id.startsWith('memory.') && result.data &&
+          typeof result.data === 'object' && 'changed' in result.data && result.data.changed === true) action.committed = true;
+      action.summary = result.summary;
+      action.elapsed = Math.round(performance.now() - entry.start);
+      action.status = result.status === 'success' ? 'success' : 'failed';
+      pending.delete(callId);
+    }
+    if (result?.status !== 'success') return;
+    for (const item of result.sources ?? []) {
+      if (item.kind === 'history' || item.kind === 'note' || item.kind === 'web') {
+        const list = answer.evidence ??= [];
+        const ref = refs.get((item.kind === 'history' ? 'turn:' : 'note:') + item.id);
+        let source: Evidence | undefined = list.find((s) => s.kind === item.kind && s.id === item.id);
+        if (!source) {
+          source = { kind: item.kind, id: item.id, ...(ref && { ref }),
+            ...(item.updated !== undefined && { updated: item.updated }) };
+          list.push(source);
+        }
+        if (item.updated !== undefined) source.updated = item.updated;
+        if (id.endsWith('.read')) source.read = true;
+        else source.found = true;
+      }
+      if (item.kind === 'note' && !answer.usedNotes?.includes(item.id)) (answer.usedNotes ??= []).push(item.id);
+      if (item.kind === 'history' && item.scope && !answer.references?.some((r) => r.message === item.id)) {
+        (answer.references ??= []).push({ thread: item.scope, message: item.id, updated: item.updated! });
+      }
+      if (item.kind === 'web' && !answer.pages?.some((p) => p.url === item.id)) {
+        (answer.pages ??= []).push({ url: item.id, title: item.title ?? item.id });
+      }
+    }
+  }
+  // 只替换过期或过长的返回内容，保留每个调用 ID 和工具结果的对应关系。
+  function projectSteps(steps: readonly ModelMessage[]) {
+    const projected = [...steps];
+    let remaining = 16_000;
+    answer.compressed = 0;
+    let stale = false;
+    const names = new Map<string, string>();
+    for (const step of steps) if ('toolCalls' in step) {
+      for (const call of step.toolCalls) names.set(call.id, call.name);
+    }
+    for (let i = projected.length - 1; i >= 0; i--) {
+      const step = projected[i]!;
+      if (step.role !== 'tool') continue;
+      const name = names.get(step.callId)!;
+      const outdated = stale && /^(memory|history)\.(search|read|list)$/.test(name);
+      if (memory.modified.size && (name === 'memory.update' || name === 'memory.forget')) stale = true;
+      const size = Buffer.byteLength(JSON.stringify(step));
+      if (!outdated && size > 6_000 && remaining > 4_000) {
+        const content = JSON.stringify({ status: 'partial', excerpt: step.content.slice(0, 900),
+          message: '仅保留开头，请按需缩小范围或分页读取。' });
+        projected[i] = { ...step, content };
+        remaining -= Buffer.byteLength(content);
+        answer.compressed++;
+      } else if (outdated || size > remaining) {
+        answer.compressed++;
+        projected[i] = { ...step, content: JSON.stringify({ status: 'omitted',
+          reason: outdated ? '记忆已变化，旧结果已移除' : '旧结果超出预算，必要时按页读取' }) };
+      } else remaining -= size;
+    }
+    return projected;
+  }
+  return { catalog, report, snapshot, projectSteps };
+}

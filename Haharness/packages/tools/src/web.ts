@@ -1,0 +1,35 @@
+import { defineTool, toolset, type ToolContext } from './index.js';
+
+export type WebLookup = (request: { kind: 'search' | 'read'; text: string }, context: ToolContext) =>
+  Promise<{ text: string; pages: readonly { title: string; url: string }[]; totalTokens?: number }>;
+
+export function webTools(lookup: WebLookup) {
+  // 仅本轮重复阅读同一结果时复用，翻页无需再次调用服务商。
+  const cache = new Map<string, Awaited<ReturnType<WebLookup>>>();
+  return toolset(...(['search', 'read'] as const).map((kind) => defineTool({
+    id: 'web.' + kind,
+    title: kind === 'search' ? '联网搜索' : '阅读链接',
+    description: kind === 'search' ? '用简短公开关键词搜索互联网。禁止包含私人信息、记忆和对话原文。'
+      : '阅读用户本轮提供或本轮搜索返回的单个网页链接。text 填完整原始网址。',
+    effects: { network: true, writes: false },
+    fields: {
+      text: { type: 'string', maxLength: kind === 'search' ? 160 : 2048 },
+      offset: { type: 'integer', minimum: 0, maximum: 10_000_000, optional: true, description: '继续阅读摘要时传入 nextOffset' },
+    },
+    async execute({ text, offset = 0 }, context) {
+      const key = kind + ':' + text;
+      const cached = offset > 0 ? cache.get(key) : undefined;
+      const result = cached ?? await lookup({ kind, text }, context);
+      if (!cached) cache.set(key, result);
+      const pages = result.pages.filter((p) => p.url.length <= 1024).slice(0, 4);
+      if (!pages.length) throw new Error('没有可用来源');
+      return {
+        data: { excerpt: result.text.slice(offset, offset + 800), pages,
+          nextOffset: offset + 800 < result.text.length ? offset + 800 : null },
+        summary: '获得 ' + pages.length + ' 个网页来源',
+        sources: pages.map(({ url, title }) => ({ kind: 'web', id: url, title })),
+        ...(cached || result.totalTokens === undefined ? {} : { totalTokens: result.totalTokens }),
+      };
+    },
+  })));
+}

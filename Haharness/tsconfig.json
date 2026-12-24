@@ -12,7 +12,11 @@
     "examples/**/*.ts"
   ],
   "references": [
+    { "path": "./packages/context" },
     { "path": "./packages/hacore" },
+    { "path": "./packages/loop" },
+    { "path": "./packages/tools" },
+    { "path": "./packages/memory" },
     { "path": "./packages/model" },
     { "path": "./apps/chat" },
     { "path": "./apps/chat/ui" }

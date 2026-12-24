@@ -1,11 +1,12 @@
 import { createInterface } from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
-import { ModelError } from '@haharness/model';
+import { deepSeekModel, ModelError } from '@haharness/model';
 import { createRuntime } from './runtime.js';
 import { createChat } from './chat.js';
 
 async function main() {
-  const ask = createChat(createRuntime());
+  const ask = createChat(createRuntime(), [{ role: 'system',
+    content: '你是 Haharness 的 Chat 命令行助手。当前模型为 ' + deepSeekModel + '。只使用当前进程中的对话。' }]);
 
   async function answer(question: string) {
     const { text, model, totalTokens } = await ask(question);

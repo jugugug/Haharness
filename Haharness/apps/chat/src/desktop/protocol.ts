@@ -1,22 +1,167 @@
-export interface Turn {
-  question: string;
-  answer: string;
-  status: 'generating' | 'complete' | 'stopped' | 'error';
-  error?: string;
+export interface Reference {
+  updated?: number;
+  thread: string;
+  message: string;
 }
 
-export interface Thread {
+export const categories = {
+  nickname: '称呼', identity: '个人背景', preference: '长期偏好', project: '项目资料', other: '其他',
+};
+export type Category = keyof typeof categories;
+export type Usage = 'base' | 'lookup';
+export const suggestedUsage = (category: Category): Usage =>
+  category === 'project' || category === 'other' ? 'lookup' : 'base';
+
+export interface Note {
+  category: Category;
+  usage: Usage;
+  id: string;
+  kind: 'about' | 'saved';
+  text: string;
+  origin: 'manual' | 'explicit' | 'learned';
+  source?: Reference;
+  updated: number;
+}
+
+export interface Preferences {
+  enabled: boolean;
+  learn: boolean;
+  history: boolean;
+  instructions: string;
+}
+
+export interface NotebookState extends Preferences {
+  revision: string;
+  notes: Note[];
+}
+
+export type Mutation =
+  | { type: 'options'; key: 'enabled' | 'learn' | 'history'; value: boolean }
+  | { type: 'personalize'; about: string; instructions: string }
+  | { type: 'save'; text: string; id?: string; category?: Category; usage?: Usage }
+  | { type: 'delete'; id: string }
+  | { type: 'clear' };
+
+export interface Segment {
+  location: string;
+  text: string;
+  imageUrl?: string;
+}
+
+export interface Material {
+  location?: string;
+  imageUrl?: string;
+  title: string;
+  text: string;
+  message?: string;
+}
+
+export type Intervention =
+  | { type: 'pause' | 'resume' }
+  | { type: 'supplement'; text: string }
+  | { type: 'approve' | 'reject'; ticket: string };
+
+export interface Progress {
+  id: string;
+  started: number;
+  elapsed?: number;
+  step: number;
+  phase: 'thinking' | 'calling_tool' | 'waiting_approval' | 'completed' | 'cancelled' | 'failed' | 'limited';
+  paused?: boolean;
+  approval?: { ticket: string; note: string; updated: number };
+  plans?: { steps: string[]; completed: number }[];
+  applied: number;
+}
+
+export interface Evidence {
+  kind: 'history' | 'note' | 'web';
+  id: string;
+  ref?: string;
+  updated?: number;
+  found?: boolean;
+  read?: boolean;
+  cited?: boolean;
+}
+
+export interface Message {
+  run?: Progress;
+  additions?: string[];
+  evidence?: Evidence[];
+  materials?: Material[];
+  thinking?: boolean;
+  thinkingConfirmed?: boolean;
+  id: string;
+  parent: string | null;
+  role: 'user' | 'assistant';
+  content: string;
+  created: number;
+  updated: number;
+  status: 'generating' | 'complete' | 'stopped' | 'interrupted' | 'error' | 'truncated';
+  error?: string;
+  omitted?: number;
+  detached?: boolean;
+  localOnly?: boolean;
+  context?: {
+    used: number; available: number; reserve: number; actual?: number; factor: number;
+    omitted: string[]; excerpts: { source: string; text: string }[];
+  };
+  compressed?: number;
+  references?: Reference[];
+  usedNotes?: string[];
+  memoryEvent?: string;
+  actions?: { committed?: boolean; query?: string; title: string; summary: string; status: 'pending' | 'success' | 'failed'; elapsed?: number }[];
+  memoryChanges?: { label: string; added?: string }[];
+  pages?: { url: string; title: string }[];
+  addedNote?: string;
+  privateTurn?: boolean;
+  resumeLength?: number;
+  model?: string;
+  totalTokens?: number;
+}
+
+export interface Organization {
+  pinned?: boolean;
+  archived?: boolean;
+  group?: string;
+  manualTitle?: boolean;
+}
+
+export interface Thread extends Organization {
   id: string;
   title: string;
   updated: number;
-  turns: Turn[];
+  messages: Message[];
+}
+
+export type Action =
+  | { type: 'send'; question: string; web?: boolean; thinking?: boolean; materials?: Material[] }
+  | { type: 'edit'; target: string; question: string }
+  | { type: 'regenerate' | 'retry' | 'continue'; target: string };
+
+export interface Result {
+  thread: Thread;
+  notice?: string;
 }
 
 export interface Desktop {
+  parseFile(name: string, bytes: ArrayBuffer): Promise<Segment[]>;
+  detach(id: string, source: string, index: number): Promise<Thread>;
   list(): Promise<Thread[]>;
-  ask(id: string, question: string): Promise<Turn>;
+  notebook(): Promise<NotebookState>;
+  change(revision: string, mutation: Mutation): Promise<NotebookState>;
+  ask(id: string, action: Action): Promise<Result>;
+  control(id: string, run: string, action: Intervention): Promise<void>;
   stop(id: string): Promise<void>;
-  rename(id: string, title: string): Promise<void>;
+  rename(id: string, title: string, options?: Organization): Promise<void>;
+  exportMarkdown(id: string): Promise<boolean>;
+  openLink(url: string): Promise<void>;
   remove(id: string): Promise<void>;
+  onStart(listener: (thread: Thread) => void): () => void;
   onDelta(listener: (id: string, text: string) => void): () => void;
+}
+
+export function publicUrl(value: unknown) {
+  if (typeof value !== 'string' || value.length > 2048 || !/^https?:\/\//i.test(value) || /[\s\\]/.test(value)) return '';
+  const url = URL.parse(value);
+  return url && !url.username && !url.password && url.href.length <= 2048 ? url.href : '';
 }
