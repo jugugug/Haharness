@@ -2,6 +2,8 @@
 
 在宿主进程内发现可用对象、校验提及、管理任务权限和执行工具。Hacore 的 Capability 仍负责程序调用契约。参考 [0016](../../docs/decisions/0016-ability.md)。
 
+多个来源共享 [abilityPoint](src/sources.ts)。用 `offer(abilityPoint, item.id, item)` 提交描述，宿主通过 `abilityDirectory(runtime, available)` 过滤缺失依赖，继续使用同一个 `discover` 和 `resolve`。动态目标查询只在需要时发生。提及菜单展示 20 条，任务授权按引用核验，申请集合独立于菜单分页。见 [Chat 装配](../../apps/chat/src/desktop/sources.ts)。
+
 ## 发现已有对象
 
 宿主把已有管理器的本地描述查询交给 createDiscovery。管理器负责创建和移除对象。每次输入 @ 查询当前可用且声明了 mentionable 的条目。只开放 requestable 表示允许模型申请。未声明的标记默认关闭。发现时不读取正文或执行工具。

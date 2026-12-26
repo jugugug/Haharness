@@ -1,11 +1,11 @@
-import { abilities } from './abilities.js';
-import { mentionChoices } from '@haharness/ability';
+import { assemble } from '@haharness/hacore';
+import { chatSources } from './sources.js';
 import { parseLocal } from './parse-local.js';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createRuntime } from '../runtime.js';
+import { runtimeSource } from '../runtime.js';
 import type { Action, Annotation, Mutation } from './protocol.js';
 import { publicUrl } from './protocol.js';
 import { Conversations } from './conversations.js';
@@ -62,11 +62,11 @@ function openWindow() {
   contents.on('will-navigate', (event) => event.preventDefault());
   contents.session.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
 
-  let runtime: ReturnType<typeof createRuntime> | undefined;
+  const runtime = assemble([runtimeSource, ...chatSources]);
   let chats: Conversations;
   try {
     chats = new Conversations(join(app.getPath('userData'), 'chats.sqlite'),
-      () => runtime ??= createRuntime());
+      () => runtime);
   } catch {
     dialog.showErrorBox('无法打开本地会话', '无法读取或升级 chats.sqlite。请先备份数据库，再检查文件权限、可用空间和数据完整性。');
     window.destroy();
@@ -81,7 +81,7 @@ function openWindow() {
   }
   handle('chat:choices', (query = '') => {
     if (typeof query !== 'string' || query.length > 128) throw new Error('无效的提及查询');
-    return mentionChoices(abilities, query);
+    return chats.choices(query);
   });
   handle('chat:diagnostic', (run) => chats.diagnostic(threadId(run)));
   handle('chat:copy', (value) => {

@@ -4,7 +4,7 @@
 
 ## 下一项工作
 
-当前分支 `dev/hacore-discovery` 延续 `20e283d` 的修复。[CORE-001](completed.md#core-001-跨模块声明与发现) 已完成，继续 [CORE-002 与 CORE-003](backlog.md)。下列上一轮复验与发布边界保留。
+当前分支 `dev/hacore-discovery` 延续 `20e283d` 的修复。[CORE-001](completed.md#core-001-跨模块声明与发现) 与 [CORE-002](completed.md#core-002-chat-迁移既有来源) 已完成，继续 [CORE-003](backlog.md)。下列上一轮复验与发布边界保留。
 
 [运行中追加消息第三轮及复审专项修复](completed.md#chat-013-重新生成回滚时误发队列或丢失追加)（第三轮 `f69d3d8` 处理 `CHAT-011`、`CHAT-013`、`CHAT-014`，随后针对 `f69d3d8` 独立复审发现的 `CHAT-013` 同名附件合并与顺序错乱完成专项修复）已在开发分支 `dev/chat-006-008` 完成失败复现、修复、全量离线回归（**192/192** + 本地示例）与全量 Electron 桌面回归（含真实关闭重启及旧版 SQLite 恢复验证），并同步归档至[已完成任务](completed.md)（未发布、未推送远端、未合并 `main`）。
 

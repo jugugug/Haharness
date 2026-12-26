@@ -1,10 +1,10 @@
-import { abilities, taskAccess } from './abilities.js';
-import { workspace } from './research.js';
+import { taskAccess } from './abilities.js';
+import type { ChatModules } from './sources.js';
 import { recallTools } from './recall-tools.js';
 import { memoryTools, noRetention, pageFields, unsafe } from './memory-tools.js';
 import { ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
 import { rankRecords } from '@haharness/memory';
-import { createCatalog, createTaskManager, defineTool, normalizeTasks, ToolError, toolset, webTools, type ToolEvent } from '@haharness/ability';
+import { createCatalog, defineTool, normalizeTasks, ToolError, toolset, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
 import type { History } from './history.js';
 import { historyCandidates } from './recall.js';
 import type { Execution } from './execution.js';
@@ -51,7 +51,7 @@ function pageUrl(text: string) {
   return url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
 }
 
-export function chatTools(db: History, thread: string, user: Message, answer: Message, network: boolean, writable: boolean, execution?: Execution,
+export function chatTools(modules: ChatModules, db: History, thread: string, user: Message, answer: Message, network: boolean, writable: boolean, execution?: Execution,
   earlier: [Message, Message][] = [], files: import('@haharness/ability').Toolset = [], selected: readonly string[] = [],
   unfinished: [Message, Message][] = [],
   hasAvailableFiles: () => boolean = () => files.length > 0,
@@ -60,9 +60,10 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
   let networkEnabled = network;
   const hasTaskFiles = () => !!hadAttachedFiles?.() || !!answer.reused?.length || !!user.materials?.some((m) => !m.message) ||
     revisionsOf(answer).some((r) => r.materials?.some((m) => !m.message));
-  const access = taskAccess(selected, execution, () => hasTaskFiles() || (!online() && hasAvailableFiles()), hasTaskFiles);
+  const { abilities } = modules;
+  const access = taskAccess(abilities, selected, execution, () => hasTaskFiles() || (!online() && hasAvailableFiles()), hasTaskFiles);
   const { grants } = access;
-  const research = workspace(answer, grants);
+  const research = modules.workspace(answer, grants);
   const online = () => networkEnabled || grants.permits('web.search') || grants.permits('web.read');
   if (noRetention(question)) answer.privateTurn = true;
   // 只接受本次检索签发的引用。真正读取时重新过滤当前库中的记录。
@@ -98,7 +99,7 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     };
   }
   let previewRevisionBump = 0;
-  const task = createTaskManager({
+  const task = modules.planner.create({
     initial: normalizeTasks(answer.run?.tasks, answer.run?.plans, answer.run?.planRevision ?? 0),
     revision: () => (answer.revisions?.length ?? answer.additions?.length ?? 0) + previewRevisionBump,
     onChange(snapshots) {
@@ -117,7 +118,7 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
   const unified = recallTools(thread, earlier, memory.current, history, () => db.notebook.excluded(), issue, refs, unfinished, () => {
     answer.localOnly = true;
   });
-  const local = toolset(memory.tools, unified.tools, files, task.tool,
+  const historyTools = toolset(
     defineTool({
       id: 'history.search', title: '搜索历史对话', description: '按关键词查询其他会话的问答，可限定日期和分页。',
       effects, fields: { query: { type: 'string', maxLength: 160 }, ...range },
@@ -185,7 +186,7 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
   for (const rev of revisionsOf(answer)) allowUrls(rev.text);
   const pages = new Map<string,string>();
   const pageRefs = new Map<string,string>();
-  const web = webTools(async (request, { core, signal }) => {
+  const web: Parameters<typeof webTools> = [async (request, { core, signal }) => {
     if (request.kind === 'search' && !unsafe.test(request.text)) {
       const action = answer.actions?.findLast((a) => a.status === 'pending' && a.title === '联网搜索');
       if (action) {
@@ -205,26 +206,56 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     }
     if (kind === 'search') allowPage(url);
     return pageRefs.get(url);
+  }];
+  const allTools = modules.bind({
+    memory: memory.tools, recall: unified.tools, files, task, history: historyTools, web, research, request: access.request,
   });
-  const allTools = toolset(local, web, research.tools, access.request);
+  // 预检与实际请求共用可见性规则。参数与副作用在调用前另外复查。
+  interface Preview {
+    mentions: readonly string[];
+    web: boolean;
+    available: boolean;
+    attached: boolean;
+    private: boolean;
+  }
+  function visibility(p?: Preview) {
+    const extra = p?.mentions.map(id => abilities.resolve(id)).filter(a => a?.mentionable) ?? [];
+    const permits = (id: string) => grants.permits(id) || extra.some(a => a?.tools?.includes(id));
+    const direct = networkEnabled || !!p?.web;
+    const onlineNow = direct || permits('web.search') || permits('web.read');
+    const attached = p?.attached ?? hasTaskFiles();
+    const available = p?.available ?? hasAvailableFiles();
+    const privateTurn = !!answer.privateTurn || !!answer.additions?.some(noRetention) || !!p?.private;
+    const state = () => db.notebook.read();
+    return (tool: ToolInfo) => {
+      if (tool.available === false) return false;
+      if (tool.id === access.request.id) return p
+        ? access.previewAskable(p.mentions, attached || (!onlineNow && available)).length > 0
+        : !!access.policy();
+      if (tool.id.startsWith('research.')) return permits(tool.id);
+      if (tool.id.startsWith('attachment.')) return !onlineNow && available;
+      if (tool.id === 'recall.overview') return state().history;
+      if (tool.id.startsWith('recall.')) {
+        const { history, enabled } = state();
+        return !!earlier.length || !!unfinished.length || history || enabled;
+      }
+      if (tool.id === task.tool.id) return true;
+      if (tool.effects.writes && (answer.run?.recovery && answer.memoryChanges?.length || !writable || attached || privateTurn)) return false;
+      if ((tool.id === 'memory.save' || tool.id === 'memory.update') && !memory.canSave()) return false;
+      if (tool.id.startsWith('memory.')) return state().enabled;
+      if (tool.id.startsWith('history.')) return state().history;
+      return (tool.id === 'web.read' || tool.id === 'web.search') && !attached && (direct || permits(tool.id));
+    };
+  }
   const catalog = createCatalog(allTools, (tool, args) => {
+    if (!visibility()(tool)) return false;
     if (tool.id === access.request.id) return access.policy(args);
-    if (tool.id.startsWith('research.')) return grants.permits(tool.id);
-    if (tool.id.startsWith('attachment.')) return !online() && hasAvailableFiles();
-    if (tool.id === 'recall.overview') return db.notebook.read().history;
-    if (tool.id.startsWith('recall.')) return !!earlier.length || !!unfinished.length || db.notebook.read().history || db.notebook.read().enabled;
-    if (tool.id === task.tool.id) return true;
-    if (tool.effects.writes && (answer.run?.recovery && answer.memoryChanges?.length || !writable || hasTaskFiles() || answer.privateTurn || answer.additions?.some(noRetention))) return false;
-    if (tool.id === 'memory.forget' && args && db.notebook.read().enabled) return 'ask';
-    if ((tool.id === 'memory.save' || tool.id === 'memory.update') && !memory.canSave()) return false;
-    if (tool.id.startsWith('memory.')) return db.notebook.read().enabled;
-    if (tool.id.startsWith('history.')) return db.notebook.read().history;
-    if (!networkEnabled && !grants.permits(tool.id)) return false;
+    if (tool.id === 'memory.forget' && args) return 'ask';
     if (tool.id === 'web.read' && args) return urls.has(pages.get(String(args.text)) ?? pageUrl(String(args.text)));
     if (tool.id === 'web.search' && args) {
       return !/https?:\/\/|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
     }
-    return tool.id === 'web.read' || tool.id === 'web.search';
+    return true;
   }, {
     dynamic: true,
     approve: async (tool, args, signal) => {
@@ -235,30 +266,10 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
 
   // 严格按候选修订生效后的状态预览下次请求的真实工具目录，供容量预检使用，不修改实际授权状态。
   function previewTools(extraIds: readonly string[], extraWeb: boolean, skipFiles?: boolean, newLocalFiles = false, extraPrivate = false): ToolDescription[] {
-    const extraAbilities = extraIds.map((id) => abilities.resolve(id)).filter((a) => !!a?.mentionable);
-    const simPermits = (toolId: string) => grants.permits(toolId) || extraAbilities.some((a) => a!.tools?.includes(toolId));
-    const simOnline = networkEnabled || extraWeb || simPermits('web.search') || simPermits('web.read');
-    const simHasFiles = hasTaskFiles() || newLocalFiles;
-    const simHasAvailable = skipFiles === true ? false : skipFiles === false ? files.length > 0 : hasAvailableFiles();
-    const simBlockNet = simHasFiles || (!simOnline && simHasAvailable);
-    const simAskable = access.previewAskable(extraIds, simBlockNet);
-    const state = db.notebook.read();
-    const simPrivate = !!answer.privateTurn || !!answer.additions?.some(noRetention) || extraPrivate;
-    const visible = (tool: (typeof allTools)[number]) => {
-      if (tool.available === false) return false;
-      if (tool.id === access.request.id) return simAskable.length > 0;
-      if (tool.id.startsWith('research.')) return simPermits(tool.id);
-      if (tool.id.startsWith('attachment.')) return !simOnline && simHasAvailable;
-      if (tool.id === 'recall.overview') return state.history;
-      if (tool.id.startsWith('recall.')) return !!earlier.length || !!unfinished.length || state.history || state.enabled;
-      if (tool.id === task.tool.id) return true;
-      if (tool.effects.writes && (!writable || simHasFiles || simPrivate)) return false;
-      if ((tool.id === 'memory.save' || tool.id === 'memory.update') && !memory.canSave()) return false;
-      if (tool.id.startsWith('memory.')) return state.enabled;
-      if (tool.id.startsWith('history.')) return state.history;
-      if (!networkEnabled && !extraWeb && !simPermits(tool.id)) return false;
-      return tool.id === 'web.read' || tool.id === 'web.search';
-    };
+    const visible = visibility({
+      mentions: extraIds, web: extraWeb, attached: hasTaskFiles() || newLocalFiles, private: extraPrivate,
+      available: skipFiles === true ? false : skipFiles === false ? files.length > 0 : hasAvailableFiles(),
+    });
     return allTools.filter(visible).map(({ id, description, parameters }) => ({ id, description, parameters }));
   }
 

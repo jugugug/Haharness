@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
 import { createHacore } from '@haharness/hacore';
 import { createBuilder, buildContext } from '@haharness/context';
-import { generateMessage, generateText } from '@haharness/model';
+import { generateMessage, generateText, lookupWeb } from '@haharness/model';
+import { moduleResolver } from '../dist/desktop/sources.js';
 import { runLoop, boundedLoop } from '@haharness/loop';
 import { Conversations } from '@haharness/chat/conversations';
 import { chatTools } from '../dist/desktop/tools.js';
@@ -75,6 +76,7 @@ test('小预算保留原话依据、近期整轮，下一轮校准，编辑后�
 test('资料不能授予写入或联网，派生回答与资料不跨会话，移除后退出本轮和后续上下文', async (t) => {
   const core = createHacore();
   core.register(runLoop, boundedLoop);
+  core.register(lookupWeb, () => { throw new Error('资料不能触发联网'); });
   let prompt;
   core.register(generateMessage, ({ messages, tools }) => {
     prompt = messages;
@@ -110,7 +112,7 @@ test('长工具输出压缩时仍保留原调用与每个结果的引用', () =>
   try {
     const user = message('user', '阅读', null);
     const reply = message('assistant', '', user.id);
-    const tools = chatTools(history, 'x', user, reply, false, false);
+    const tools = chatTools(moduleResolver()(createHacore()).modules, history, 'x', user, reply, false, false);
     const calls = ['a', 'b'].map((id) => ({ id, name: 'history.read', arguments: '{}' }));
     const projected = tools.projectSteps([{ role: 'assistant', content: '', toolCalls: calls },
       ...calls.map((call) => ({ role: 'tool', callId: call.id, content: 'x'.repeat(30000) }))]);
@@ -152,6 +154,7 @@ test('追问自动附带，旧图按需读取，联网、停用、删除均不�
   const core = createHacore(), db = new Conversations(':memory:', () => core);
   t.after(() => db.close());
   core.register(runLoop, boundedLoop);
+  core.register(lookupWeb, () => { throw new Error('本用例未声明网页查询'); });
   const requests = [], plan = [];
   core.register(generateMessage, (input) => {
     requests.push(input);

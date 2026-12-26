@@ -13,6 +13,7 @@ const call = (id:number,name:string,args:object) => ({...final,text:'',toolCalls
 function setup() {
   const core=createHacore();
   core.register(runLoop,boundedLoop);
+  core.register(lookupWeb, () => { throw new Error('本用例未声明网页查询'); });
   const db=new Conversations(':memory:',()=>core);
   return {db,core};
 }
@@ -67,7 +68,7 @@ test('仅匹配已读页面摘要，允许省略锚点，拒绝替换查询和�
   const url='https://example.org/info';
   const quote='虚构资料的第一句摘要';
   const reads:string[]=[];
-  core.register(lookupWeb,({kind,text})=>{
+  core.replace(lookupWeb,({kind,text})=>{
     reads.push(text);
     return {...final,text:quote,pages:[{title:'公开',url:kind==='search'?url+'#1':url}]};
   });
@@ -100,7 +101,7 @@ test('9 次之后超额整批重排，剩下的 3 次仍然可用',async t=>{
   t.after(()=>db.close());
   let step=0, searches=0;
   const url='https://example.org/';
-  core.register(lookupWeb,()=>{searches++;return {...final,pages:[{title:'资料',url}]};});
+  core.replace(lookupWeb,()=>{searches++;return {...final,pages:[{title:'资料',url}]};});
   core.register(generateMessage,input=>{
     step++;
     if(step<3) return {...final,text:'',toolCalls:Array.from({length:step===1?9:4},(_,i)=>
@@ -123,7 +124,7 @@ test('长研究超过普通上限，修订保留授权、已用次数和压缩�
   t.after(()=>db.close());
   const url='https://example.org/a';
   let step=0, runId='', revision=false;
-  core.register(lookupWeb,({kind})=>({...final,text:kind==='read'?'第一份资料的原句':'长资料'.repeat(245),
+  core.replace(lookupWeb,({kind})=>({...final,text:kind==='read'?'第一份资料的原句':'长资料'.repeat(245),
     pages:[{title:'链接',url}]}));
   core.register(generateMessage,input=>{
     step++;
@@ -169,7 +170,7 @@ test('回答省略网页锚点时可匹配同页唯一来源，查询参数仍�
   const {db,core}=setup();
   t.after(()=>db.close());
   const url='https://example.org/guide?v=1';
-  core.register(lookupWeb,()=>({...final,pages:[{title:'示例',url:url+'#2'},{title:'其他',url:'https://example.org/guide?v=2#1'}]}));
+  core.replace(lookupWeb,()=>({...final,pages:[{title:'示例',url:url+'#2'},{title:'其他',url:'https://example.org/guide?v=2#1'}]}));
   let n=0;
   core.register(generateMessage,()=>++n===1 ? call(n,'web.search',{text:'测试'}) :
     {...final,text:'[参考]('+url+')'});

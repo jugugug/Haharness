@@ -2,12 +2,12 @@ import { attachments, type ActiveMaterial } from './attachments.js';
 import { Extracts } from './summary.js';
 import { noRetention } from './memory-tools.js';
 import { Execution } from './execution.js';
-import { abilities } from './abilities.js';
+import { moduleResolver } from './sources.js';
 import { runLoop } from '@haharness/loop';
-import { normalizeTasks, resolveMentions, taskInstructions } from '@haharness/ability';
+import { mentionChoices, normalizeTasks, resolveMentions, type Discovery } from '@haharness/ability';
 import { chatTools, markCitations } from './tools.js';
 import { ContextOverflow, createBuilder, type Section } from '@haharness/context';
-import type { RunContext } from '@haharness/hacore';
+import type { RunContext, Runtime } from '@haharness/hacore';
 import { ModelError, OutputLimitError, type ModelMessage, type TextMessage, type ToolDescription } from '@haharness/model';
 import { generateReply } from '../chat.js';
 import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
@@ -29,6 +29,7 @@ import {
 } from './protocol.js';
 import { maxQuestionLength, requireText, validateMaterials, validateMentionsField } from './validate.js';
 export { restoreRecoveredParts, validateMaterials };
+export { chatSources } from './sources.js';
 
 const titleOf = (question: string) => question.trim().split(/\r?\n/).map((line) =>
   line.replace(/^[#>*\s]+/, '').trim()).find(Boolean)?.slice(0, 60) || '新对话';
@@ -128,7 +129,7 @@ function visiblePartialOf(reply: Message): string {
   return '';
 }
 
-function prepare(previous: Thread | undefined, id: string, action: Action, allowed: (q: Message, a: Message) => boolean) {
+function prepare(previous: Thread | undefined, id: string, action: Action, allowed: (q: Message, a: Message) => boolean, abilities: Discovery) {
   const old = previous?.messages ?? [];
   const index = action.type === 'send' ? old.length : old.findIndex((m) => m.id === action.target);
   if (index < 0 || index % 2 || (!previous && action.type !== 'send')) throw new Error('问题不存在');
@@ -331,8 +332,14 @@ export class Conversations {
   private readonly extracts = new Extracts();
   private closed = false;
 
-  constructor(path: string, private readonly runtime: () => RunContext) {
+  private readonly resolveModules = moduleResolver();
+
+  constructor(path: string, private readonly runtime: () => RunContext | Runtime) {
     this.history = new History(path);
+  }
+
+  choices(query = '') {
+    return mentionChoices(this.resolveModules(this.runtime()).modules.abilities, query);
   }
 
   diagnostic(run: string) { return this.history.diagnostic(run); }
@@ -498,6 +505,9 @@ export class Conversations {
 
   async ask(id: string, action: Action, start: (thread: Thread) => void, emit: (text: string) => void): Promise<Result> {
     this.ensureIdle(id);
+    const { core, modules } = this.resolveModules(this.runtime());
+    const { abilities } = modules;
+    if (action.type === 'send' && action.web && !modules.hasWeb) throw new Error('当前没有联网实现');
     const previous = this.history.get(id);
     if (action.type !== 'send') this.extracts.clear();
     const state = this.notebook();
@@ -507,7 +517,7 @@ export class Conversations {
     const {
       checkpoint, thread, user, answer, sources, eligible, unfinishedTurns, unfinished, shelf,
       getPrefix, clearPrefix, getDraftTier, setDraftTier, factor, rollback, history, current, discarded,
-    } = prepare(previous, id, action, allowed);
+    } = prepare(previous, id, action, allowed, abilities);
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -553,6 +563,7 @@ export class Conversations {
 
       // 2. 双向核对文件与联网能力冲突（生效前拒绝，不改变原任务）
       const wantsWeb = command.web === true;
+      if (wantsWeb && !modules.hasWeb) throw new Error('当前没有联网实现');
       const wantsNetwork = wantsWeb || choices.some((c) => c.network);
       const newLocalFiles = incomingMaterials.some((m) => !m.message);
       if (newLocalFiles && wantsNetwork) {
@@ -727,11 +738,10 @@ export class Conversations {
       }
     }
 
-    const core = this.runtime();
     const initialFiles = shelf.hasAttachedFiles();
     const network = action.type === 'send' && !!action.web && !initialFiles;
     const writable = action.type === 'send' || action.type === 'edit';
-    tools = chatTools(this.history, id, user, answer, network, writable && !initialFiles, execution, eligible, shelf.tools,
+    tools = chatTools(modules, this.history, id, user, answer, network, writable && !initialFiles, execution, eligible, shelf.tools,
       action.type === 'send' ? user.mentions?.map((m) => m.id) : [], unfinishedTurns, shelf.hasAvailable, shelf.hadAttachedFiles);
 
     const restored = checkpoint ? tools.restore(answer.evidence ?? []) : [];
@@ -759,7 +769,7 @@ export class Conversations {
         (source) => this.extracts.read(source), factor, eligible, unfinished);
       const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet) : tools.access.context();
       if (abilityInfo) bg.system += '\n' + abilityInfo;
-      if (core.has(runLoop) && tools.catalog.get(tools.task.tool.id)) bg.system += '\n' + taskInstructions;
+      if (core.has(runLoop) && tools.catalog.get(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;
       let minimalTaskUsed = false;
       const currentTask = tools.task.context();
       if (currentTask) {

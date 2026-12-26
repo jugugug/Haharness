@@ -4,6 +4,10 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-002 Chat 迁移既有来源
+
+**已完成 · 2026-12-27 · 未发布**　[Chat](../Haharness/apps/chat/src/desktop/sources.ts) 按同一份装配生成提及、申请和任务工具，预检复用可见性规则。缺少网页实现时隐藏依赖项并拒绝联网。迁移前后五种请求的完整工具定义、系统说明与菜单相同。见 [0019](../Haharness/docs/decisions/0019-discovery.md) 和[回归用例](../Haharness/apps/chat/test/discovery.test.ts)。`npm run check` 198/198 与本地示例通过，Electron 模拟网络回归通过，未写系统剪贴板。
+
 ## CORE-001 跨模块声明与发现
 
 **已完成 · 2026-12-27 · 未发布**　同类型对象分布在不同业务模块。[Hacore](../Haharness/packages/hacore/src/directory.ts) 保留原有 Capability，新增可选来源装配与只读类型查询。[装配测试](../Haharness/packages/hacore/test/directory.test.ts)和[类型测试](../Haharness/packages/hacore/test/directory.types.ts)覆盖多类型、身份冲突、隔离、延迟加载、安装期与失败回滚。无模型示例与 `npm run check` 195/195 通过。见 [0019](../Haharness/docs/decisions/0019-discovery.md)。此步未切换 Chat。

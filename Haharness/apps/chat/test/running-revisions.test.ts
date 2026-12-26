@@ -17,6 +17,7 @@ const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
 function createEnv(t: TestContext, path = ':memory:') {
   const core = createHacore();
   core.register(runLoop, boundedLoop);
+  core.register(lookupWeb, () => { throw new Error('本用例未声明网页查询'); });
   const db = new Conversations(path, () => core);
   t.after(() => db.close());
   return { core, db };
@@ -302,7 +303,7 @@ test('CHAT-006: 运行中选中 @深度研究 vs 粘贴同名文本、拒绝后�
   const { core, db } = createEnv(t);
   const targetUrl = 'https://example.org/midrun-spec';
   const webReads: string[] = [];
-  core.register(lookupWeb, ({ text }) => {
+  core.replace(lookupWeb, ({ text }) => {
     webReads.push(text);
     return { model: 'mock', text: '中段新增链接的公开摘要内容', pages: [{ title: '中段页面', url: targetUrl }] };
   });
@@ -1909,7 +1910,7 @@ test('CHAT-014 (第三轮): 等待 tools.request 工具授权期间动态临界�
     let tCalls = 0;
     const searchStarted = Promise.withResolvers<void>();
     const searchRelease = Promise.withResolvers<void>();
-    toolCore.register(lookupWeb, async () => {
+    toolCore.replace(lookupWeb, async () => {
       searchStarted.resolve();
       await searchRelease.promise;
       return {

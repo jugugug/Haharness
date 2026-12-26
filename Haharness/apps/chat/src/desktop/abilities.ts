@@ -1,11 +1,8 @@
-import { createDiscovery, defineTool, describe, taskAbility, taskGrants, webOperations, type Ability } from '@haharness/ability';
+import { defineTool, describe, taskGrants, type Ability, type Discovery } from '@haharness/ability';
 import type { Execution } from './execution.js';
-import { research } from './research.js';
-
-// 接入的是现有能力来源。菜单、请求权限和发送校验都查询这里。
-export const abilities = createDiscovery(() => webOperations, () => [research, taskAbility]);
 
 export function taskAccess(
+  abilities: Discovery,
   selected: readonly string[],
   execution: Execution | undefined,
   blocksNetworkRequest: () => boolean,
@@ -16,7 +13,7 @@ export function taskAccess(
     if (!item?.mentionable || hasTaskFiles() && item.network) throw new Error('请重新选择提及');
     return item;
   });
-  const candidates = abilities.discover({ requestable:true, available:true })
+  const candidates = abilities.discover({ requestable:true, available:true, limit: Number.MAX_SAFE_INTEGER })
     .filter(item => !selected.includes(item.id));
   const entries = new Map<string, Ability>();
   for (const item of [...chosen, ...candidates]) entries.set(item.id, item);
