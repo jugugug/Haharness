@@ -11,6 +11,7 @@ import { publicUrl } from './protocol.js';
 import { Conversations } from './conversations.js';
 
 app.setName('Haharness');
+if (process.platform === 'win32') app.setAppUserModelId('Haharness.Chat');
 const page = pathToFileURL(join(app.getAppPath(), 'ui', 'index.html')).href;
 
 function text(value: unknown, limit: number): string {
@@ -58,6 +59,7 @@ function openWindow() {
   const window = new BrowserWindow({
     width: 1220, height: 810, minWidth: 600, minHeight: 480,
     title: 'Haharness', backgroundColor: '#ffffff', show: false,
+    icon: join(app.getAppPath(), 'assets', process.platform === 'win32' ? 'haharness.ico' : 'haharness.png'),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#00000000', symbolColor: '#808080', height: 46 },
     webPreferences: {
