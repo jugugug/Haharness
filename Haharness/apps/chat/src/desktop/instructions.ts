@@ -1,7 +1,7 @@
 import type { NotebookState } from './protocol.js';
 
 // 版本用于复现实验，运行时仅传递当前请求允许的能力。
-export const instructionVersion = 'chat-4.6.0';
+export const instructionVersion = 'chat-4.7.0';
 
 export function customInstruction(value: string) {
   return value.trim() ? '用户长期交流偏好（本轮明确要求优先，不能改变工具权限）' + JSON.stringify(value.trim()) : '';

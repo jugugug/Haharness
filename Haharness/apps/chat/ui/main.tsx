@@ -1,11 +1,11 @@
-import { RunControls } from './execution.js';
+import { ApprovalBar } from './execution.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Ellipsis, Moon, PanelLeft, SquarePen, Sun, Trash2, X } from 'lucide-react';
-import { Composer, Transcript } from './conversation.js';
+import { Composer, QueueCard, Transcript, type QueuedItem } from './conversation.js';
 import { ContextInfo } from './context-info.js';
 import { MemoryNavigation, Settings } from './memory.js';
-import type { Reference } from '../src/desktop/protocol.js';
+import { revisionsOf, type Reference } from '../src/desktop/protocol.js';
 import { Sidebar, useSidebar } from './sidebar.js';
 import { emptyDraft, payload, useDrafts, type Draft, type DraftMention } from './drafts.js';
 import { useChat } from './use-chat.js';
@@ -43,26 +43,33 @@ function reveal(item: HTMLElement, match?: string) {
   }, 2500);
 }
 
+function normalizedMentions(data: Draft) {
+  const trimOffset = data.text.length - data.text.trimStart().length;
+  return (data.mentions ?? []).map((m) => ({ id: m.id, offset: m.offset - trimOffset }));
+}
+
+function sameDraft(a: Draft, b: Draft) {
+  return a === b || (
+    a.text === b.text &&
+    a.parts.length === b.parts.length &&
+    a.parts.every((p, i) => p.key === b.parts[i]?.key) &&
+    JSON.stringify(a.mentions ?? []) === JSON.stringify(b.mentions ?? [])
+  );
+}
+
 function App() {
   const chat = useChat();
   const { threads, current, select } = chat;
   const id = chat.active;
-  const busy = current?.messages.at(-1)?.status === 'generating';
+  const lastReply = current?.messages.at(-1);
+  const busy = lastReply?.status === 'generating';
   const { visible, drawer, toggle, showSearch, dismiss } = useSidebar();
   const [dark, setDark] = useState(() => localStorage.dark === 'true');
   const { drafts, patch, attach, storageError } = useDrafts();
-  const [extras, setExtras] = useState<Record<string, { run: string; text: string }>>({});
-  const extra = extras[id];
-  const editExtra = (value?: string) => {
-    const run = current?.messages.at(-1)?.run?.id;
-    setExtras((all) => {
-      const next = { ...all };
-      if (value === undefined || !run) delete next[id];
-      else next[id] = { run, text: value };
-      return next;
-    });
-  };
-  const [queue, setQueue] = useState<Record<string, string>>({});
+  const [queue, setQueue] = useState<Record<string, QueuedItem>>({});
+  const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({});
+  const [submittingThreads, setSubmittingThreads] = useState<Record<string, boolean>>({});
+  const submittingRef = useRef(new Set<string>());
   const [exportStatus, exported] = useState('');
   const [editing, edit] = useState('');
   const [deleting, confirm] = useState(false);
@@ -72,14 +79,35 @@ function App() {
   const search = useRef<HTMLInputElement>(null);
   const [settings, open] = useState<'记忆' | '个性化' | '通用'>();
   const draft = drafts[id] ?? emptyDraft;
+  const activeRef = useRef(id);
+  activeRef.current = id;
   const [webFor, enableWeb] = useState<string>();
   const web = webFor === id;
   const decision = current?.messages.find((m) => m.decision);
-  const shared = current?.messages.flatMap((m, i) =>
-    current.messages[i + 1]?.detached ? [] : m.materials?.filter((p) => p.reusable) ?? []) ?? [];
+  const shared = current?.messages.flatMap((m, i) => {
+    if (m.role !== 'user') return [];
+    const reply = current.messages[i + 1];
+    if (reply?.detached) return [];
+    return [
+      ...(m.materials?.filter((p) => p.reusable && !p.message) ?? []),
+      ...revisionsOf(reply).flatMap((r) => r.materials?.filter((p) => p.reusable && !p.message) ?? []),
+    ];
+  }) ?? [];
   useEffect(() => { enableWeb(undefined); }, [id]);
 
-  const change = (text: string, mentions: DraftMention[] = []) => patch(id, (d) => ({ ...d, text, mentions }));
+  const clearSubmitError = useCallback((destination: string) => {
+    setSubmitErrors((all) => {
+      if (!(destination in all)) return all;
+      const next = { ...all };
+      delete next[destination];
+      return next;
+    });
+  }, []);
+
+  const change = (text: string, mentions: DraftMention[] = []) => {
+    clearSubmitError(id);
+    patch(id, (d) => ({ ...d, text, mentions }));
+  };
   const choose = useCallback((next: string) => {
     dismiss();
     select(next);
@@ -122,33 +150,150 @@ function App() {
 
   async function deliver(destination: string, data: Draft, network: boolean) {
     patch(destination, () => emptyDraft);
-    const ok = await chat.run({ type: 'send', question: data.text.trim(),
-      mentions: (data.mentions ?? []).map(m=>({id:m.id, offset:m.offset-(data.text.length-data.text.trimStart().length)})), web: network, skipFiles: !!data.skipFiles,
-      thinking: !!data.thinking, materials: payload(data).materials }, destination);
+    clearSubmitError(destination);
+    const ok = await chat.run({
+      type: 'send',
+      question: data.text.trim(),
+      mentions: normalizedMentions(data),
+      web: network,
+      skipFiles: !!data.skipFiles,
+      thinking: !!data.thinking,
+      materials: payload(data).materials,
+    }, destination);
     if (!ok) patch(destination, (d) => d.text || d.parts.length ? d : data);
   }
 
-  function withdraw(key: string) {
+  // 自动发送排队消息时绝不覆盖用户正在主框编辑的另一份草稿。
+  async function deliverQueued(destination: string, frozen: Draft) {
+    const ok = await chat.run({
+      type: 'send',
+      question: frozen.text.trim(),
+      mentions: normalizedMentions(frozen),
+      web: false,
+      skipFiles: !!frozen.skipFiles,
+      thinking: !!frozen.thinking,
+      materials: payload(frozen).materials,
+    }, destination);
+    if (!ok) {
+      setQueue((all) => ({
+        ...all,
+        [destination]: { replyId: '', draft: frozen, state: 'held', reason: '自动发送失败，已保留待发内容' },
+      }));
+    }
+  }
+
+  function enqueueCurrent() {
+    if (!busy || !lastReply || queue[id]) return;
+    const frozen = structuredClone(draft);
+    setQueue((all) => ({ ...all, [id]: { replyId: lastReply.id, draft: frozen, state: 'queued' } }));
+    patch(id, () => emptyDraft);
+    clearSubmitError(id);
+    enableWeb(undefined);
+    requestAnimationFrame(() => input.current?.focus());
+  }
+
+  function withdrawQueue(key: string) {
+    const item = queue[key];
+    if (!item) return;
+    const currentDraft = drafts[key] ?? emptyDraft;
+    const hasDraft = !!currentDraft.text.trim() || currentDraft.parts.length > 0;
+    if (!hasDraft) {
+      setQueue((all) => { const next = { ...all }; delete next[key]; return next; });
+      patch(key, () => item.draft);
+      clearSubmitError(key);
+      if (key === activeRef.current) requestAnimationFrame(() => input.current?.focus());
+    } else if (item.state === 'queued') {
+      // 撤回时输入框已有另一份草稿：先取消自动发送并保留两边内容，绝不覆盖。
+      setQueue((all) => ({
+        ...all,
+        [key]: { ...item, state: 'held', reason: '已取消排队，输入框已有草稿' },
+      }));
+    }
+  }
+
+  function discardQueue(key: string) {
     setQueue((all) => { const next = { ...all }; delete next[key]; return next; });
   }
 
-  // 明确排队后只跟随指定回答，切换会话不改变目标。非正常结束保留草稿。
+  // 明确排队后只跟随指定回答，切换会话不改变目标。正常完成才自动发一次；停止或失败保留待发内容且不覆盖草稿。
   useEffect(() => {
-    for (const [key, reply] of Object.entries(queue)) {
+    for (const [key, item] of Object.entries(queue)) {
+      if (item.state !== 'queued') continue;
       const last = threads.find((t) => t.id === key)?.messages.at(-1);
-      if (last?.id === reply && last.status === 'generating') continue;
-      withdraw(key);
-      const data = drafts[key];
-      if (data && last?.id === reply && last.status === 'complete') void deliver(key, data, false);
+      if (last?.id === item.replyId && last.status === 'generating') continue;
+      if (last?.id === item.replyId && last.status === 'complete') {
+        setQueue((all) => {
+          if (all[key] !== item) return all;
+          const next = { ...all };
+          delete next[key];
+          return next;
+        });
+        void deliverQueued(key, item.draft);
+      } else {
+        const reason = last?.status === 'stopped' ? '原回答已停止，待发内容已保留' : '原回答未完成，待发内容已保留';
+        setQueue((all) => all[key] !== item ? all : ({ ...all, [key]: { ...item, state: 'held', reason } }));
+      }
     }
   }, [threads, queue]);
 
+  async function appendToRunning() {
+    const destination = id;
+    if (!destination || submittingRef.current.has(destination)) return;
+    const targetRun = lastReply?.run?.id;
+    const snapshot = draft;
+    const snapshotWeb = web;
+    if (!targetRun || !snapshot.text.trim()) {
+      setSubmitErrors((all) => ({ ...all, [destination]: '当前任务已结束，这条消息未发出，内容已保留在输入框中。' }));
+      return;
+    }
+    submittingRef.current.add(destination);
+    setSubmittingThreads((all) => ({ ...all, [destination]: true }));
+    clearSubmitError(destination);
+    try {
+      const mentions = normalizedMentions(snapshot);
+      const materials = payload(snapshot).materials;
+      await window.chat.control(destination, targetRun, {
+        type: 'supplement',
+        text: snapshot.text.trim(),
+        ...(materials.length && { materials }),
+        ...(mentions.length && { mentions }),
+        ...(snapshotWeb && { web: true }),
+        ...(snapshot.skipFiles && { skipFiles: true }),
+      });
+      // 提交仅清除已确认的那份内容，避免覆盖用户刚写入的新内容。
+      patch(destination, (currentDraft) => sameDraft(currentDraft, snapshot) ? emptyDraft : currentDraft);
+      if (webFor === destination) enableWeb(undefined);
+      if (activeRef.current === destination) requestAnimationFrame(() => input.current?.focus());
+    } catch (err) {
+      const raw = err instanceof Error ? err.message.split('Error: ').at(-1)!.trim() : '';
+      const message = !raw || raw === '任务已经结束' || raw === '任务已变化'
+        ? '当前任务已结束，这条消息未发出，内容已保留在输入框中。'
+        : raw;
+      setSubmitErrors((all) => ({ ...all, [destination]: message }));
+    } finally {
+      submittingRef.current.delete(destination);
+      setSubmittingThreads((all) => {
+        const next = { ...all };
+        delete next[destination];
+        return next;
+      });
+    }
+  }
+
   function submit() {
-    if (busy) { withdraw(id); return void window.chat.stop(id); }
-    if (!draft.text.trim() || queue[id]) return;
+    if (busy) {
+      void appendToRunning();
+      return;
+    }
+    if (!draft.text.trim()) return;
     input.current?.focus();
     enableWeb(undefined);
     void deliver(id, draft, web);
+  }
+
+  function stopRunning() {
+    if (!busy || !id) return;
+    void window.chat.stop(id);
   }
 
   async function save(form: FormData) {
@@ -157,8 +302,8 @@ function App() {
       if (deleting) {
         await chat.remove(editing);
         patch(editing, () => emptyDraft);
-        withdraw(editing);
-        setExtras((all) => { const next = { ...all }; delete next[editing]; return next; });
+        discardQueue(editing);
+        clearSubmitError(editing);
       } else {
         if (!title.trim()) return;
         await chat.rename(editing, title.trim(), { pinned: form.has('pinned'), archived: form.has('archived'),
@@ -181,6 +326,10 @@ function App() {
       requestAnimationFrame(() => reveal(item, match));
     });
   }
+
+  const queuedItem = queue[id];
+  const hasDraft = !!draft.text.trim() || draft.parts.length > 0;
+  const lastAsked = revisionsOf(lastReply).at(-1)?.text ?? current?.messages.at(-2)?.content ?? '';
 
   return <MemoryNavigation.Provider value={{ threads, visit, open }}>
     {settings && <Settings initial={settings} close={() => open(undefined)} dark={dark} toggleTheme={() => setDark(!dark)}/>}
@@ -214,45 +363,46 @@ function App() {
           <button disabled={busy} onClick={() => void chat.annotate(decision.id, { type: 'decision', text: '' })}>取消固定</button>
         </div>}
         {current ? <Transcript annotate={chat.annotate} key={id} thread={current} run={chat.run} detach={chat.detach} quote={(material) => {
-            if (queue[id] || draft.parts.length >= 6 || material.text.length > 12000)
-              return chat.setNotice('请先撤回排队，或检查引用长度和附件数量。');
+            if (draft.parts.length >= 6 || material.text.length > 12000)
+              return chat.setNotice('请检查引用长度和附件数量。');
             const part = { ...material, key: crypto.randomUUID() };
+            clearSubmitError(id);
             patch(id, (d) => ({ ...d, parts: [...d.parts, part] }));
             input.current?.focus();
           }}/> :
           <h1 className="intro">Haharness</h1>}
-        {current && busy && <RunControls key={current.messages.at(-1)?.run?.id} thread={id} reply={current.messages.at(-1)!}
-          extra={extra?.run === current.messages.at(-1)?.run?.id ? extra?.text : undefined} edit={editExtra}/>}
-        {current && extra?.text.trim() && (!busy || extra.run !== current.messages.at(-1)?.run?.id) &&
-          <div className="column run-controls"><div className="run-bar">
-            <span>原任务已结束，这条补充尚未发送</span>
-            <div className="run-buttons">
-              <button onClick={() => editExtra()}>放弃补充</button>
-              <button disabled={!!queue[id]} className="accept" onClick={() => {
-                change([draft.text, extra.text].filter(Boolean).join('\n'),draft.mentions); editExtra();
-                input.current?.focus();
-              }}>加入草稿</button>
-            </div>
-          </div><small className="unsent-extra">{extra.text}</small></div>}
-        <Composer key={'composer-'+id} shared={shared.length} options={(options) => patch(id, (d) => ({ ...d, ...options }))} input={input} empty={!current} draft={draft} change={change}
+        {current && busy && lastReply?.run?.approval && <ApprovalBar key={lastReply.run.id} thread={id} reply={lastReply}/>}
+        {queuedItem && <QueueCard item={queuedItem} hasDraft={hasDraft}
+          withdraw={() => withdrawQueue(id)} discard={() => discardQueue(id)}/>}
+        <Composer key={'composer-' + id} shared={shared.length}
+          options={(options) => { clearSubmitError(id); patch(id, (d) => ({ ...d, ...options })); }}
+          input={input} empty={!current} draft={draft} change={change}
           think={() => patch(id, (d) => ({ ...d, thinking: !d.thinking }))}
-          last={current?.messages.at(-2)?.content ?? ''} queued={!!queue[id]} withdraw={() => withdraw(id)}
-          enqueue={() => setQueue((all) => ({ ...all, [id]: current!.messages.at(-1)!.id }))}
+          last={lastAsked} hasQueued={!!queuedItem}
+          enqueue={enqueueCurrent}
           add={(files) => {
             if (files.length + draft.parts.length > 6) return chat.setNotice('一次最多附带 6 份资料。');
+            clearSubmitError(id);
             attach(id, files);
           }}
-          select={(key, indices) => patch(id, (d) => ({ ...d, parts: d.parts.map((p) => {
-            if (p.key !== key) return p;
-            const next = { ...p };
-            if (indices) next.selected = indices;
-            else delete next.selected;
-            return next;
-          }) }))}
-          remove={(key) => patch(id, (d) => ({ ...d, parts: d.parts.filter((p) => p.key !== key) }))}
-          web={web} toggleWeb={() => enableWeb(web ? undefined : id)}
-          generating={busy} ready={chat.ready} submit={submit}/>
-        {current && <ContextInfo key={current.messages.at(-1)?.id} thread={current}
+          select={(key, indices) => {
+            clearSubmitError(id);
+            patch(id, (d) => ({ ...d, parts: d.parts.map((p) => {
+              if (p.key !== key) return p;
+              const next = { ...p };
+              if (indices) next.selected = indices;
+              else delete next.selected;
+              return next;
+            }) }));
+          }}
+          remove={(key) => {
+            clearSubmitError(id);
+            patch(id, (d) => ({ ...d, parts: d.parts.filter((p) => p.key !== key) }));
+          }}
+          web={web} toggleWeb={() => { clearSubmitError(id); enableWeb(web ? undefined : id); }}
+          generating={busy} ready={chat.ready} submit={submit} stop={stopRunning}
+          submitError={submitErrors[id]} submitting={!!submittingThreads[id]}/>
+        {current && <ContextInfo key={lastReply?.id} thread={current}
           jump={(message) => visit({ thread: id, message })}/>}
       </section>
     </main>

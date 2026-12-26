@@ -299,3 +299,58 @@ test('projectSteps 收到当前步骤实际工具列表，收尾与总结恢复�
   });
   assert.deepEqual(summaryTools, [1, 1, 0]);
 });
+
+test('等待确认期间收到修订取消旧审批但不永久加入拒绝集，并动态应用扩容资源', async () => {
+  let version = 0;
+  let expanded = false;
+  let step = 0;
+  let approvalResolve: ((yes: boolean) => void) | undefined;
+  const approvalEntered = Promise.withResolvers<void>();
+  let executeCount = 0;
+  const tool = defineTool({
+    id: 'demo.read', title: '受控读取', description: '需要确认或扩容后自动允许', fields: {},
+    effects: { writes: false, network: false },
+    execute() { executeCount++; return { data: 'ok', summary: '完成' }; },
+  });
+  const catalog = createCatalog([tool], () => (expanded ? 'allow' : 'ask'), {
+    dynamic: true,
+    approve: async () => {
+      approvalEntered.resolve();
+      return new Promise<boolean>((resolve) => { approvalResolve = resolve; });
+    },
+  });
+  const observedBudgets: number[] = [];
+  const f = fixture(({ tools }) => {
+    step++;
+    if (step === 1) return { ...reply, text: '', toolCalls: [call('a1')] };
+    if (step === 2) {
+      // 修订取消了第 1 步审批后，第 2 步以相同参数再次调用不应被 refused 误拦截
+      assert.ok(tools.some((t) => t.id === 'demo.read'));
+      return { ...reply, text: '', toolCalls: [call('a2')] };
+    }
+    return reply;
+  });
+  const runPromise = f.core.run(runLoop, {
+    ...f.input,
+    catalog,
+    maxCalls: 2,
+    taskLimits: { steps: 10, calls: 4, recoveries: 2, duration: 60_000 },
+    revision: () => version,
+    resources: () => expanded ? {
+      revision: { steps: 20, calls: 50, duration: 120_000 },
+      task: { steps: 40, calls: 100, recoveries: 5, duration: 240_000 },
+    } : undefined,
+    onRequest: (_s, budget) => observedBudgets.push(budget.remainingCalls),
+  });
+  await approvalEntered.promise;
+  // 模拟运行中用户修订：授权扩容 + 递增修订号 + 取消挂起确认
+  expanded = true;
+  version++;
+  approvalResolve?.(false);
+  const res = await runPromise;
+  assert.equal(res.text, '完成');
+  assert.equal(executeCount, 1);
+  // 第 1 步初始额度为 2；第 2 步扩容后累计已占 1 次 call (a1)，局部剩余应刷新为 50
+  assert.equal(observedBudgets[0], 2);
+  assert.equal(observedBudgets[1], 50);
+});

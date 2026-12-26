@@ -50,7 +50,7 @@ const components: Components = {
 };
 
 // 折叠和目录共用同一份正文，保留代码块状态和横向滚动位置。
-const Body = memo(function Body({ text }: { text: string }) {
+export const Body = memo(function Body({ text }: { text: string }) {
   return <Markdown remarkPlugins={[remarkGfm, remarkMath]}
     rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 15 }], rehypeHighlight]}
     skipHtml components={components}>{text}</Markdown>;

@@ -8,7 +8,7 @@ import { createCatalog, createTaskManager, defineTool, normalizeTasks, ToolError
 import type { History } from './history.js';
 import { historyCandidates } from './recall.js';
 import type { Execution } from './execution.js';
-import type { Evidence, Message } from './protocol.js';
+import { revisionsOf, type Evidence, type Message } from './protocol.js';
 
 const effects = { writes: false, network: false, independent: true };
 
@@ -52,12 +52,16 @@ function pageUrl(text: string) {
 }
 
 export function chatTools(db: History, thread: string, user: Message, answer: Message, network: boolean, writable: boolean, execution?: Execution,
-  earlier: [Message, Message][] = [], files: import('@haharness/ability').Toolset = [], selected: readonly string[] = []) {
+  earlier: [Message, Message][] = [], files: import('@haharness/ability').Toolset = [], selected: readonly string[] = [],
+  unfinished: [Message, Message][] = []) {
   const question = user.content;
-  const access = taskAccess(selected,execution,!!files.length || !!answer.reused?.length || !!user.materials?.some(m => !m.message));
+  let networkEnabled = network;
+  const hasTaskFiles = () => !!answer.reused?.length || !!user.materials?.some((m) => !m.message) ||
+    revisionsOf(answer).some((r) => r.materials?.some((m) => !m.message));
+  const access = taskAccess(selected, execution, () => hasTaskFiles() || (!online() && !!files.length), hasTaskFiles);
   const { grants } = access;
   const research = workspace(answer, grants);
-  const online = () => network || grants.permits('web.search') || grants.permits('web.read');
+  const online = () => networkEnabled || grants.permits('web.search') || grants.permits('web.read');
   if (noRetention(question)) answer.privateTurn = true;
   // 只接受本次检索签发的引用。真正读取时重新过滤当前库中的记录。
   const refs = new Map<string, string>();
@@ -93,14 +97,14 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
   }
   const task = createTaskManager({
     initial: normalizeTasks(answer.run?.tasks, answer.run?.plans, answer.run?.planRevision ?? 0),
-    revision: () => answer.additions?.length ?? 0,
+    revision: () => answer.revisions?.length ?? answer.additions?.length ?? 0,
     onChange(snapshots) {
       if (answer.run) answer.run.tasks = [...snapshots];
     },
   });
   const taskCalls = new Set<string>();
   const superseded = new Set<string>();
-  const unified = recallTools(thread, earlier, memory.current, history, () => db.notebook.excluded(), issue, refs);
+  const unified = recallTools(thread, earlier, memory.current, history, () => db.notebook.excluded(), issue, refs, unfinished);
   const local = toolset(memory.tools, unified.tools, files, task.tool,
     defineTool({
       id: 'history.search', title: '搜索历史对话', description: '按关键词查询其他会话的问答，可限定日期和分页。',
@@ -153,15 +157,20 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
       },
     }),
   );
-  const urls = new Set(Array.from(question.matchAll(/https?:\/\/[^\s<>"'，。！？）】]+/gi),
-    ([s]) => pageUrl(s.replace(/[),.]+$/, ''))).filter(Boolean));
+  const urls = new Set<string>();
   // 提供商常为检索页面追加 #1。只接受原链接和去掉片段的同页 URL，不能更换域名、路径、查询或附加片段。
   function allowPage(url: string) {
     if (!url) return;
     urls.add(url);
     urls.add(url.split('#')[0]!);
   }
-  for (const url of [...urls]) allowPage(url);
+  function allowUrls(text: string) {
+    for (const [raw] of text.matchAll(/https?:\/\/[^\s<>"'，。！？）】]+/gi)) {
+      allowPage(pageUrl(raw.replace(/[),.]+$/, '')));
+    }
+  }
+  allowUrls(question);
+  for (const rev of revisionsOf(answer)) allowUrls(rev.text);
   const pages = new Map<string,string>();
   const pageRefs = new Map<string,string>();
   const web = webTools(async (request, { core, signal }) => {
@@ -190,14 +199,14 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     if (tool.id.startsWith('research.')) return grants.permits(tool.id);
     if (tool.id.startsWith('attachment.')) return !online();
     if (tool.id === 'recall.overview') return db.notebook.read().history;
-    if (tool.id.startsWith('recall.')) return !!earlier.length || db.notebook.read().history || db.notebook.read().enabled;
+    if (tool.id.startsWith('recall.')) return !!earlier.length || !!unfinished.length || db.notebook.read().history || db.notebook.read().enabled;
     if (tool.id === task.tool.id) return true;
-    if (tool.effects.writes && (answer.run?.recovery && answer.memoryChanges?.length || !writable || answer.reused?.length || answer.privateTurn || answer.additions?.some(noRetention))) return false;
+    if (tool.effects.writes && (answer.run?.recovery && answer.memoryChanges?.length || !writable || hasTaskFiles() || answer.privateTurn || answer.additions?.some(noRetention))) return false;
     if (tool.id === 'memory.forget' && args && db.notebook.read().enabled) return 'ask';
     if ((tool.id === 'memory.save' || tool.id === 'memory.update') && !memory.canSave()) return false;
     if (tool.id.startsWith('memory.')) return db.notebook.read().enabled;
     if (tool.id.startsWith('history.')) return db.notebook.read().history;
-    if (!network && !grants.permits(tool.id)) return false;
+    if (!networkEnabled && !grants.permits(tool.id)) return false;
     if (tool.id === 'web.read' && args) return urls.has(pages.get(String(args.text)) ?? pageUrl(String(args.text)));
     if (tool.id === 'web.search' && args) {
       return !/https?:\/\/|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
@@ -365,5 +374,8 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     taskCalls.clear();
     delete answer.cursor;
   }
-  return { access, research, task, online, revise, restore, catalog, report, snapshot, projectSteps };
+  function enableNetwork() {
+    networkEnabled = true;
+  }
+  return { access, research, task, online, hasTaskFiles, enableNetwork, allowUrls, revise, restore, catalog, report, snapshot, projectSteps };
 }

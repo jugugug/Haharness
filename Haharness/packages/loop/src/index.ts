@@ -361,7 +361,7 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
         if (changed()) throw new ModelError('要求已变化，请重新判断');
       } }, emit);
       if (input.resources) renew();
-      if (outcome.status === 'denied') refused.add(key);
+      if (outcome.status === 'denied' && !changed()) refused.add(key);
       return outcome;
     }
     // 只对连续、明确独立且无需确认的读取分组，写入和有依赖的操作都是屏障。

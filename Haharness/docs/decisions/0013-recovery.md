@@ -22,4 +22,4 @@
 
 [离线故障注入](../../apps/chat/test/recovery.test.ts) · [实测脚本](../../apps/chat/test/recovery-live.mjs) · [桌面验证](../../apps/chat/test/agent-desktop.mjs)
 
-修订时的执行额度由 [0014 双层预算](0014-revision-budget.md) 更新。
+修订时的执行额度由 [0014 双层预算](0014-revision-budget.md) 更新；回答底部统一诊断入口（更多 `···` 菜单及完整追踪/摘要降级反馈）由 [0018 运行中追加消息](0018-running-messages.md) 局部更新，保留脱敏、14 天 / 300 条与删除联动边界。

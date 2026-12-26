@@ -4,6 +4,52 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CHAT-008 Chat 回答操作与诊断入口
+
+**2026-12-26 · 未发布 · 桌面 Chat / 回答操作与运行诊断**　原回答操作栏按单条回答状态与运行字段判断是否显示独立诊断按钮，导致四次工具调用正常完成时没有排查入口、增加修订后才出现。本次统一回答底部操作栏并固定「更多（`···`）」诊断入口，取舍见[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。
+
+**实现与边界**
+
+- [回答操作栏](../Haharness/apps/chat/ui/conversation.tsx)：正常已结束回答底部依次为「复制回复」「重新生成」「更多操作（`···`）」（长回答末位保留收起/展开）；移除常驻的第二个复制诊断图标及长文字，继续保留停止、截断和失败状态下适用的「继续生成」「继续任务」「重试」。
+- `MoreMenu` 通过 `createPortal(..., document.body)` 渲染并按视口边界钳位定位（避免 `main { backdrop-filter }` 造成固定定位偏移），本次仅包含「复制诊断信息」；凡已结束且存在 `run.id` 的回答均显示菜单（覆盖普通聊天、深度思考、工具、Task、研究、修订、恢复、报错、主动停止、截断与意外中断），无 `run` 记录的旧版消息隐藏菜单且不显示空菜单。
+- [会话管理](../Haharness/apps/chat/src/desktop/conversations.ts) 将初始 `history.save` 移至创建 `Execution` 并写入 `answer.run` 之后，避免首 250 ms 内中断丢失摘要元数据；[主进程诊断复制](../Haharness/apps/chat/ui/main.tsx) 优先复制[独立诊断记录](../Haharness/apps/chat/src/desktop/history.ts)（反馈「已复制诊断信息」），完整记录超过 14 天 / 300 条过期或因中断缺失时降级复制严格脱敏摘要（反馈「已复制诊断摘要」，不含原文、附件或密钥），无可用数据或剪贴板写入失败时如实提示（不伪造成功）。
+
+**验证**　在[桌面操作回归](../Haharness/apps/chat/test/agent-desktop.mjs)新增 `checkDiagnostics`，并同步更新[桌面总入口](../Haharness/apps/chat/test/desktop.mjs)与[工作区回归](../Haharness/apps/chat/test/workspace.mjs)：覆盖 4 次工具调用正常完成、普通/思考/Task/研究/修订/恢复/停止/截断/报错重试（核对 `run.id` 变更）、意外中断无 `run_trace` 降级摘要、修改 `ended_at` 模拟超过 14 天过期降级摘要、无 `run` 旧消息隐藏菜单、复制失败反馈，以及深色主题 `600×480` 窄窗菜单视口内渲染（视觉复查 `build/chat008-menu-dark-narrow.png`）。`npm run check` 182/182 通过，`npm run test:desktop` 通过（`Clipboard bridge OK. Native clipboard: false`）。
+
+**已知限制**　剪贴板测试基于主进程替身与模拟路径（`Native clipboard: false`），真机系统剪贴板实写及 150% 系统缩放待人工抽检。
+
+## CHAT-007 Chat 统一输入与连续消息
+
+**2026-12-26 · 未发布 · 桌面 Chat / 统一输入与连续时间线**　原实现在生成期间将主输入框仅用于准备下一条或排队，修订本轮需另点「补充要求」打开第二输入框，提交后显示通栏标签且覆盖先前正文。与 [CHAT-006](#chat-006-harness-运行中修订任务) 联合交付统一主输入框、显式独立队列与连续气泡时间线，取舍见[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。
+
+**实现与边界**
+
+- **唯一主输入框与状态机**（[conversation.tsx](../Haharness/apps/chat/ui/conversation.tsx)、[main.tsx](../Haharness/apps/chat/ui/main.tsx)、[execution.tsx](../Haharness/apps/chat/ui/execution.tsx)、[style.css](../Haharness/apps/chat/ui/style.css)、[execution.css](../Haharness/apps/chat/ui/execution.css)、[workspace.css](../Haharness/apps/chat/ui/workspace.css)）：移除输入框上方整条运行控制栏、阶段文字、步数、实时时长、暂停按钮、「补充要求」按钮、第二输入框、`unsent-extra` 栏及「补充要求 / 已提交给模型」通栏（底层暂停/恢复能力、授权确认卡 `ApprovalBar`、动态圆点 `.pulse`、深度思考状态、`TaskPanel`、可展开 `RunLog`、`EvidenceList` 与 `ContextInfo` 均保留）。右下角成为唯一停止入口：空闲显示发送箭头；运行中为空或仅空白/换行显示停止方块（Enter 不触发停止）；运行中编辑有效内容显示发送箭头（Enter/点击直接追加到当前任务，带重复点击互斥保护）；资料处理中、冲突、超限或提交失败时显示原因并保留草稿，绝不误切为停止；清空或追加成功后恢复停止方块。
+- **独立显式队列**：仅用户明确点击排队按钮时创建单条独立 `.queue-card`（`queued` / `held` 状态），冻结当时的文字、附件、引用、提及与思考开关，并立即释放主输入框继续追加或起草新草稿。仅在原回答正常完成时自动发送一次；停止或失败保留待发卡片；撤回、失败、完成瞬间提交、切换会话与重开均不覆盖另一份草稿，重启不自动发送、不恢复旧授权。
+- **连续气泡时间线**：按「原问题 → 已展示的回答片段（`rev.before`）→ 用户追加右侧气泡（含资料与提及）→ 更新后的回答」顺序渲染；首字未出时连续展示用户气泡、不生成空回答块；仅在未提交异常时提示轻量状态，重启后顺序完全一致。侧栏本地搜索（[sidebar.tsx](../Haharness/apps/chat/ui/sidebar.tsx)）同步覆盖修订正文、旧稿与附件。
+
+**验证**　在[桌面操作回归](../Haharness/apps/chat/test/agent-desktop.mjs)新增 `checkUnifiedComposerAndQueue` 并同步更新[桌面总入口](../Haharness/apps/chat/test/desktop.mjs)、[外观回归](../Haharness/apps/chat/test/appearance.mjs)与[工作区回归](../Haharness/apps/chat/test/workspace.mjs)：覆盖右下角状态机全转换、中文输入法合成事件、Shift+Enter 换行、重复点击防重、授权等待期间追加、冲突/失败保稿与未送达找回、首字前与输出中连续追加气泡顺序及 Task 进度联动、三路并发隔离（排队含附件 A + 主框追加 B + 草稿 C，分别测撤回/成功/失败/停止/完成瞬间竞态/切会话/重启）及 [CHAT-005](#chat-005-切换联网时输入框上移) 零位移复验（联网、研究提及、长文件名、多附件、多段 PDF、引用与独立队列卡片共存下输入框坐标与尺寸变化均为 `0.0 px`）。视觉复查 6 张明暗/窄窗截图无裁切与错位。`npm run check` 182/182 通过，`npm run test:desktop` 通过。
+
+**已知限制**　自动化覆盖模拟网络、100% 缩放与合成输入法事件；150% 系统缩放与原生输入法仍待真机人工抽检。
+
+## CHAT-006 Harness 运行中修订任务
+
+**2026-12-26 · 未发布 · Chat / Execution / Ability / Loop / Context**　原实现中运行中补充仅支持纯文本且硬编码 2,000 字、8 次上限，并丢弃已展示正文、不传递运行中附加的文件/图片/引用/Ability 提及。与 [CHAT-007](#chat-007-chat-统一输入与连续消息) 联合完成结构化运行中任务修订，取舍见[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。
+
+**实现与边界**
+
+- **统一校验与原子提交**：提取共用校验模块 [validate.ts](../Haharness/apps/chat/src/desktop/validate.ts)（供 [main.ts](../Haharness/apps/chat/src/desktop/main.ts) 与 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 复用），取消 2,000 字与 8 次硬限制，改由普通发送校验、累计资料容量（16 片段 / 4 图 / 12,000 字）、上下文试算（含工具定义）与任务总预算（40 步 / 60 调用 / 15 分钟）共同约束。[execution.ts](../Haharness/apps/chat/src/desktop/execution.ts) 先原子校验冲突、容量与提及，再中断旧推理、取消过期确认并递增修订号；校验失败不改原任务、不扣修订预算、不自动排队。
+- **可见旧稿与兼容结构**：在 [protocol.ts](../Haharness/apps/chat/src/desktop/protocol.ts) 定义结构化 `Revision`（含 `before`、`materials`、`mentions`、`submitted`）及 `revisionsOf` 兼容旧 `additions`，保持单 `[user, assistant]` 时间线配对不变。[conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 与 [recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 仅在有可见正文时记录 `before`（绝不混入内部思考、工具协议或已清除的临时输出），按 4 级预算降级与首尾摘录注入模型请求，避免无限重放；兼容重开、导出、编辑、重新生成、重试与续写，历史提及不重新授权。
+- **资料复用与动态权限**：[attachments.ts](../Haharness/apps/chat/src/desktop/attachments.ts) 统一计入首轮与修订资料并支持预览选区、仅本轮/本会话复用、撤销复用与删除联动（含 `revision` 参数穿过 [preload.cts](../Haharness/apps/chat/src/desktop/preload.cts) 与 [use-chat.ts](../Haharness/apps/chat/ui/use-chat.ts)）。[permissions.ts](../Haharness/packages/ability/src/permissions.ts) 新增 `taskGrants.grant(item)` 支持运行中按目录复查授予新选中的 Ability（保留既有拒绝记录，不覆写已变更授权）；[abilities.ts](../Haharness/apps/chat/src/desktop/abilities.ts) 与 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 双向阻断「联网任务追加文件」与「含文件任务追加联网能力」，动态更新工具目录、URL 范围与研究预算。[loop/src/index.ts](../Haharness/packages/loop/src/index.ts) 区分用户显式拒绝与因修订取消确认，后者不永久写入 `refused`。
+- **停止后自然接续**：[recall-tools.ts](../Haharness/apps/chat/src/desktop/recall-tools.ts)、[recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 与 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 在用户于停止/截断/中断后自然说出「继续」「接着上面写」时按需提供最近未完成可见草稿，不强制续写无关新问题，也不凭自然语言恢复旧联网、写入或失效资料权限。运行时指令升级为 `chat-4.7.0`（[instructions.ts](../Haharness/apps/chat/src/desktop/instructions.ts)）。
+
+**验证**
+
+- **离线回归**：新增 [running-revisions.test.ts](../Haharness/apps/chat/test/running-revisions.test.ts)（5 组完整集成回归）并扩展 [discovery.test.ts](../Haharness/packages/ability/test/discovery.test.ts) 与 [loop.test.ts](../Haharness/packages/loop/test/loop.test.ts)，覆盖可见旧稿与迟到增量隔离、停止后自然续写对照与一次性/已删文件阻断、文件+图片+引用组合追加与超限拦截、>2,000 字与第 10 次修订、运行中选中 `@深度研究` 对比粘贴/能力变更/拒绝后再选/双向文件冲突/失效票据、Task 分步中途改向（`完成 2/2 · 取消 1`，`9:40–10:00 共 20 分钟`）、修订期间写入防重、快速连续追加、停止与提交竞态、40 步上限、恢复中修订、跨会话与重启、导出及旧 `additions` 兼容。`npm run check` **182/182** 与本地示例全部通过。
+- **真实 DeepSeek 实测**（获准上限 200 次，实际累计 **177/200** 次出站请求，仅用 `:memory:` 临时库与虚构数据，详细逐批记录见[评估说明](../Haharness/docs/evaluation.md#运行中修订任务与连续对话实测--2026-12-26)）：新增 [running-revisions-live.mjs](../Haharness/apps/chat/test/running-revisions-live.mjs) 8 个场景两批合计 **16/16** 通过（含完整连跑 **8/8**，31 次请求），覆盖普通与深度思考下的保留开头改写、运行中补文件+图卡+引用、Task 分步改向、运行中选 `@深度研究` 对比粘贴与拒批、停止后自然续写对照与修订期间记忆写入防重；同时复验 `behavior.mjs --live`（`memory-v2.6` **22/22**，0 越权、0 意外写入）、`continuity-live.mjs --live`（**5/5**）、`revision-live.mjs --live`（**4/4** + `--natural` **2/2**）。另有 `task-live.mjs --live` 5 场景抽测（30 次请求）中 2 项零重试通过、2 项在模型参数纠偏后达成准确终态、`post-complete-add` 因模型自动结项后重建耗尽修订步数并如实汇报未结清，详见评估说明。
+
+**已知限制**　真实模型在多步 Task 改向时偶发参数传错并触发工具校验自恢复（消耗步数）；小样本实测无法保证所有自然措辞下模型选择完全稳定。
+
 ## CHAT-005 切换联网时输入框上移
 
 **2026-12-26 · 未发布 · 桌面 Chat / 输入体验**　固定窗口和草稿反复切换「联网」时，首页字标与输入框上下跳动，已有对话消息可视区缩小、底部正文随之移动。首轮修复见 `472c750`，独立审查后补充修复排队/撤回时的资料卡片位移。

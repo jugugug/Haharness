@@ -10,7 +10,7 @@ const desktop: Desktop = {
   change: (revision, mutation) => ipcRenderer.invoke('chat:change', revision, mutation),
   parseFile: (name, bytes) => ipcRenderer.invoke('chat:parse', name, bytes),
   annotate: (id, source, change) => ipcRenderer.invoke('chat:annotate', id, source, change),
-  detach: (id, source, index) => ipcRenderer.invoke('chat:detach', id, source, index),
+  detach: (id, source, index, revision) => ipcRenderer.invoke('chat:detach', id, source, index, revision),
   list: () => ipcRenderer.invoke('chat:list'),
   ask: (id, action, request = crypto.randomUUID()) => ipcRenderer.invoke('chat:ask', id, action, request),
   control: (id, run, action) => ipcRenderer.invoke('chat:control', id, run, action),

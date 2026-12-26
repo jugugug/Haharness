@@ -57,9 +57,24 @@ export interface Material {
   message?: string;
 }
 
+export interface Revision {
+  id: string;
+  created: number;
+  text: string;
+  materials?: Material[];
+  mentions?: Mention[];
+  choices?: Choice[];
+  web?: boolean;
+  skipFiles?: boolean;
+  /** 接受本条追加前已向用户展示的公开回答片段（不含内部推理与工具协议）。 */
+  before?: string;
+  /** 是否已向模型提交。未提交时仅在异常状态提示。 */
+  submitted?: boolean;
+}
+
 export type Intervention =
   | { type: 'pause' | 'resume' }
-  | { type: 'supplement'; text: string }
+  | { type: 'supplement'; text: string; materials?: Material[]; mentions?: Mention[]; web?: boolean; skipFiles?: boolean }
   | { type: 'approve' | 'reject'; ticket: string };
 
 export type Diagnostic = { revision?: number } & ((import('@haharness/loop').TraceEvent & { context?: number; compressed?: number }) |
@@ -106,10 +121,11 @@ export interface Message {
   choices?: Choice[];
   run?: Progress;
   additions?: string[];
+  revisions?: Revision[];
   evidence?: Evidence[];
   materials?: Material[];
   skipFiles?: boolean;
-  reused?: { source: string; index: number; title: string; location?: string }[];
+  reused?: { source: string; revision?: string; index: number; title: string; location?: string }[];
   decision?: string;
   thinking?: boolean;
   thinkingConfirmed?: boolean;
@@ -168,7 +184,7 @@ export interface Result {
   notice?: string;
 }
 
-export type Annotation = { type: 'reuse'; index: number; enabled: boolean } |
+export type Annotation = { type: 'reuse'; index: number; enabled: boolean; revision?: string } |
   { type: 'decision'; text: string };
 
 export interface Desktop {
@@ -177,7 +193,7 @@ export interface Desktop {
   copyText(text: string): Promise<void>;
   parseFile(name: string, bytes: ArrayBuffer): Promise<Segment[]>;
   annotate(id: string, source: string, change: Annotation): Promise<Thread>;
-  detach(id: string, source: string, index: number): Promise<Thread>;
+  detach(id: string, source: string, index: number, revision?: string): Promise<Thread>;
   list(): Promise<Thread[]>;
   notebook(): Promise<NotebookState>;
   change(revision: string, mutation: Mutation): Promise<NotebookState>;
@@ -196,4 +212,17 @@ export function publicUrl(value: unknown) {
   if (typeof value !== 'string' || value.length > 2048 || !/^https?:\/\//i.test(value) || /[\s\\]/.test(value)) return '';
   const url = URL.parse(value);
   return url && !url.username && !url.password && url.href.length <= 2048 ? url.href : '';
+}
+
+/** 统一兼容新结构化 revisions 与旧版纯文本 additions。 */
+export function revisionsOf(reply?: Pick<Message, 'id' | 'updated' | 'revisions' | 'additions' | 'run'>): Revision[] {
+  if (reply?.revisions?.length) return reply.revisions;
+  if (!reply?.additions?.length) return [];
+  const applied = reply.run?.applied ?? reply.additions.length;
+  return reply.additions.map((text, index) => ({
+    id: `${reply.id}-legacy-${index}`,
+    created: reply.updated,
+    text,
+    submitted: index < applied,
+  }));
 }

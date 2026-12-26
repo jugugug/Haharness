@@ -95,7 +95,10 @@ export async function checkWorkspace(page, app, profile) {
   const toc = page.locator('.reading');
   assert.equal(await fold.innerText(), '');
   assert.ok(await actions.locator('.icon svg').evaluateAll((icons) =>
-    icons.length === 3 && icons.every((icon) => icon.getBoundingClientRect().width <= 13)));
+    icons.length === 4 && icons.every((icon) => icon.getBoundingClientRect().width <= 13)));
+  const replyTitles = await actions.locator('> button').evaluateAll((btns) => btns.map((b) => b.title));
+  assert.match(replyTitles[0] ?? '', /^(?:复制回复|已复制)$/);
+  assert.deepEqual(replyTitles.slice(1), ['重新生成', '更多操作', '收起回答']);
   assert.ok(await toc.locator('summary').evaluate((e) => {
     const style = getComputedStyle(e);
     return e.textContent === '目录' && style.fontFamily.includes('Noto Serif SC') &&
@@ -143,8 +146,12 @@ export async function checkWorkspace(page, app, profile) {
   await page.locator('article').nth(2).locator('.markdown strong').waitFor();
   assert.match((await app.evaluate(() => globalThis.questions)).at(-1), /排队的问题$/);
   await input.fill('保留的草稿');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').waitFor();
   await page.getByTitle('停止生成').click();
   await page.getByText('已停止生成').waitFor();
+  await page.getByRole('button', { name: '移入草稿', exact: true }).click();
+  assert.equal(await input.textContent(), '保留的草稿');
   await page.getByTitle('对话选项').click();
   await page.getByLabel('对话名称').fill('阅读笔记');
   await page.getByLabel('分组', { exact: true }).fill('读书');
@@ -276,33 +283,203 @@ export async function checkDocuments(page, app) {
   await page.getByText('取消固定').click();
   await page.locator('.pinned-decision').waitFor({ state: 'hidden' });
 
-  await page.keyboard.press('Control+n');
-  await page.locator('h1').waitFor();
-  await input.fill('写一篇文章');
-  await input.press('Enter');
-  await page.locator('.markdown strong').waitFor();
-  await page.getByText('补充要求', { exact:true }).click();
-  await page.getByLabel('本轮补充要求').fill('后续加一个结论');
-  await input.fill('新草稿');
-  await app.evaluate(() => globalThis.finish());
-  await page.getByText('加入草稿').click();
-  assert.equal(await input.textContent(), '新草稿\n后续加一个结论');
+  // CHAT-007: 统一输入框与连续消息时间线、首字前与输出中追加、三方队列隔离与完成瞬间竞态
+  await checkUnifiedComposerAndQueue(page, app);
+}
 
+export async function checkUnifiedComposerAndQueue(page, app) {
+  const input = page.getByLabel('消息', { exact: true });
+
+  // 1. 输出中连续追加：验证右下角状态机（空闲发送→运行空停止→空格换行不停止→输入发送→清空停止）、中文输入法、Shift+Enter、连续气泡顺序与重启持久
   await page.keyboard.press('Control+n');
   await page.locator('h1').waitFor();
-  await page.getByRole('button', { name:'深度思考', exact:true }).click();
+  await page.getByRole('button', { name: '深度思考', exact: true }).click();
   await input.fill('先写故事');
   await input.press('Enter');
   await page.locator('.markdown strong').waitFor();
-  await page.getByText('补充要求', {exact:true}).click();
-  await page.getByLabel('本轮补充要求').fill('只报告号码');
+
+  // 空框为停止方块；空格与换行仍为停止方块，且 Enter 不会触发停止
+  await page.getByTitle('停止生成').waitFor();
+  await input.press('Enter');
+  await page.getByTitle('停止生成').waitFor();
+  await input.fill('   ');
+  await input.press('Shift+Enter');
+  await page.getByTitle('停止生成').waitFor();
+  await input.press('Enter');
+  await page.getByTitle('停止生成').waitFor();
+
+  // 中文输入法合成期间按 Enter 不发送也不停止
+  await input.fill('只报告');
+  await page.getByTitle('追加到当前任务 (Enter)').waitFor();
+  await input.evaluate((el) => {
+    el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter', isComposing: true }));
+    el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+  });
+  assert.equal(await page.locator('.revision-user').count(), 0);
+
+  // 清空后恢复停止方块，再输入有效内容追加到本轮
+  await input.fill('');
+  await page.getByTitle('停止生成').waitFor();
+  await input.fill('只报告号码');
+  await input.press('Shift+Enter');
+  await page.keyboard.insertText('第二行说明');
+  assert.ok((await input.textContent()).includes('\n'));
   await app.evaluate(() => { globalThis.rich = '新要求 **735**'; });
-  await page.getByText('应用到本轮').click();
-  await page.getByText('已提交给模型').waitFor();
-  await page.getByText('735', { exact:true }).waitFor();
+  await page.getByTitle('追加到当前任务 (Enter)').click();
+  await page.getByTitle('停止生成').waitFor();
+  await page.getByText('735', { exact: true }).waitFor();
   assert.match(await app.evaluate(() => globalThis.questions.at(-1)), /只报告号码/);
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();
-  assert.doesNotMatch(await page.locator('article').innerText(), /流式回复/);
-  await page.screenshot({ path:'build/desktop-steer.png', scale:'css' });
+
+  // 验证顺序为：原问题 → 已展示的回答片段 → 用户追加 → 更新后的回答（且无旧通栏）
+  const timelineText = await page.locator('article').innerText();
+  assert.equal(await page.locator('.addition').count(), 0);
+  assert.ok(timelineText.indexOf('先写故事') < timelineText.indexOf('流式回复'));
+  assert.ok(timelineText.indexOf('流式回复') < timelineText.indexOf('只报告号码'));
+  assert.ok(timelineText.indexOf('只报告号码') < timelineText.indexOf('新要求 735'));
+  await page.screenshot({ path: 'build/desktop-steer.png', scale: 'css' });
+
+  // 2. 首字到达前追加 -> 连续显示用户气泡，不造空回答
+  await page.keyboard.press('Control+n');
+  await page.locator('h1').waitFor();
+  await app.evaluate(() => {
+    globalThis.prevFetchBeforeFirst = globalThis.fetch;
+    globalThis.beforeFirstCount = 0;
+    globalThis.fetch = async (_, { body, signal }) => {
+      const { messages } = JSON.parse(body);
+      globalThis.beforeFirstCount++;
+      globalThis.lastBeforeFirstBody = messages;
+      if (globalThis.beforeFirstCount === 1) {
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+      }
+      return new Response(
+        'data: ' + JSON.stringify({ model: 'offline', choices: [{ delta: { content: '首字前追加后的完整回答' }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n',
+      );
+    };
+  });
+  try {
+    await input.fill('首字前原问题');
+    await input.press('Enter');
+    await page.getByTitle('停止生成').waitFor();
+    await input.fill('首字前立刻追加');
+    await input.press('Enter');
+    await page.getByText('首字前追加后的完整回答').waitFor();
+    assert.equal(await page.locator('.revision-draft').count(), 0, '尚无正文时不应构造空回答片段');
+    assert.equal(await page.locator('.revision-user .question').count(), 1);
+  } finally {
+    await app.evaluate(() => { globalThis.fetch = globalThis.prevFetchBeforeFirst; });
+  }
+
+  // 3. 冲突提示不触发停止 & 排队 A（含附件）+ 追加 B + 草稿 C 三方完全隔离
+  await page.keyboard.press('Control+n');
+  await page.locator('h1').waitFor();
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'task-file.txt', mimeType: 'text/plain', buffer: Buffer.from('当前任务本地文件内容'),
+  });
+  await page.getByText(/将发送/).waitFor();
+  await input.fill('分析本轮本地文件');
+  await input.press('Enter');
+  await page.locator('.markdown strong').waitFor();
+
+  // 含文件运行任务中尝试追加 @深度研究 -> 主进程拒绝冲突，保留输入，右下角保持发送箭头不误触停止
+  await input.fill('再加');
+  await page.keyboard.insertText('@深度');
+  await page.getByRole('option', { name: /深度研究/ }).waitFor();
+  await input.press('Enter');
+  await input.press('Enter');
+  await page.locator('.write-area > .error').filter({ hasText: /已包含本地文件/ }).waitFor();
+  assert.ok((await input.textContent()).includes('深度研究'));
+  await page.getByTitle('追加到当前任务 (Enter)').waitFor();
+  await input.fill('');
+
+  // 排队含附件的 A，主框立即释放 -> 追加 B -> 输入草稿 C
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'queue-a.txt', mimeType: 'text/plain', buffer: Buffer.from('排队A专属附件内容'),
+  });
+  await page.getByText(/将发送/).waitFor();
+  await input.fill('排队消息A');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').getByText('排队消息A').waitFor();
+  await page.locator('.queue-card').getByText(/1 份资料/).waitFor();
+  assert.equal(await input.textContent(), '');
+
+  await app.evaluate(() => { globalThis.rich = '收到追加B后的回复'; });
+  await input.fill('追加消息B');
+  await input.press('Enter');
+  await page.locator('.revision-user .question').getByText('追加消息B').waitFor();
+  await page.getByText('收到追加B后的回复').waitFor();
+  // 排队 A 依然保持不动
+  await page.locator('.queue-card').getByText('排队消息A').waitFor();
+
+  // 输入草稿 C，然后点击撤回 A -> 不得覆盖草稿 C，A 转为已保留待发且不再自动发送
+  await input.fill('独立草稿C');
+  await page.locator('.queue-card').getByRole('button', { name: '撤回到草稿', exact: true }).click();
+  assert.equal(await input.textContent(), '独立草稿C');
+  await page.locator('.queue-card.held').waitFor();
+  assert.ok(await page.locator('.queue-card').getByRole('button', { name: '移入草稿', exact: true }).isDisabled());
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  assert.equal(await page.locator('article').count(), 1, '撤回为保留态后原任务完成不得自动发送 A');
+  assert.equal(await input.textContent(), '独立草稿C');
+  await page.locator('.queue-card').getByRole('button', { name: '移除', exact: true }).click();
+  await page.locator('.queue-card').waitFor({ state: 'detached' });
+  assert.equal(await input.textContent(), '独立草稿C');
+
+  // 重新验证：排队含附件的 A2 + 追加 B2 + 草稿 C2 -> 原任务正常完成时 A2 自动发送一次，草稿 C2 完好无损
+  await input.fill('第二轮测试任务');
+  await input.press('Enter');
+  await page.locator('article').nth(1).locator('.markdown strong').waitFor();
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'queue-a2.txt', mimeType: 'text/plain', buffer: Buffer.from('A2专属资料内容'),
+  });
+  await page.getByText(/将发送/).waitFor();
+  await input.fill('自动发送A2');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').getByText('自动发送A2').waitFor();
+  await input.fill('主框草稿C2');
+  await app.evaluate(() => globalThis.finish());
+  // A2 自动发出成为第 3 轮，携带 A2 专属附件，而主框草稿 C2 不被覆盖
+  await page.locator('article').nth(2).locator('.markdown strong').waitFor();
+  assert.match(await app.evaluate(() => globalThis.questions.at(-1)), /A2专属资料内容[\s\S]*自动发送A2/);
+  assert.equal(await input.textContent(), '主框草稿C2');
+
+  // 4. 切换会话隔离、停止保留待发与完成瞬间提交保护（不得擅自转为下一轮发送）
+  // 4a. 在当前运行中排队 A3、保留草稿 C3，切换到新会话再切回，确认互不串用
+  await input.fill('跨会话排队A3');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').getByText('跨会话排队A3').waitFor();
+  await input.fill('跨会话草稿C3');
+  await page.keyboard.press('Control+n');
+  await page.locator('h1').waitFor();
+  assert.equal(await page.locator('.queue-card').count(), 0);
+  assert.equal(await input.textContent(), '');
+  await page.getByTitle('分析本轮本地文件').click();
+  await page.locator('.queue-card').getByText('跨会话排队A3').waitFor();
+  assert.equal(await input.textContent(), '跨会话草稿C3');
+
+  // 4b. 停止原任务：待发 A3 转为保留态（不自动发送），草稿 C3 不被覆盖
+  const raceMeta = await page.evaluate(async () => {
+    const list = await window.chat.list();
+    const t = list.find((item) => item.messages.at(-1)?.status === 'generating');
+    return { thread: t.id, run: t.messages.at(-1).run.id };
+  });
+  await page.evaluate((tid) => window.chat.stop(tid), raceMeta.thread);
+  await page.locator('article').nth(2).getByText('已停止生成').waitFor();
+  await page.locator('.queue-card.held').waitFor();
+  assert.equal(await page.locator('article').count(), 3, '停止后排队消息不得自动发送');
+  assert.equal(await input.textContent(), '跨会话草稿C3');
+
+  // 4c. 完成/停止后向旧 runId 提交追加必须被主进程拒绝，且不得擅自转为下一轮发送
+  const rejected = await page.evaluate(async ({ thread, run }) => {
+    try {
+      await window.chat.control(thread, run, { type: 'supplement', text: '迟到追加' });
+      return false;
+    } catch { return true; }
+  }, raceMeta);
+  assert.equal(rejected, true);
+  assert.equal(await page.locator('article').count(), 3);
+  await page.locator('.queue-card').getByRole('button', { name: '移除', exact: true }).click();
+  await input.fill('');
 }

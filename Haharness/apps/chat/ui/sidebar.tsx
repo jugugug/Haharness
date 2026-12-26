@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Archive, Pin, Clock3, Ellipsis, Search, Settings, SquarePen, X } from 'lucide-react';
-import type { Thread, Reference } from '../src/desktop/protocol.js';
+import { revisionsOf, type Thread, type Reference } from '../src/desktop/protocol.js';
 
 const minWidth = 208;
 const maxWidth = () => Math.min(420, window.innerWidth - 420);
@@ -55,12 +55,19 @@ export function Sidebar({ threads, active, select, visit, edit, search, settings
   const visible = threads.filter((t) => !needle && !!t.archived === archive &&
     (!selectedGroup || selectedGroup === t.group)).sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
   const hits = needle ? threads.flatMap((thread) => {
-    const matches = thread.messages.filter((m) => m.content.toLowerCase().includes(needle) ||
-      m.materials?.some((p) => (p.title + ' ' + p.text).toLowerCase().includes(needle)));
+    const partsOf = (m: Thread['messages'][number]) => [
+      m.content,
+      ...(m.materials ?? []).map((p) => p.title + ' ' + p.text),
+      ...revisionsOf(m).flatMap((r) => [
+        r.text,
+        ...(r.before ? [r.before] : []),
+        ...(r.materials ?? []).map((p) => p.title + ' ' + p.text),
+      ]),
+    ];
+    const matches = thread.messages.filter((m) => partsOf(m).some((part) => part.toLowerCase().includes(needle)));
     if (!matches.length && thread.title.toLowerCase().includes(needle)) matches.push(thread.messages[0]!);
     return matches.map((message) => {
-      const body = [message.content, ...(message.materials ?? []).map((m) => m.title + ' ' + m.text)]
-        .find((part) => part.toLowerCase().includes(needle)) ?? thread.title;
+      const body = partsOf(message).find((part) => part.toLowerCase().includes(needle)) ?? thread.title;
       const at = body.toLowerCase().indexOf(needle);
       return { thread, message, snippet: body.slice(Math.max(0, at - 14), at + needle.length + 32) };
     });

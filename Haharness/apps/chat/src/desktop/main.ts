@@ -6,47 +6,36 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRuntime } from '../runtime.js';
-import type { Action, Mutation } from './protocol.js';
+import type { Action, Annotation, Mutation } from './protocol.js';
 import { publicUrl } from './protocol.js';
 import { Conversations } from './conversations.js';
+import { maxQuestionLength, requireText, requireUuid, validateMaterials, validateMentionsField } from './validate.js';
 
 app.setName('Haharness');
 if (process.platform === 'win32') app.setAppUserModelId('Haharness.Chat');
 const page = pathToFileURL(join(app.getAppPath(), 'ui', 'index.html')).href;
 
-function text(value: unknown, limit: number): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > limit) throw new Error('无效文本');
-  return value.trim();
-}
-
-function threadId(value: unknown): string {
-  if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/.test(value)) throw new Error('无效会话');
-  return value;
-}
+const text = requireText;
+const threadId = requireUuid;
 
 function parseAction(value: unknown): Action {
   if (!value || typeof value !== 'object') throw new Error('无效操作');
   const { type, target, question } = value as Record<string, unknown>;
   switch (type) {
     case 'send': {
-      const list = 'materials' in value ? value.materials : [];
-      if (!Array.isArray(list) || list.length > 16) throw new Error('附带资料过多');
-      if (list.filter((m) => m?.imageUrl).length > 4) throw new Error('单次最多 4 张图片');
-      const materials = list.map((m) => {
-        if (!m || typeof m.text !== 'string' || !m.text.trim() || m.text.length > 12000 || m.text.includes('\0'))
-          throw new Error('无效的附带资料');
-        if (m.imageUrl !== undefined && (typeof m.imageUrl !== 'string' || m.imageUrl.length > 4_000_000 ||
-            !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(m.imageUrl))) throw new Error('图片无效');
-        return { ...(m.reusable === true && !m.message && { reusable: true }), ...(m.imageUrl && { imageUrl: m.imageUrl as string }),
-          ...(m.location !== undefined && { location: text(m.location, 200) }),
-          title: text(m.title, 160), text: m.text as string,
-          ...(m.message !== undefined && { message: threadId(m.message) }) };
-      });
-      if (materials.reduce((n, m) => n + m.text.length, 0) > 12000) throw new Error('附带资料过长');
-      return { type, ...('mentions' in value && { mentions: value.mentions as import('./protocol.js').Mention[] }), ...('skipFiles' in value && value.skipFiles === true && { skipFiles: true }), question: text(question, 100_000), materials, web: 'web' in value && value.web === true,
-        thinking: 'thinking' in value && value.thinking === true };
+      const materials = validateMaterials('materials' in value ? value.materials : [], { strictImage: true, strictMessageId: true });
+      const mentions = validateMentionsField('mentions' in value ? value.mentions : undefined);
+      return {
+        type,
+        ...(mentions && { mentions }),
+        ...('skipFiles' in value && value.skipFiles === true && { skipFiles: true }),
+        question: text(question, maxQuestionLength),
+        materials,
+        web: 'web' in value && value.web === true,
+        thinking: 'thinking' in value && value.thinking === true,
+      };
     }
-    case 'edit': return { type, target: threadId(target), question: text(question, 100_000) };
+    case 'edit': return { type, target: threadId(target), question: text(question, maxQuestionLength) };
     case 'resume':
     case 'continue':
     case 'regenerate':
@@ -108,9 +97,16 @@ function openWindow() {
   handle('chat:parse', (name, bytes) => parseLocal(text(name, 160), bytes));
   handle('chat:annotate', (id, source, change) => {
     if (!change || typeof change !== 'object') throw new Error('无效标记');
-    return chats.annotate(threadId(id), threadId(source), change as import('./protocol.js').Annotation);
+    const c = change as Record<string, unknown>;
+    if (c.type === 'reuse' && c.revision !== undefined) {
+      return chats.annotate(threadId(id), threadId(source), {
+        type: 'reuse', index: Number(c.index), enabled: Boolean(c.enabled), revision: threadId(c.revision),
+      });
+    }
+    return chats.annotate(threadId(id), threadId(source), change as Annotation);
   });
-  handle('chat:detach', (id, source, index) => chats.detach(threadId(id), threadId(source), Number(index)));
+  handle('chat:detach', (id, source, index, revision) =>
+    chats.detach(threadId(id), threadId(source), Number(index), revision !== undefined ? threadId(revision) : undefined));
   handle('chat:list', () => chats.list());
   handle('chat:rename', (id, title, settings) => {
     const options = settings as Record<string, unknown> | undefined;
@@ -141,10 +137,22 @@ function openWindow() {
   handle('chat:control', (value, run, command) => {
     const id = threadId(value), request = threadId(run);
     if (!command || typeof command !== 'object') throw new Error('无效操作');
-    const { type, ticket, text: extra } = command as Record<string, unknown>;
+    const rec = command as Record<string, unknown>;
+    const { type, ticket, text: extra } = rec;
     if (type === 'pause' || type === 'resume') return chats.control(id, request, { type });
     if (type === 'approve' || type === 'reject') return chats.control(id, request, { type, ticket: threadId(ticket) });
-    if (type === 'supplement') return chats.control(id, request, { type, text: text(extra, 2000) });
+    if (type === 'supplement') {
+      const materials = validateMaterials('materials' in rec ? rec.materials : [], { strictImage: true, strictMessageId: true });
+      const mentions = validateMentionsField('mentions' in rec ? rec.mentions : undefined);
+      return chats.control(id, request, {
+        type,
+        text: text(extra, maxQuestionLength),
+        ...(materials.length && { materials }),
+        ...(mentions && { mentions }),
+        ...(rec.web === true && { web: true }),
+        ...(rec.skipFiles === true && { skipFiles: true }),
+      });
+    }
     throw new Error('无效操作');
   });
   handle('chat:stop', (id) => chats.stop(threadId(id)));

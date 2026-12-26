@@ -1,6 +1,6 @@
 # 0008　对话输入、执行与资料的边界
 
-有关提及授权、确认等待与批次超额的现行边界见 [0015](0015-research.md)。其余约定沿用。
+有关提及授权、确认等待与批次超额的现行边界见 [0015](0015-research.md)；运行中统一主输入框与独立显式排队卡片见 [0018](0018-running-messages.md)。其余约定沿用。
 
 [索引](README.md) · 2026-12-24 采用，依据为[第二阶段计划](../roadmap.md#输入体验)、[桌面回归](../../apps/chat/test/workspace.mjs)与[模型测试](../../packages/model/test/message.test.ts)。
 

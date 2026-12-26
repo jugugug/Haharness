@@ -46,7 +46,7 @@ function build(draft: Draft) {
       new Plugin({filterTransaction: tr => !tr.docChanged || serialize(tr.doc).text.length <= 100000})]});
 }
 
-export function Question({user}: {user: Message}) {
+export function Question({user}: {user: { content: string; mentions?: Message['mentions'] | undefined; choices?: Message['choices'] | undefined }}) {
   const parts = [];
   let i = 0;
   for (const m of user.mentions ?? []) {

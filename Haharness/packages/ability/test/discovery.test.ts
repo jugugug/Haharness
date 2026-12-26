@@ -105,3 +105,40 @@ test('授权和未完成的申请不会随来源替换而扩大，撤下后失�
   assert.equal(selected.permits('demo.read'),false);
   assert.throws(()=>taskGrants([{...skill,mentionable:false}],[skill.id]),/无效/);
 });
+
+test('运行中用户明确选中可动态授予新能力，保留拒绝记录且不覆写已变更的既有授权', () => {
+  const researchTools = ['web.search', 'research.record'];
+  const research: Ability = {
+    id: 'deep_research', title: '深度研究', description: '深入研究',
+    mentionable: true, requestable: true, network: true, tools: researchTools,
+  };
+  const task: Ability = {
+    id: 'manage.task', title: 'Task', description: '任务清单',
+    mentionable: true, requestable: false, network: false, tools: ['task.manage'],
+  };
+  let list: Ability[] = [research, task];
+  const directory = createDiscovery(() => list);
+  const grants = taskGrants([research], [], directory);
+
+  // 模型申请被拒绝后，模型不能再申请
+  grants.decide(research.id, false);
+  assert.equal(grants.canAsk(research.id), false);
+  assert.equal(grants.has(research.id), false);
+
+  // 运行中用户主动选中 @Task（原本不在 entries 中）与 @深度研究（此前被拒绝过）
+  grants.grant(task);
+  assert.ok(grants.has(task.id) && grants.permits('task.manage'));
+  grants.grant(research);
+  assert.ok(grants.has(research.id) && grants.permits('web.search'));
+  assert.equal(grants.canAsk(research.id), false);
+
+  // 来源权限变更后，既有授权立即失效，且不能借 grant 静默覆写扩权
+  researchTools.push('admin.wipe');
+  assert.equal(grants.has(research.id), false);
+  assert.equal(grants.permits('admin.wipe'), false);
+  assert.throws(() => grants.grant(directory.resolve(research.id)!), /权限已变化/);
+
+  // 不可提及项无法通过 grant 授予
+  list = [{ ...task, mentionable: false }];
+  assert.throws(() => grants.grant(list[0]!), /无效/);
+});

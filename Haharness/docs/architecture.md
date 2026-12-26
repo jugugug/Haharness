@@ -17,13 +17,13 @@
 3. [Loop](../packages/loop/README.md) 通过同一 Hacore 运行上下文调用模型和工具。每步由 Chat 重新构建上下文，将工具描述和完整调用、结果序列计入必要预算。只传回工具结果的公开数据。工具请求前的临时输出会清除，最终回答仍占单个位置。
 4. 本地回答元数据保存执行摘要、相关记忆标识、历史引用和网页来源。原始工具参数和工具响应不会单独写入时间线。退出时取消，启动不会恢复执行。
 
-### 连续追问
+### 连续追问与运行中修订
 
-[统一查询](../apps/chat/src/desktop/recall-tools.ts)在过滤后合并记忆、本会话早期问答和其他会话的历史。引用绑定本次运行，读取复查来源。当前会话以可用的时间线前缀为界，禁止越过编辑位置。固定决定、长句摘录和上轮有效计划由 Chat 提交给 Context。应用优先级与用户原话标记保留在桌面层。
+[统一查询](../apps/chat/src/desktop/recall-tools.ts)在过滤后合并记忆、本会话早期问答和其他会话的历史，并在停止/截断/中断后允许按需读取本会话最近可见未完成草稿（`unfinished`，不含已删或失效资料，不恢复旧权限）。引用绑定本次运行，读取复查来源。当前会话以可用的时间线前缀为界，禁止越过编辑位置。固定决定、长句摘录和上轮有效计划由 Chat 提交给 Context。应用优先级与用户原话标记保留在桌面层。
 
-[附件](../apps/chat/src/desktop/attachments.ts)按原消息和片段索引回查。自动重发只延续上一轮直接附带的文件，后续由 attachment.list 与 attachment.read 按需选取。获准重用的片段进入当前用户消息，回答仅存来源位置。单轮限制、联网互斥和删除后的排除仍生效。详见 [0011](decisions/0011-continuity.md)。
+[附件](../apps/chat/src/desktop/attachments.ts)按原消息、可选修订标识（`revision`）和片段索引回查，合并计算首轮、修订与已复用材料的累计容量（最多 16 片段 / 4 图 / 12,000 字）。自动重发只延续上一轮直接附带的文件，后续由 attachment.list 与 attachment.read 按需选取。获准重用的片段进入当前用户消息，回答仅存来源位置。单轮限制、双向文件↔联网互斥和删除后的排除仍生效。详见 [0011](decisions/0011-continuity.md) 与 [0018](decisions/0018-running-messages.md)。
 
-补充中止一次模型推理，停止中止整轮。工具调用与结果仍成对保留。界面的请求标识负责过滤迟到通知，运行标识用于主进程的干预校验。复制走独立的纯文本 IPC，页面无剪贴板读取权限。
+运行中修订与首次发送共用 [validate.ts](../apps/chat/src/desktop/validate.ts) 校验，支持文字、文件片段、图片、引用与明确选中的行内 Ability 提及；先原子校验冲突、容量与上下文试算，再中断当前修订推理、取消过期确认并记录用户已看到的旧稿 `before`（结构化 `Revision` 挂载于回答记录，兼容旧 `additions`），按 4 级预算降级与首尾摘录送入下一请求。停止中止整轮。工具调用与结果仍成对保留。界面的请求标识负责过滤迟到通知，运行标识用于主进程的干预校验。复制走独立的纯文本 IPC，页面无剪贴板读取权限。
 
 ## 纯文本路径
 
@@ -57,7 +57,7 @@ apps/chat 的运行环境读取本地配置
 
 ### 第二阶段的桌面状态
 
-[输入草稿](../apps/chat/ui/drafts.tsx)以会话 ID 隔离，空 ID 代表新对话。排队绑定当前回答，等待明确成功才提交。主进程校验资料数量、长度和选项。已发送的附件或引用作为用户消息的独立字段保存，原始片段只在所属轮次计入输入预算，记忆写入证据仍只取提问原文。用户本地搜索可以查看归档和材料，不会自动扩大历史工具范围。
+[输入草稿](../apps/chat/ui/drafts.tsx)以会话 ID 隔离，空 ID 代表新对话。主输入框在生成期间默认直接向当前任务追加修订；显式排队创建单条独立卡片并冻结当时的文字、资料、提及与思考开关，同时立即释放主输入框，仅在目标回答正常完成时自动发送一次，与当前草稿和运行中任务三路隔离。主进程通过 [validate.ts](../apps/chat/src/desktop/validate.ts) 统一校验首次发送与运行中修订的资料数量、长度、提及和冲突。已发送的附件或引用保存在用户消息或回答的 `revisions` 字段中，原始片段只在所属轮次计入输入预算，记忆写入证据仍只取用户原话。用户本地搜索可以查看归档、修订片段和材料，不会自动扩大历史工具范围。
 
 会话头元数据记录手动标题、置顶、分组和归档。导出和外链确认在主进程执行，页面不能指定本地写入路径。回答仅从本地打包资源加载代码高亮、KaTeX 样式与字体。详细取舍见[决策 0008](decisions/0008-chat-turns.md)。
 
@@ -71,7 +71,7 @@ apps/chat 的运行环境读取本地配置
 
 [Loop](../packages/loop/src/index.ts) 在调用组之间和模型请求前后检查暂停、取消与修订。独立的本地读取限并发，结果按请求顺序回传。记忆写入、计划变更、联网和需要确认的操作保序。工具事件通过 callId 关联具体操作，模型接收的调用数组仍保持原身份。
 
-[运行控制](../apps/chat/src/desktop/execution.ts) 隔离不同会话和同一回答的不同运行。补充作为本轮用户要求保留，原问题仍是记忆写入和链接授权的依据。应用启动后只恢复结果和公开记录，不恢复旧授权。用户在[界面](../apps/chat/ui/execution.tsx)中无需展开工具日志即可看到当前任务清单及真实进度，展开工具记录可查看操作详情。候选、已读和明确引用分别按实际返回、工具类型和最终回答标记计算。[决策 0010](decisions/0010-agent-control.md) · [决策 0017](decisions/0017-manage-task.md)
+[运行控制](../apps/chat/src/desktop/execution.ts) 隔离不同会话和同一回答的不同运行。结构化修订作为本轮用户要求保留，并按顺序保存被中断的可见旧稿 `before`；记忆写入、联网与 Ability 授权仍由宿主按次核验（纯文本与历史提及不授权）。因修订取消的待确认请求不永久污染 Loop 的 `refused` 集合。应用启动后只恢复结果和公开记录，不恢复旧授权。界面移除常驻运行控制栏与暂停按钮（保留底层暂停能力与按需显示的 `ApprovalBar` 授权确认卡），用户在[界面](../apps/chat/ui/execution.tsx)中无需展开工具日志即可看到当前任务清单及真实进度，展开工具记录可查看按修订分段的操作详情。候选、已读和明确引用分别按实际返回、工具类型和最终回答标记计算。回答底部「更多（`···`）」通过 Portal 菜单统一提供「复制诊断信息」（优先完整 `run_trace`，过期或缺失时降级为严格脱敏摘要）。[决策 0010](decisions/0010-agent-control.md) · [决策 0017](decisions/0017-manage-task.md) · [决策 0018](decisions/0018-running-messages.md)
 
 ### 桌面对话
 
@@ -123,12 +123,12 @@ core.run(report) ───► report
 
 ## 修订预算
 
-[Chat](../apps/chat/src/chat.ts) 传入任务上限，[Loop](../packages/loop/src/index.ts) 根据宿主版本和取消信号独立管理总时钟与修订时钟。每步在准备上下文前重算可用工具、剩余步数和恢复模式。[执行控制器](../apps/chat/src/desktop/execution.ts) 记录实际提交的补充数量，run.rounds 记录修订边界、已知用量、耗时起止与工具统计。run_trace 持久化各轮摘要，诊断不复制补充原文。详见[决策 0014](decisions/0014-revision-budget.md)。
+[Chat](../apps/chat/src/chat.ts) 传入任务上限，[Loop](../packages/loop/src/index.ts) 根据宿主版本和取消信号独立管理总时钟与修订时钟。每步在准备上下文前重算可用工具、剩余步数和恢复模式。[执行控制器](../apps/chat/src/desktop/execution.ts) 取消 2,000 字与 8 次修订的独立硬上限，改由普通发送校验、累计资料容量、上下文试算与任务总预算共同约束，记录实际提交的修订数量，run.rounds 记录修订边界、已知用量、耗时起止与工具统计。run_trace 持久化各轮摘要，诊断不复制修订原文或附件。详见[决策 0014](decisions/0014-revision-budget.md)与[决策 0018](decisions/0018-running-messages.md)。
 
 ## 行内提及与任务授权
 
-[0016](decisions/0016-ability.md) 将原 Tools 升级为 Ability。Hacore 继续提供程序调用契约。[发现来源](../apps/chat/src/desktop/abilities.ts)读取已有定义，按可提及、可申请、可用性筛选。chat:choices 按输入的查询返回展示字段。草稿在内存中保留行内对象，发送时只附 ID 和位置。Conversations 校验后保存展示快照。模型得到本任务允许使用及可申请的能力说明，自行决定如何回答。
+[0016](decisions/0016-ability.md) 将原 Tools 升级为 Ability。Hacore 继续提供程序调用契约。[发现来源](../apps/chat/src/desktop/abilities.ts)读取已有定义，按可提及、可申请、可用性筛选。chat:choices 按输入的查询返回展示字段。草稿在内存中保留行内对象，发送或运行中修订时只附 ID 和位置。Conversations 校验后保存展示快照。模型得到本任务允许使用及可申请的能力说明，自行决定如何回答。
 
-[研究资源](decisions/0015-research.md)沿用任务授权。Ability 的 taskGrants 在本次运行内维护允许和拒绝集合，tools.request 沿用 Execution 的单次票据和 approve 回调，授权在执行前复查后生效。Loop 每步获取有效上限和工具目录。Context 窗口大小保持不变，研究临时记录、网页编号与读取摘要只在任务闭包内，诊断只增加超额次数信息和研究统计。
+[研究资源](decisions/0015-research.md)沿用任务授权。Ability 的 taskGrants 在本次运行内维护允许和拒绝集合，新增 `grant(item)` 支持在运行中核验并授予用户明确新选中的可提及能力（保留既有拒绝记录，且不覆写已变更授权），同步更新工具目录、网址白名单与研究预算；携带文件与联网研究双向冲突在生效前拦截。tools.request 沿用 Execution 的单次票据和 approve 回调，授权在执行前复查后生效。Loop 每步获取有效上限和工具目录。Context 窗口大小保持不变，研究临时记录、网页编号与读取摘要只在任务闭包内，诊断只增加超额次数信息和研究统计。
 
 [轻量 Task](decisions/0017-manage-task.md) 归属 `@haharness/ability` 内的 `manage/task`。Chat 在 `abilities` 中发现 `Task` 并在 `chatTools` 绑定本次运行的任务实例：`task.manage` 统一受现有 Loop 总预算约束（不设独立固定次数上限，重建不刷新预算），并由 `createTaskManager` 提供按 `{taskId, version, revision}` 作用域生效的连续变更防重、已完成步骤防改名及单一 ID 严格校验。上下文预算方面，`chat.ts` 将当前有效 `task` 标记为必要材料，`Loop` 向 `projectSteps(steps, tools)` 传入本次请求实际发送的工具描述列表（收尾与总结恢复为空），`conversations.ts` 仅按实际工具定义和必要材料计算剩余字节预算传给 `projectSteps(steps, maxBytes)`，优先压缩旧工具结果并折叠较早/过期清单回执（保持完整 `callId` 配对）；预算极紧时通过 `fallback` 依次释放自动复用附件并降级到 `minimalTask`，物理无法容纳时显式返回 `CONTEXT_OVERFLOW`，绝不静默丢失当前 Task。旧回答中的 `plans` 经 `normalizeTasks` 在单一边界只读兼容。

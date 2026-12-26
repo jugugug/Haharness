@@ -1,19 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Check, ChevronRight, Circle, CircleAlert, ListChecks, LoaderCircle, MessageSquarePlus, Minus, Pause, Play, ShieldQuestion } from 'lucide-react';
+import { Check, ChevronRight, Circle, CircleAlert, ListChecks, LoaderCircle, Minus, ShieldQuestion } from 'lucide-react';
 import { normalizeTasks, summarizeTask, type TaskSnapshot, type TaskStep } from '@haharness/ability';
-import type { Intervention, Message, Note, Progress } from '../src/desktop/protocol.js';
+import { revisionsOf, type Intervention, type Message, type Note, type Progress } from '../src/desktop/protocol.js';
 import { Source } from './memory.js';
 import { Link } from './answers.js';
 import './execution.css';
-
-function Duration({ started }: { started: number }) {
-  const [now, tick] = useState(Date.now);
-  useEffect(() => {
-    const clock = setInterval(() => tick(Date.now()), 1000);
-    return () => clearInterval(clock);
-  }, []);
-  return <time>{Math.max(0, Math.floor((now - started) / 1000))} 秒</time>;
-}
 
 function Approval({ approval, send }: {
   approval: NonNullable<Progress['approval']>; send: (command: Intervention) => Promise<boolean>;
@@ -32,8 +23,8 @@ function Approval({ approval, send }: {
     <p>助手说明 · {approval.reason}</p>
     <span>{approval.choice.description}</span>
     <div>
-      <button onClick={() => void send({type:'reject',ticket:approval.ticket})}>拒绝</button>
-      <button className="accept" onClick={() => void send({type:'approve',ticket:approval.ticket})}>允许本次任务</button>
+      <button onClick={() => void send({ type: 'reject', ticket: approval.ticket })}>拒绝</button>
+      <button className="accept" onClick={() => void send({ type: 'approve', ticket: approval.ticket })}>允许本次任务</button>
     </div>
   </section>;
   return <section className="approval">
@@ -47,55 +38,23 @@ function Approval({ approval, send }: {
   </section>;
 }
 
-export function RunControls({ thread, reply, extra, edit }: {
-  thread: string; reply: Message; extra: string | undefined; edit: (text?: string) => void;
-}) {
+export function ApprovalBar({ thread, reply }: { thread: string; reply: Message }) {
   const [error, warn] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const run = reply.run;
-  if (!run || reply.status !== 'generating') return null;
-  const pending = reply.actions?.filter((a) => a.status === 'pending') ?? [];
-  const status = run.paused ? '已暂停后续步骤' : (reply.additions?.length ?? 0) > run.applied ? '已接收补充，正在调整任务' : run.approval ? '等待你的选择' : pending.length > 1 ?
-    pending.length + ' 项读取中' : pending[0]?.title ?? (reply.content ? '正在回答' : run.step > 1 ? '正在核对结果' : '正在处理');
+  if (!run?.approval || reply.status !== 'generating') return null;
   async function send(command: Intervention) {
     try {
       await window.chat.control(thread, run!.id, command);
       warn('');
       return true;
     } catch {
-      warn('操作未生效，请核对当前任务或补充次数。');
+      warn('操作未生效，请核对当前任务状态。');
       return false;
     }
   }
   return <div className="column run-controls">
-    {run.approval && <Approval key={run.approval.ticket} approval={run.approval} send={send}/>}
-    <div className="run-bar">
-      <span className="stage">{run.paused ? <Pause/> : <LoaderCircle className="tool-spin"/>}{status}</span>
-      <span>{run.rounds && run.rounds.length > 1
-        ? '修订 ' + (run.rounds.length - 1) + ' · 第 ' + run.rounds.at(-1)!.step + ' 步'
-        : '第 ' + Math.max(1, run.step) + ' 步'}</span><Duration started={run.started}/>
-      <div className="run-buttons">
-        <button onClick={() => void send({ type: run.paused ? 'resume' : 'pause' })}>
-          {run.paused ? <><Play/>继续任务</> : <><Pause/>暂停</>}
-        </button>
-        <button aria-expanded={extra !== undefined} onClick={() => edit(extra === undefined ? '' : undefined)}>
-          <MessageSquarePlus/>补充要求</button>
-      </div>
-    </div>
-    {run.paused && <small>当前请求可能仍会返回。继续前不启动新步骤，运行时限仍生效。</small>}
-    {extra !== undefined && <form onSubmit={async (event) => {
-      event.preventDefault();
-      if (!extra.trim() || submitting) return;
-      setSubmitting(true);
-      if (await send({ type: 'supplement', text: extra.trim() })) edit(undefined);
-      setSubmitting(false);
-    }}>
-      <textarea autoFocus readOnly={submitting} aria-label="本轮补充要求" rows={2} maxLength={2000} value={extra}
-        onChange={(event) => edit(event.target.value)} placeholder="调整本轮任务的范围或回答方式…"/>
-      <div><small>补充后更新执行预算，保留已完成的操作和原有权限。</small>
-        <button disabled={submitting || !extra.trim()} className="accept">应用到本轮</button></div>
-    </form>}
-    {error && <small className="error">{error}</small>}
+    <Approval key={run.approval.ticket} approval={run.approval} send={send}/>
+    {error && <small className="error" role="alert">{error}</small>}
   </div>;
 }
 
@@ -118,7 +77,7 @@ function TaskPanel({ reply, tasks }: { reply: Message; tasks: readonly TaskSnaps
   const summary = summarizeTask(current);
   const active = reply.status === 'generating';
   const running = active && !reply.run?.paused;
-  const revised = current.revision < (reply.additions?.length ?? 0);
+  const revised = current.revision < revisionsOf(reply).length;
   const [manual, setManual] = useState<boolean>();
   useEffect(() => { setManual(undefined); }, [reply.id, active]);
   const defaultOpen = active || (reply.status === 'complete' && summary.unresolved);
@@ -198,6 +157,7 @@ export function RunLog({ reply }: { reply: Message }) {
   const recovered = progress?.recovery;
   const rounds = progress?.rounds ?? [];
   const revisions = rounds.length > 1;
+  const revList = revisionsOf(reply);
   function divider(index: number) {
     if (!revisions) return null;
     return rounds.filter(r => r.startAction === index).map(round => {
@@ -206,7 +166,7 @@ export function RunLog({ reply }: { reply: Message }) {
         {old?.recovery && <small>{old.recoveryInterrupted ? '恢复已被新要求中断' : '此前已尝试恢复'}</small>}
         <strong>{old ? '修订 ' + round.revision : '原始要求'}</strong>
         <span> · {round.step} 步 · {round.calls} 次工具调用{old && ' · 已更新执行预算'}</span>
-        {old && <p>{reply.additions?.slice(old.applied, round.applied).join(' · ')}</p>}
+        {old && <p>{revList.slice(old.applied, round.applied).map((r) => r.text).join(' · ')}</p>}
       </div>;
     });
   }
@@ -214,9 +174,6 @@ export function RunLog({ reply }: { reply: Message }) {
   const count = reply.evidence?.filter(s => s.found).length ?? 0;
   const completed = actions.filter((a) => a.status === 'success').length;
   return <>
-    {reply.additions?.map((text, i) => <div className="addition" key={i}>
-      <b>补充要求</b>{text}<small>{i < (reply.run?.applied ?? 0) ? '已提交给模型' : active ? '等待下一步' : '未提交'}</small>
-    </div>)}
     {progress?.research && <div className="research-progress">
       <strong>深度研究</strong>
       <span>网页来源 {reply.pages?.length ?? 0} · 读取摘要 {reply.evidence?.filter(s => s.kind === 'web' && s.read).length ?? 0}</span>
@@ -241,7 +198,7 @@ export function RunLog({ reply }: { reply: Message }) {
         </div></div>;
       })}
       {divider(actions.length)}
-      {progress?.excess?.map((e,i) => <div key={i} className="tool-step recovery-step"><CircleAlert/>
+      {progress?.excess?.map((e, i) => <div key={i} className="tool-step recovery-step"><CircleAlert/>
         <strong>工具批次超额</strong><span>申请 {e.requested} 次，剩余 {e.remaining} 次。整批未执行。</span></div>)}
       {recovered && <div className="tool-step recovery-step"><CircleAlert/><strong>模型响应异常</strong>
         <span>{recovered === 'summary' ? '保留结果，重新整理' : '重试模型请求'}</span></div>}

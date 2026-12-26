@@ -1,29 +1,13 @@
 .run-controls { color:var(--secondary); font-size:12px; max-height:38vh; overflow:auto; padding:5px 3px 2px; flex:none; }
 .run-controls svg,.task-panel svg { width:15px; height:15px; flex:none; }
-.run-bar,.run-bar > span,.run-buttons,.run-controls form div,.approval div,.approval strong {
-  display:flex; align-items:center; gap:7px;
-}
-.run-bar { flex-wrap:wrap; gap:5px 12px; }
-.run-bar .stage { overflow-wrap:anywhere; }
-.run-bar .stage svg { color:var(--secondary); }
-.run-bar .stage { color:var(--accent); font-weight:550; }
-.run-bar time { font-variant-numeric:tabular-nums; }
-.run-buttons { margin-left:auto; }
+.approval div,.approval strong { display:flex; align-items:center; gap:7px; }
 .run-controls button { gap:5px; padding:4px 9px; border-radius:7px; color:var(--text); }
-.run-controls button[aria-expanded=true] { background:var(--tint); }
 .run-controls .accept { background:var(--accent); color:var(--paper); }
 .run-controls .accept:enabled:hover { background:var(--secondary); }
 .run-controls button:disabled { opacity:.5; }
-.run-controls form,.approval,.task-panel { padding:10px 12px; margin-block:6px; background:var(--well); border-radius:12px; }
-.run-controls form { border:1px solid var(--rule); box-shadow:inset 0 1px var(--edge); }
-.run-controls form:focus-within { border-color:var(--active); }
-.run-controls form div { margin-top:6px; }
-.run-controls form small { flex:1 1 230px; line-height:17px; }
-.run-controls form div,.approval div { flex-wrap:wrap; justify-content:flex-end; }
-.run-controls small { display:block; font-size:12px; margin-right:auto; }
-.run-controls textarea { width:100%; padding:0; resize:vertical; max-height:12vh; outline:none; color:var(--text); }
+.approval,.task-panel { padding:10px 12px; margin-block:6px; background:var(--well); border-radius:12px; }
 .approval { border:1px solid var(--border); font-size:13px; }
-.approval div { margin-top:8px; }
+.approval div { margin-top:8px; flex-wrap:wrap; justify-content:flex-end; }
 .approval p { margin:6px 0; overflow-wrap:anywhere; color:var(--text); white-space:pre-wrap; }
 .approval strong { color:var(--text); }
 .task-panel { border:1px solid var(--rule); font-size:13px; margin:8px 0 10px; }
@@ -63,16 +47,12 @@
 .task-history-item strong { color:var(--text); font-weight:500; }
 .task-history-item p { margin:3px 0 0; overflow-wrap:anywhere; }
 .run-log .tool-step b { font-weight:450; color:var(--text); }
-.run-result,.addition { color:var(--secondary); font-size:13px; }
-.addition { padding:8px 12px; margin:10px 0; background:var(--tint); border-radius:10px; overflow-wrap:anywhere; white-space:pre-wrap; }
-.addition b { color:var(--accent); margin-right:10px; }
-.addition small { margin-left:10px; }
+.run-result { color:var(--secondary); font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
 .evidence { padding:4px 0; }
 .evidence-row { display:grid; grid-template-columns:42px minmax(0,1fr) auto; align-items:center; gap:8px; border-top:1px solid var(--rule); padding:6px 0; overflow-wrap:anywhere; }
 .evidence-row .source { justify-content:flex-start; min-width:0; color:var(--text); }
 .evidence-row small { color:var(--accent); }
 @media(max-width:740px) {
-  .run-bar { gap:5px 8px; font-size:12px; }
   .run-controls button { padding:4px 7px; }
   .run-log .tool-step { flex-wrap:wrap; gap:4px; }
   .evidence-row small { grid-column:2/-1; }
@@ -81,20 +61,12 @@
 @media(max-height:620px) {
   .chat:has(.run-controls) .composer { max-height:32vh; }
   .run-controls ~ .write-area { padding-top:4px; }
-  .run-controls ~ .write-area .material { padding:4px 8px; border-radius:8px; align-items:center; }
-  .run-controls ~ .write-area .material summary small { display:inline; }
-  .run-controls ~ .write-area .material > svg { margin-top:0; }
-  .run-controls ~ .write-area .materials + .file-hint { margin-top:12px; }
   .run-controls ~ footer { margin-block:4px 6px; }
-  .run-controls { max-height:33vh; }
-  .run-controls:has(.approval) { max-height:40vh; }
+  .run-controls { max-height:40vh; }
 }
-
-.unsent-extra { max-height:5em; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 
 .run-log .recovery-step { border-top:1px solid var(--rule); padding-top:9px; flex-wrap:wrap; }
 .run-log .recovery-step strong { font-weight:550; }
-.run-result { line-height:1.65; overflow-wrap:anywhere; }
 
 .revision-row { border-top:1px solid var(--rule); padding:9px 0 4px; margin-top:8px; }
 .revision-row strong { font-weight:550; color:var(--text); margin-right:10px; }

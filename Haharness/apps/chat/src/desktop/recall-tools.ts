@@ -1,6 +1,6 @@
 import { rankRecords } from '@haharness/memory';
 import { defineTool, ToolError, toolset } from '@haharness/ability';
-import { categories, type Message, type NotebookState } from './protocol.js';
+import { categories, revisionsOf, type Message, type NotebookState } from './protocol.js';
 import { pageFields } from './memory-tools.js';
 import type { historyCandidates } from './recall.js';
 
@@ -12,7 +12,8 @@ const effects = { writes: false, network: false, independent: true };
 // 本会话的可用轮次由组装请求时确定，不能从数据库重新取回编辑后已丢弃的未来消息。
 export function recallTools(thread: string, earlier: [Message, Message][],
   snapshot: () => NotebookState, history: () => ReturnType<typeof historyCandidates>,
-  excluded: () => Set<string>, issue: (key: string) => string, refs: Map<string, string>) {
+  excluded: () => Set<string>, issue: (key: string) => string, refs: Map<string, string>,
+  unfinished: [Message, Message][] = []) {
   function rows(scope: string) {
     const state = snapshot();
     const entries: Entry[] = [];
@@ -28,6 +29,14 @@ export function recallTools(thread: string, earlier: [Message, Message][],
         if (blocked.has(q.id) || blocked.has(a.id) || a.privateTurn || a.memoryEvent || a.detached) continue;
         entries.push({ kind: 'history', scope: thread, id: q.id, title: '本会话', updated: q.updated,
           text: '用户：' + q.content + '\n助手：' + a.content });
+      }
+      for (const [q, a] of unfinished) {
+        if (blocked.has(q.id) || blocked.has(a.id) || a.privateTurn || a.memoryEvent || a.detached) continue;
+        const revs = revisionsOf(a);
+        const promptText = [q.content, ...revs.map((r) => r.text)].join('\n');
+        const replyText = a.content.trim() || [...revs].reverse().find((r) => r.before?.trim())?.before?.trim() || '';
+        entries.push({ kind: 'history', scope: thread, id: q.id, title: '本会话（未完成）', updated: a.updated,
+          text: '用户：' + promptText + (replyText ? '\n助手（未完成）：' + replyText : '') });
       }
     }
     if ((scope === 'history' || scope === 'all') && state.history)

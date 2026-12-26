@@ -55,7 +55,7 @@ await catalog.execute(count.id, { text: '你好' }, {
 
 ## 任务授权
 
-ToolBundle 声明 ID、标题、说明和操作 ID。taskGrants(entries, selected, directory) 接受本任务已核准的候选、用户所选 ID 和可选目录。传入目录可随时复查下架与范围变更。canAsk 判断能否申请，decide 写入一次允许或拒绝，permits 检查已授权组合包含的操作。宿主验证选择并复查资源范围。createCatalog 默认保留初始可见集合，dynamic 允许每次查询重新筛选已装配的可信操作。若上下文提供 waiting，确认阶段由宿主管理等待和取消，执行超时从启动时起算。webTools 的可选第二个参数可为返回网址分配临时编号，解析与访问限制仍由宿主管理。
+ToolBundle 声明 ID、标题、说明和操作 ID。taskGrants(entries, selected, directory) 接受本任务已核准的候选、用户所选 ID 和可选目录。传入目录可随时复查下架与范围变更。canAsk 判断能否申请，decide 写入一次允许或拒绝，grant 在运行中校验并授予用户明确新选中的可提及能力（保留模型拒绝记录，且不覆写已变更的既有授权），permits 检查已授权组合包含的操作。宿主验证选择并复查资源范围。createCatalog 默认保留初始可见集合，dynamic 允许每次查询重新筛选已装配的可信操作。若上下文提供 waiting，确认阶段由宿主管理等待和取消，执行超时从启动时起算。webTools 的可选第二个参数可为返回网址分配临时编号，解析与访问限制仍由宿主管理。
 
 ## Manage / Task
 

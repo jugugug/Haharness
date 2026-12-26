@@ -1,5 +1,5 @@
 import { checkComposerStability, checkLayout, checkPreferences, checkWhileWriting } from './appearance.mjs';
-import { checkAgent } from './agent-desktop.mjs';
+import { checkAgent, checkDiagnostics } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -217,7 +217,9 @@ try {
   assert.deepEqual(await app.evaluate(() => globalThis.questions), ['替换后的问题']);
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('重新生成').click();
-  await page.getByTitle('停止生成').waitFor();
+  // 此时主框中保留着「草稿」，运行中右下角应切换为追加箭头并显示动态圆点
+  await page.getByTitle('追加到当前任务 (Enter)').waitFor();
+  await page.getByRole('status', { name: '正在生成' }).waitFor();
   await page.locator('.markdown strong').waitFor();
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();
@@ -243,6 +245,22 @@ try {
   await page.getByTitle('替换后的问题').click();
   await page.getByText('上次生成已中断').waitFor();
   assert.equal(await page.locator('article').count(), 3);
+  // CHAT-008: 意外中断重开后 run_trace 缺失，通过更多菜单回退复制脱敏诊断摘要
+  await app.evaluate(({ clipboard }) => {
+    const saved = clipboard.writeText;
+    clipboard.writeText = async (s) => { globalThis.interruptedDiag = s; };
+    globalThis.restoreInterruptedDiag = () => { clipboard.writeText = saved; };
+  });
+  try {
+    const interruptedArt = page.locator('article').last();
+    await interruptedArt.locator('.reply-actions .more-actions').click();
+    await page.getByRole('menuitem', { name: '复制诊断信息' }).click();
+    await interruptedArt.locator('.reply-actions .action-feedback').filter({ hasText: '已复制诊断摘要' }).waitFor();
+    const parsed = JSON.parse(await app.evaluate(() => globalThis.interruptedDiag));
+    assert.equal(parsed.summaryOnly, true);
+    assert.equal(parsed.phase, 'cancelled');
+    assert.doesNotMatch(JSON.stringify(parsed), /中断测试|流式回复/);
+  } finally { await app.evaluate(() => globalThis.restoreInterruptedDiag()); }
   await page.getByText('继续生成', { exact: true }).click();
   await page.locator('article').last().locator('.markdown strong').nth(1).waitFor();
   await page.keyboard.press('Control+n');
@@ -364,10 +382,11 @@ try {
   await page.getByLabel('搜索对话').fill('找出花灯展台');
   await page.locator('.hit').first().click();
   await page.getByText('候选 5 · 已读 2 · 明确引用 1').waitFor();
-  await page.getByText('已提交给模型').waitFor();
+  await page.locator('.revision-user .question').getByText('仅报告第一条号码，标明出处。').waitFor();
   await checkWhileWriting(page, app);
   await checkMentions(page,app);
   await checkComposerStability(page, app);
+  await checkDiagnostics(page, app, profile);
   console.log('Electron offline smoke test passed');
 } finally {
   if (app?.process().exitCode === null) await app.close();

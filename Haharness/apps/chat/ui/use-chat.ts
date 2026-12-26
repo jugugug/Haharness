@@ -75,9 +75,9 @@ export function useChat() {
     } catch { setNotice('标记失败，请选择原文中连续的 1–1,200 字，并等待当前任务结束。'); }
   }, [active]);
 
-  const detach = useCallback(async (source: string, index: number) => {
+  const detach = useCallback(async (source: string, index: number, revision?: string) => {
     try {
-      const next = await window.chat.detach(active, source, index);
+      const next = await window.chat.detach(active, source, index, revision);
       setThreads((all) => [next, ...all.filter((t) => t.id !== active)]);
     } catch { setNotice('暂时无法删除资料，请等当前回复完成后重试。'); }
   }, [active]);

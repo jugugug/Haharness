@@ -1,29 +1,61 @@
 import { defineTool, ToolError, toolset } from '@haharness/ability';
-import type { Material, Message } from './protocol.js';
+import { revisionsOf, type Material, type Message } from './protocol.js';
+import { checkMaterialCapacity } from './validate.js';
 
-export function attachments(sources: Message[], previous: string | undefined, user: Message, answer: Message,
-  refresh: (parts: Material[]) => void) {
-  const fresh = user.materials ?? [];
-  const available = user.skipFiles ? [] : sources.slice().reverse().flatMap((q) =>
-    q.materials?.flatMap((part, index) => part.reusable && !part.message
-      ? [{ source: q.id, index, part }] : []) ?? []);
+export interface ActiveMaterial {
+  part: Material;
+  origin?: string;
+}
+
+export function attachments(
+  eligible: readonly [Message, Message][],
+  previous: string | undefined,
+  user: Message,
+  answer: Message,
+  refresh: (parts: readonly ActiveMaterial[]) => void,
+) {
+  const fresh: ActiveMaterial[] = [
+    ...(user.materials ?? []).map((part) => ({ part })),
+    ...revisionsOf(answer).flatMap((rev, idx) =>
+      (rev.materials ?? []).map((part) => ({ part, origin: `第 ${idx + 1} 次追加` }))),
+  ];
+  const available: { source: string; revision?: string; index: number; part: Material }[] = user.skipFiles ? [] : eligible.slice().reverse().flatMap(([q, reply]) => [
+    ...revisionsOf(reply).slice().reverse().flatMap((rev) =>
+      rev.materials?.flatMap((part, index) => part.reusable && !part.message
+        ? [{ source: q.id, revision: rev.id, index, part }] : []) ?? []),
+    ...(q.materials?.flatMap((part, index) => part.reusable && !part.message
+      ? [{ source: q.id, index, part }] : []) ?? []),
+  ]);
   const chosen = new Set<number>();
   const effects = { network: false, writes: false };
+  const activeReused = () => [...chosen].map((id) => available[id]!);
+  const current = (): ActiveMaterial[] => [
+    ...fresh,
+    ...activeReused().map((r) => ({ part: r.part, origin: '本会话复用' })),
+  ];
   function use(ids: number[]) {
     const next = [...new Set([...chosen, ...ids])];
     const rows = next.map((id) => available[id]!);
-    const parts = [...fresh, ...rows.map((r) => r.part)];
+    const parts = [...fresh.map((f) => f.part), ...rows.map((r) => r.part)];
     if (parts.length > 16 || parts.filter((p) => p.imageUrl).length > 4 ||
         parts.reduce((n, p) => n + p.text.length, 0) > 12000) throw new ToolError('本轮资料已满，请分次读取');
-    answer.reused = rows.map(({ source, index, part }) => ({ source, index, title: part.title,
-      ...(part.location && { location: part.location }) }));
+    answer.reused = rows.map(({ source, revision, index, part }) => ({
+      source,
+      ...(revision && { revision }),
+      index,
+      title: part.title,
+      ...(part.location && { location: part.location }),
+    }));
     answer.localOnly = true;
     ids.forEach((i) => chosen.add(i));
-    refresh(parts);
+    refresh(current());
   }
   const recent = available.flatMap((r, i) => r.source === previous ? [i] : []);
   let automatic = !fresh.length && recent.length > 0;
-  if (automatic) use(recent);
+  if (automatic) {
+    try { use(recent); }
+    catch { automatic = false; }
+  }
   const tools = !available.length ? [] : toolset(
     defineTool({
       id: 'attachment.list', title: '查看会话资料', effects,
@@ -52,12 +84,26 @@ export function attachments(sources: Message[], previous: string | undefined, us
       },
     }),
   );
-  return { tools, fallback() {
-    if (!automatic) return false;
-    automatic = false;
-    chosen.clear();
-    delete answer.reused;
-    refresh(fresh);
-    return true;
-  } };
+  return {
+    tools,
+    current,
+    hasAvailable: () => available.length > 0,
+    hasAttachedFiles: () => fresh.some((f) => !f.part.message) || chosen.size > 0,
+    checkAdd(incoming: readonly Material[]) {
+      checkMaterialCapacity([...current().map((c) => c.part), ...incoming]);
+    },
+    addFresh(incoming: readonly Material[], origin: string) {
+      if (!incoming.length) return;
+      for (const part of incoming) fresh.push({ part, origin });
+      refresh(current());
+    },
+    fallback() {
+      if (!automatic) return false;
+      automatic = false;
+      chosen.clear();
+      delete answer.reused;
+      refresh(current());
+      return true;
+    },
+  };
 }

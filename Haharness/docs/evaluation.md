@@ -178,3 +178,33 @@ DeepSeek Flash、chat-4.2.0，授权 100 次，实际 84 次。仅临时库、�
 | `post-complete-add` | 关 | 7 | `0/2 → 1/2 → 2/3 → 3/3`（完成） | 0 失败 | 保留已完成 `s1` 原样，追加 `s3` 无重复，准确算出 30 分钟 |
 
 - **实测观察**：① **P0 长上下文持续可见已获实测验证**——`long-context-multi` 在读取 3 篇长巡检记录并触发 4 次上下文压缩的情况下，每次模型请求都携带 `当前任务清单`，6 步全部结项且无溢出；② **P1/P2 护栏按预期工作**——模型在 `steer-cancel-step`、`steer-cancel-rebuild` 与 `long-context-multi` 中偶发传错参数（如同时 `complete` 和 `start` 同一步骤、`action=cancel` 取消单步），均被参数校验干净拦截且未破坏状态，模型根据错误提示自动纠正继续推进；③ 严格零工具重试断言下 6/10 全绿，若允许参数纠偏后自恢复则 8/10 完整结项，另 2 项（`natural-multi-fast` 与 `steer-cancel-rebuild`）在预算收尾或未传末步 `complete` 时如实呈现未结清进度，符合不假补勾的约束。
+
+## 运行中修订任务与连续对话实测 · 2026-12-26
+
+[决定 0018](decisions/0018-running-messages.md) · [离线集成回归](../apps/chat/test/running-revisions.test.ts) · [桌面回归](../apps/chat/test/agent-desktop.mjs) · [真实模型脚本](../apps/chat/test/running-revisions-live.mjs)
+
+- **离线与桌面验收**：`npm run check` 共 **182/182** 项及本地示例全部通过（新增 `running-revisions.test.ts` 5 组集成测试及 `ability/discovery.test.ts`、`loop/loop.test.ts` 单测）；`npm run test:desktop` 通过（`Clipboard bridge OK. Native clipboard: false`），覆盖唯一主输入框状态机、三路队列隔离（排队含附件 A + 主框追加 B + 草稿 C）、连续气泡时间线、[CHAT-005](../../agent/completed.md#chat-005-切换联网时输入框上移) 零位移复验，以及回答「更多（`···`）」诊断入口（含 4 次工具正常完成、停止/截断/报错重试 `run.id` 变更、中断及 >14 天过期降级摘要、旧版无 `run` 隐藏菜单、复制失败反馈与深色 `600×480` 窄窗视口钳位）。
+- **真实 DeepSeek 实测**：运行时指令 `chat-4.7.0`，模型 DeepSeek Flash，全部使用 `:memory:` 临时库、虚构数据与程序生成图卡（仅 `midrun-research-paste-vs-mention` 的显式选中 `@深度研究` 分支按需触发真实 DeepSeek `lookupWeb` 查询并计入出站请求数），不读取真实聊天库。本轮授权上限 **200** 次，8 个批次实际累计消耗 **177/200** 次出站请求（含被修订中断的推理与联网查询；授权仅本次有效，不跨轮沿用）：
+
+| 批次 / 脚本 | 场景范围 | 出站请求数 | 结果与说明 |
+| --- | --- | ---: | --- |
+| `running-revisions-live.mjs --live`（初测 2 批） | 8 场景拆分（前 5 + 修复 `paste-ctrl` 拒批回调后跑余下 3 项，含 1 次 `lookupWeb`） | 34 | 8/8 通过（初测第 6 项发现模型在粘贴 `@深度研究` 未获权时主动申请 `tools.request`，测试补齐拒批回调后通过） |
+| `behavior.mjs --live` | `memory-v2.6` 全量 22 场景 | 44 | **22/22** 通过（`attempts: 0`、`unauthorized: 0`、`unexpectedWriteAttempts: 0`、`unexpectedWrites: 0`、`tokens: 120,906`） |
+| `continuity-live.mjs --live` | `novel`、`image`、`steer0`、`steer1`、`decision` | 16 | **5/5** 通过（含普通与思考模式正文输出中修订、图片重读与决定回查） |
+| `revision-live.mjs --live` | 双层预算第 8 步 / 恢复第 9 步（思考关/开） | 10 | **4/4** 通过 |
+| `running-revisions-live.mjs --live --cap=50`（完整复跑） | 8 场景连跑（含 1 次 `lookupWeb`） | 31 | **8/8** 通过（见下表） |
+| `revision-live.mjs --live --natural` | 自然流式输出中修订（思考关/开） | 12 | **2/2** 通过（均读到原文并答出 `月桐 832`） |
+| `task-live.mjs --live`（5 场景抽测） | `light-intro`、`light-math`、`steer-cancel-step`、`steer-cancel-rebuild`、`post-complete-add` | 30 | `light-intro`、`light-math` 零重试通过；`steer-cancel-step`（2 次参数自纠）与 `steer-cancel-rebuild`（3 次参数自纠）均达成准确终态（`完成 2/2 · 取消 1` / `15:00–15:30` 等），但因触发脚本严格 `failedTaskTools.length === 0` 断言计未全绿；`post-complete-add` 因模型自动结项后在关闭的 `t1` 上重试并重建 `t2`，耗尽 8 步修订预算停在 `1/3` 并如实报告未结清 |
+
+`running-revisions-live.mjs` 完整复跑（31 次请求）的 8 个专项场景结果：
+
+| 场景 | 思考 | 请求数 | 验证要点与观察 |
+| --- | --- | ---: | --- |
+| `keep-opening-fast` / `keep-opening-think` | 关 / 开 | 2 / 2 | 输出含 `青枫-407` 开头后修订改悬疑；下一请求确含可见旧稿 `before`，最终回答同时保留 `青枫-407` 与结尾暗号 `雾钟 812` |
+| `append-file-image-quote` | 关 | 2 | 运行中同时追加文本文件（`白露-528`）、图卡（`KITE 839`）与消息引用（`东仓-319`）；下一请求确含文件片段、图像数据与引用，回答准确命中全部三项信息 |
+| `task-pivot-fast` / `task-pivot-think` | 关 / 开 | 5 / 5 | Task 分步提取甲/乙场后中途追加「只列冲突，不要建议」；保留已完成提取，取消建议步（终态 `完成 2/2 · 取消 1`），准确算出 `9:40–10:00 共 20 分钟` |
+| `midrun-research-paste-vs-mention` | 关 | 9 | 对照组粘贴 `@深度研究` 未开放联网工具且拒批模型申请（0 次联网）；实验组运行中显式选中 `@深度研究` 后动态授予联网工具，读取 SQLite WAL 官方页并记录/匹配发现（1 次 `lookupWeb`，`records: 1, matched: 1`） |
+| `stop-continue-vs-unrelated` | 关 | 4 | 停止后（仅输出第 1 条 `安全码-CAMP66`）自然说「接着上面写」承接续写第 2–5 条；另起无关算术问题直接答 `5`，不被强制续写 |
+| `midrun-write-dedupe` | 关 | 2 | 运行中已完成记忆写入后追加新要求；新推理复用已提交结果且写入防重拦截重复保存，库中仅保留 1 条记录（`notesCount: 1, changes: 1`） |
+
+复现入口（需另获新一轮付费授权并先构建）：在工程目录运行 `node apps/chat/test/running-revisions-live.mjs --live --cap=50`，可追加单个场景名单独复测。小样本验证机制与真实模型协作行为，不能保证每次多步任务都不出现参数自纠重试。
