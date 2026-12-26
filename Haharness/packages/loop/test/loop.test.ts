@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createHacore } from '@haharness/hacore';
 import { generateMessage, type MessageInput, type GeneratedMessage } from '@haharness/model';
 import { boundedLoop, runLoop, LoopLimit } from '@haharness/loop';
-import { createCatalog, defineTool } from '@haharness/tools';
+import { createCatalog, defineTool } from '@haharness/ability';
 
 const call = (id: string, args = '{}') => ({ id, arguments: args, name: 'demo.read' });
 const reply = { text: '完成', model: 'offline', totalTokens: 5 };
@@ -145,4 +145,157 @@ test('失败即停策略不再执行后续操作，预算耗尽时停止', async
   assert.equal(f.runs(), 0);
   await assert.rejects(f.core.run(runLoop, { ...f.input, maxParallel: 0 }), /并发/);
   await assert.rejects(f.core.run(runLoop, { ...f.input, maxTokens: 5 }), /预算/);
+});
+
+const limits = {steps:40, calls:60, recoveries:5, duration:900000};
+test('按修订重置读取防重与额度，整任务调用上限始终有效', async () => {
+  let revision = 0, n = 0;
+  const counts: number[] = [];
+  const f = fixture(input => {
+    counts.push(input.tools.length);
+    n++;
+    if (n===3 || n===6) revision++;
+    return input.tools.length ? {...reply,toolCalls:[call(String(n))]} : reply;
+  });
+  await f.core.run(runLoop,{...f.input,revision:()=>revision,maxCalls:2,taskLimits:{...limits,calls:4}});
+  assert.deepEqual(counts,[1,1,0,1,1,0,0]);
+  assert.equal(f.runs(),4);
+});
+
+test('连续修订不能突破全局步数和恢复上限', async () => {
+  let version = 0;
+  const f = fixture(()=>{version++;return reply;});
+  await assert.rejects(f.core.run(runLoop,{...f.input,revision:()=>version,taskLimits:{...limits,steps:4}}),/总步数/);
+  assert.equal(version,4);
+  let count=0;
+  f.core.replace(generateMessage,()=>{
+    count++;
+    if (count===2) { version++; return reply; }
+    return {...reply,text:''};
+  });
+  await assert.rejects(f.core.run(runLoop,{...f.input,recover:true,revision:()=>version,
+    taskLimits:{...limits,recoveries:1}}),/未提供/);
+  assert.equal(count,3);
+});
+
+test('已执行的写入不会因为修订而重复', async () => {
+  let version=0, count=0, writes=0;
+  const tool = defineTool({id:'demo.save',title:'保存',description:'写一次',fields:{},
+    effects:{writes:true,network:false}, execute(){ writes++;return {data:true,summary:'完成'}; }});
+  const f = fixture(()=>{
+    count++;
+    if (count===2) version++;
+    return count===1 || count===3 ? {...reply,toolCalls:[{...call(String(count)),name:'demo.save'}]} : reply;
+  });
+  await f.core.run(runLoop,{...f.input,taskLimits:limits,revision:()=>version,catalog:createCatalog([tool],()=>true)});
+  assert.equal(writes,1);
+  assert.equal(count,4);
+});
+
+test('修订计时刷新且不延长任务总时限', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f = fixture(()=>reply);
+  let version=0, current=new AbortController();
+  const ready = [Promise.withResolvers<void>(),Promise.withResolvers<void>(),Promise.withResolvers<void>()];
+  f.core.replace(generateMessage, async () => {
+    ready[version]!.resolve();
+    return new Promise<GeneratedMessage>(()=>{});
+  });
+  const result = f.core.run(runLoop,{...f.input, maxDuration:100, taskLimits:{...limits,duration:240},
+    revision:()=>version,revisionSignal:()=>current.signal});
+  for (let i=0;i<2;i++) {
+    await ready[i]!.promise;
+    t.mock.timers.tick(90);
+    const old = current;
+    current = new AbortController();
+    version++;
+    old.abort();
+  }
+  await ready[2]!.promise;
+  t.mock.timers.tick(60);
+  await assert.rejects(result,/本轮运行超时/);
+});
+
+test('暂停时补充要求也刷新修订时限，暂停不会冻结预算', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f = fixture(()=>reply);
+  let version=0, current=new AbortController();
+  const waiting=Promise.withResolvers<void>();
+  const result=f.core.run(runLoop,{...f.input,maxDuration:100,taskLimits:limits,
+    revision:()=>version,revisionSignal:()=>current.signal,checkpoint(){
+      waiting.resolve();
+      return new Promise<void>(()=>{});
+    }});
+  await waiting.promise;
+  t.mock.timers.tick(90);
+  const old=current;
+  current=new AbortController();
+  version++;
+  old.abort();
+  t.mock.timers.tick(20);
+  assert.equal(current.signal.aborted,false);
+  t.mock.timers.tick(80);
+  await assert.rejects(result,/当前要求执行超时/);
+});
+
+test('等待确认期间不消耗任务或修订时钟，用户确认后继续',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f=fixture(({messages})=>messages.length ? reply : {...reply,text:'',toolCalls:[call('ask')]});
+  const ready=Promise.withResolvers<void>();
+  const answer=Promise.withResolvers<boolean>();
+  const catalog=createCatalog([defineTool({
+    id:'demo.read', title:'申请', description:'测试', fields:{},effects:{network:false,writes:false},
+    execute:()=>({data:'ok',summary:'完成'}),
+  })],()=> 'ask',{approve:async()=>{ready.resolve();return answer.promise;}});
+  const result=f.core.run(runLoop,{...f.input,catalog,maxDuration:100,taskLimits:{...limits,duration:150}});
+  await ready.promise;
+  t.mock.timers.tick(10000);
+  answer.resolve(true);
+  assert.equal((await result).text,reply.text);
+});
+
+test('projectSteps 收到当前步骤实际工具列表，收尾与总结恢复均为空数组', async () => {
+  const seenTools: number[] = [];
+  let turn = 0;
+  const f = fixture(({ tools }) => {
+    turn++;
+    if (turn === 1) {
+      assert.ok(tools.length > 0);
+      return { ...reply, text: '', toolCalls: [call('step-1')] };
+    }
+    assert.equal(tools.length, 0);
+    return reply;
+  });
+  await f.core.run(runLoop, {
+    ...f.input,
+    maxSteps: 2,
+    projectSteps(steps, tools) {
+      seenTools.push(tools.length);
+      return steps;
+    },
+  });
+  assert.deepEqual(seenTools, [1, 0]);
+
+  // 恢复总结阶段同样传空工具列表
+  const summaryTools: number[] = [];
+  let sTurn = 0;
+  const sf = fixture(({ messages, tools }) => {
+    sTurn++;
+    if (messages.some((m) => m.content.includes('以下是工具返回的参考数据'))) {
+      assert.equal(tools.length, 0);
+      return reply;
+    }
+    if (sTurn === 1) return { ...reply, text: '', toolCalls: [call('ok-1')] };
+    return { ...reply, text: '', toolCalls: [{ id: '', name: 'bad.tool', arguments: '{}' }] };
+  });
+  await sf.core.run(runLoop, {
+    ...sf.input,
+    recover: true,
+    maxSteps: 4,
+    projectSteps(steps, tools) {
+      summaryTools.push(tools.length);
+      return steps;
+    },
+  });
+  assert.deepEqual(summaryTools, [1, 1, 0]);
 });

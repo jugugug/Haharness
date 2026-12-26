@@ -22,6 +22,10 @@ export interface GeneratedText {
 
 export const generateText = defineCapability<GenerateTextInput, GeneratedText>('model.generateText');
 
+export type ModelCode = 'MODEL_PROTOCOL_INVALID' | 'MODEL_TIMEOUT' | 'MODEL_NETWORK' | 'MODEL_EMPTY' |
+  'MODEL_RATE_LIMIT' | 'MODEL_AUTH' | 'MODEL_SERVER' | 'MODEL_TRUNCATED' | 'MODEL_ERROR' |
+  'LOOP_BUDGET_EXHAUSTED' | 'CONTEXT_OVERFLOW';
 export class ModelError extends Error {
+  constructor(message: string, readonly code: ModelCode = 'MODEL_ERROR') { super(message); }
   override readonly name = 'ModelError';
 }

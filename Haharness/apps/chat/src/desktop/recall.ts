@@ -1,3 +1,4 @@
+import { compactTask, normalizeTasks } from '@haharness/ability';
 import { deepSeekModel } from '@haharness/model';
 import { instructions } from './instructions.js';
 import { categories } from './protocol.js';
@@ -33,17 +34,17 @@ export function chatBackground(state: NotebookState, answer: Message, canSave: b
   if (decision) materials.push({ id: 'decision', group: 'focus', priority: 100,
     text: JSON.stringify({ 用户固定的本会话决定: decision.decision, 摘自: decision.role }) });
   const previous = eligible.at(-1)?.[1];
-  const plan = previous?.run?.plans?.at(-1);
-  if (plan && previous?.run?.planRevision === previous?.run?.applied) {
+  const previousTask = normalizeTasks(previous?.run?.tasks, previous?.run?.plans, previous?.run?.planRevision ?? 0).at(-1);
+  if (previousTask && previousTask.revision === (previous?.run?.applied ?? 0) && previousTask.status !== 'cancelled') {
     materials.push({ id: 'plan', group: 'work', priority: 89,
-      text: JSON.stringify({ 上轮模型报告的计划仅供衔接: plan, 注意: '完成数是模型自报，未完成项不自动执行。' }) });
+      text: JSON.stringify({ 上轮任务清单仅供衔接: compactTask(previousTask), 注意: '进度由模型更新，未完成项不会自动执行。' }) });
   }
   const refs = answer.evidence?.flatMap((s) => s.ref && (s.kind !== 'note' ||
     state.notes.some((n) => n.id === s.id && n.updated === s.updated)) ? ['【' + s.ref + '】'] : []) ?? [];
   const system = instructions(state, deepSeekModel, new Date(), canSave, canForget, network, !!answer.memoryChanges?.length) +
     (answer.memoryChanges?.some((m) => m.label === '已删除记忆') ?
       '\n本轮遗忘已执行。对该操作只回复“已删除这条个人记忆。”，禁止写出对象、称呼、引号内原文或来源编号。若还有其他任务请继续。' : '') +
-    (answer.additions?.length ? '\n本轮任务已修订。以末条补充为准，保留不冲突的要求。旧计划可能已失效，复用已有结果，不重复已生效的操作。' : '') +
+    (answer.additions?.length ? '\n本轮任务已修订。以末条补充为准，保留不冲突的要求。旧清单可能已过期，复用已有结果，不重复已生效的操作。' : '') +
     (refs.length ? '\n引用本轮检索到的资料时，仅在所依据的结论后标注对应的 ref。可用编号为 ' +
       refs.join('、') + '。未引用的候选不要标注，个人称呼问答无需编号。' : '');
   return { system, materials, factor, excerpt(index) {

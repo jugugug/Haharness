@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHacore } from '@haharness/hacore';
-import { createCatalog, defineTool, toolset, webTools, type ToolEvent } from '@haharness/tools';
+import { createCatalog, defineTool, taskGrants, toolset, webTools, type ToolEvent } from '@haharness/ability';
 
 const context = { core: createHacore(), signal: new AbortController().signal };
 const sample = defineTool({
@@ -77,4 +77,21 @@ test('取消等待中的授权，不运行实现', async () => {
   } });
   await assert.rejects(catalog.execute(sample.id, { text: 'abc', n: 2 },
     { ...context, signal: stop.signal }), /abort/i);
+});
+
+test('组合授权只作用于当前动态目录，静态目录不扩大，拒绝不可覆盖',async()=>{
+  const bundles=[{id:'reading',requestable:true,title:'阅读',description:'只读',tools:[sample.id]}];
+  const a=taskGrants(bundles,[]);
+  const b=taskGrants(bundles,[]);
+  const fixed=createCatalog([sample],t=>a.permits(t.id));
+  const dynamic=createCatalog([sample],t=>a.permits(t.id),{dynamic:true});
+  assert.equal(dynamic.list().length,0);
+  assert.equal((await dynamic.execute(sample.id,{text:'abc',n:1},context)).status,'denied');
+  a.decide('reading',true);
+  assert.ok(dynamic.has(sample.id));
+  assert.equal((await dynamic.execute(sample.id,{text:'abc',n:1},context)).status,'success');
+  assert.ok(!fixed.has(sample.id) && !b.permits(sample.id));
+  b.decide('reading',false);
+  assert.throws(()=>b.decide('reading',true),/失效/);
+  assert.throws(()=>taskGrants(bundles,['unknown']),/无效/);
 });

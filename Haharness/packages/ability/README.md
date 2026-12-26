@@ -1,0 +1,68 @@
+# @haharness/ability
+
+在宿主进程内发现可用对象、校验提及、管理任务权限和执行工具。Hacore 的 Capability 仍负责程序调用契约。参考 [0016](../../docs/decisions/0016-ability.md)。
+
+## 发现已有对象
+
+宿主把已有管理器的本地描述查询交给 createDiscovery。管理器负责创建和移除对象。每次输入 @ 查询当前可用且声明了 mentionable 的条目。只开放 requestable 表示允许模型申请。未声明的标记默认关闭。发现时不读取正文或执行工具。
+
+```ts
+import { createDiscovery, mentionChoices, resolveMentions, taskGrants, toolSource,
+  type Toolset } from '@haharness/ability';
+
+function connect(readTools: () => Toolset) {
+  const directory = createDiscovery(toolSource(readTools));
+  return {
+    search: (query: string) => mentionChoices(directory, query),
+    send(text: string, id: string, offset: number) {
+      const selection = resolveMentions(directory, text, [{id, offset}]);
+      return taskGrants(directory.discover({ available: true }),
+        selection.mentions.map(m => m.id), directory);
+    },
+  };
+}
+```
+
+上例演示小型工具集合中的单个提及。真实应用逐一 resolve 用户所选 ID，再合入当前允许申请的项目，避免受列表分页限制。见 [Chat 适配](../../apps/chat/src/desktop/abilities.ts)。普通 Tool 可以在 defineTool 中声明 mentionable，toolSource 从 effects 读取联网标记并只授予该操作。其他对象由所属来源返回 Ability 描述，不要求实现 execute。
+
+需要选择具体对象的来源可按需提供 targets.search 和 targets.resolve。查询时返回公开引用，选择后按引用复查。子项不继承父级工具范围，宿主需按完整引用检查访问。参阅[模拟来源](test/discovery.test.ts)。
+
+## 工具定义和执行
+
+```ts
+import { createHacore } from '@haharness/hacore';
+import { defineTool, toolset, createCatalog } from '@haharness/ability';
+
+const count = defineTool({
+  id: 'text.count', mentionable: true, title: '字数', description: '统计 Unicode 码点数',
+  effects: { network: false, writes: false },
+  fields: { text: { type: 'string', maxLength: 2000 } },
+  execute({ text }) { return { data: [...text].length, summary: '已计数' }; },
+});
+const catalog = createCatalog(toolset(count), tool => !tool.effects.writes);
+await catalog.execute(count.id, { text: '你好' }, {
+  core: createHacore(), signal: new AbortController().signal,
+});
+```
+
+- `defineTool` 用同一份扁平字段定义推导输入、生成 JSON Schema 并在调用时校验。目前支持非空字符串和范围整数，字段可声明 optional 和 description，拒绝额外参数。只装配可信实现，字段声明无法隔离第三方代码。
+- `toolset` 合并工具和集合，拒绝重复 ID。按 `领域.动作` 命名，`catalog.list(group?)` 返回描述，`get` 和 `has` 查询当前可见项。
+- 策略先判断初始可见范围，执行时携带校验过的参数再检查。可返回 allow、ask、deny，或布尔值。ask 由宿主提供 approve 回调，缺省拒绝，批准后复查。不要把工具特征当作授权证明。
+- `execute` 返回 success、invalid、denied、unavailable 或 failed。可观察 requested、approval、started、completed、failed 和 cancelled 事件。默认 65 秒超时，外部取消向上传播。实现应响应 signal 并自行释放资源，超时停止等待不能撤销外部行为。
+- data 应可序列化为 JSON，summary 和 sources 供本地展示。组合能力调用传入的 core.run。ToolError 仅用于可以公开的错误信息。webTools 按轮创建，接收可替换的查询函数，使用 nextOffset 翻页时复用本次摘要，网址范围及是否允许联网由宿主控制。
+
+`effects.independent` 用于显式声明可独立执行的读取，默认不并发。`catalog.independent(id, args)` 校验写入标记、当前可见性、参数和实际授权。策略应只作判断，不在检查时产生副作用。调用时再次验证。等待批准后，宿主提供的 `beforeStart` 可阻止已暂停、改变或取消的操作继续。
+
+## 任务授权
+
+ToolBundle 声明 ID、标题、说明和操作 ID。taskGrants(entries, selected, directory) 接受本任务已核准的候选、用户所选 ID 和可选目录。传入目录可随时复查下架与范围变更。canAsk 判断能否申请，decide 写入一次允许或拒绝，permits 检查已授权组合包含的操作。宿主验证选择并复查资源范围。createCatalog 默认保留初始可见集合，dynamic 允许每次查询重新筛选已装配的可信操作。若上下文提供 waiting，确认阶段由宿主管理等待和取消，执行超时从启动时起算。webTools 的可选第二个参数可为返回网址分配临时编号，解析与访问限制仍由宿主管理。
+
+## Manage / Task
+
+`manage/task`（[src/manage/task.ts](src/manage/task.ts)）为多步骤工作提供轻量任务清单，不依赖 Electron 或模型实现，可在离线环境中独立测试。参考 [0017](../../docs/decisions/0017-manage-task.md)。
+
+- `taskAbility` 提供可被 `createDiscovery` 发现的公开描述（ID `manage.task`，标题 `Task`，说明含“任务”，不联网、不触发额外申请），`taskInstructions` 提供简短的模型使用说明。
+- `createTaskManager({ initial?, revision?, onChange? })` 维护单次运行内的清单历史与当前快照，暴露 `tool`（`task.manage`）、`current()`、`snapshots()` 和面向上下文注入的 `context(minimal?)`（支持标准 `compactTask` 与高压降级 `minimalTask`，均保留任务名、步骤 ID、顺序与状态）。
+- `task.manage` 沿用扁平工具参数，按 `action` 支持 `create`、`update`、`view`、`finish` 和 `cancel`：步骤拥有单调递增的稳定 ID（`s1`、`s2`…），取消或重排不重编号；`start` 在 `create` 接受 `1..N`/`first`，在 `update` 仅接受单个稳定步骤 ID；`step` 与 `after` 仅接受单个步骤 ID，拒绝多个标识或数字序号；`step+text` 仅允许修改 `pending`/`in_progress` 步骤，禁止修改 `completed`/`cancelled` 步骤，混合非法变更整体回滚。
+- 同一修订下已有 `active` 清单时拒绝 `create` 覆盖，由模型显式 `update` 或 `cancel` 后重建；`update` 支持单次合并完成当前步并开始下一步，全部有效步骤完成时自动结项；`finish` 不自动补勾未完成项。`createTaskManager` 对 `create`/`update`/`finish`/`cancel` 提供按 `{taskId, version, revision}` 生效的连续重复提交拦截，不影响 `view` 读取、状态变化后的后续操作、用户修订及取消重建的新任务。
+- `summarizeTask` 与 `normalizeTasks` 构成统一进度统计与旧版 `plans` 只读兼容边界，避免前后端重复计算进度。

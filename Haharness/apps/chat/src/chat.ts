@@ -18,15 +18,23 @@ export interface Background {
 export async function generateReply(core: RunContext, history: readonly TextMessage[],
   current: readonly TextMessage[], options: Options, background?: Background | (() => Background),
   agent?: Pick<LoopInput, 'thinking' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'projectSteps' |
-    'checkpoint' | 'revisionSignal' | 'revision' | 'onState' | 'onRequest'>) {
+    'resources' | 'onRevision' | 'onRecovery' | 'onTrace' | 'recover' | 'checkpoint' | 'revisionSignal' | 'revision' | 'onState' | 'onRequest'>) {
   const read = () => typeof background === 'function' ? background() : background;
   if (agent && core.has(runLoop)) {
     return core.run(runLoop, {
+      replanExcess: true,
+      taskLimits: { steps: 40, calls: 60, recoveries: 5, duration: 900_000 },
       ...agent, ...options, signal: options.signal ?? new AbortController().signal, messages: [],
-      prepare: (context, tools, steps) => {
-        const bg = read();
-        const last = !tools.length && steps.length && bg ? { ...bg,
-          system: bg.system + '\n本轮已经到最后一步。当前没有任何工具，直接用文字给出已有结果和未完成事项，禁止输出调用格式。' } : bg;
+      prepare: (context, tools, steps, budget) => {
+        const source = read();
+        const bg = source && budget.excess ? { ...source, system: source.system +
+          '\n执行器反馈：上一批 ' + budget.excess + ' 项全部未执行。' + (tools.length ?
+            '还可调用 ' + budget.calls + ' 次，请减少本批操作并优先核对关键来源，或直接回答。' : '直接总结已有资料和局限。') } : source;
+        const last = !tools.length && (steps.length || budget.summary) && bg ? { ...bg,
+          system: bg.system + '\n本轮已经到最后一步。当前没有任何工具，直接用文字给出已有结果和未完成事项，禁止输出调用格式。' } :
+          bg && steps.length ? { ...bg, system: bg.system +
+            '\n含本步可使用工具的推理还剩 ' + budget.remaining + ' 步，最多再调用 ' + budget.calls + ' 个工具。概览无需遍历全部记录，说明覆盖范围。' +
+            (budget.stalled ? '连续检索未新增来源，请使用已有结果、阅读原文或调整策略，不要重复翻页。' : '') } : bg;
         return prepare(context, history, current, last, [...tools, ...steps].map((item) => JSON.stringify(item)));
       },
     });
@@ -54,7 +62,7 @@ async function prepare(core: RunContext, history: readonly TextMessage[], curren
   if (background) sections.push({ id: 'identity',
     parts: [background.system, intro + boundary], required: true });
   for (const { id, text, group, priority } of materials) {
-    sections.push({ id, parts: [text], group, priority, required: id === 'decision', dedupeKey: text });
+    sections.push({ id, parts: [text], group, priority, required: id === 'decision' || id === 'task', dedupeKey: text });
   }
   sections.push({ id: 'current', parts: current.map((m) => m.content), required: true,
     extra: current.reduce((n, m) => n + (m.images?.length ?? 0) * 2048, 0) });
@@ -107,7 +115,7 @@ async function prepare(core: RunContext, history: readonly TextMessage[], curren
   } catch (error) {
     if (error instanceof ContextOverflow && background?.fallback?.())
       return prepare(core, history, current, background, working);
-    if (error instanceof ContextOverflow) throw new ModelError(error.message);
+    if (error instanceof ContextOverflow) throw new ModelError(error.message, 'CONTEXT_OVERFLOW');
     throw error;
   }
 }

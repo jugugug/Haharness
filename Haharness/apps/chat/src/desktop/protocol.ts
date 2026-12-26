@@ -62,16 +62,32 @@ export type Intervention =
   | { type: 'supplement'; text: string }
   | { type: 'approve' | 'reject'; ticket: string };
 
+export type Diagnostic = { revision?: number } & ((import('@haharness/loop').TraceEvent & { context?: number; compressed?: number }) |
+  { kind: 'control'; action: Intervention['type']; step: number });
+import type { Mention, Choice, TaskSnapshot } from '@haharness/ability';
+export type { Mention, Choice, TaskSnapshot };
 export interface Progress {
+  research?: { records: number; matched: number; domains: number };
+  excess?: { requested: number; remaining: number }[];
+  trace?: Diagnostic[];
+  rounds?: (import('@haharness/loop').RevisionBudget & {
+    applied: number; startAction: number; firstStep: number; started: number;
+    recovery?: 'summary' | 'retry'; knownTokens: number; incomplete?: boolean;
+    ended?: number; recoveryInterrupted?: boolean;
+  })[];
+  failure?: string;
+  recovery?: 'summary' | 'retry';
+  resumed?: boolean;
   id: string;
   started: number;
   elapsed?: number;
   step: number;
   phase: 'thinking' | 'calling_tool' | 'waiting_approval' | 'completed' | 'cancelled' | 'failed' | 'limited';
   paused?: boolean;
-  approval?: { ticket: string; note: string; updated: number };
+  approval?: { ticket: string; note: string; updated: number } | { ticket: string; choice: Choice; reason: string };
   planRevision?: number;
   plans?: { steps: string[]; completed: number }[];
+  tasks?: TaskSnapshot[];
   applied: number;
 }
 
@@ -86,6 +102,8 @@ export interface Evidence {
 }
 
 export interface Message {
+  mentions?: Mention[];
+  choices?: Choice[];
   run?: Progress;
   additions?: string[];
   evidence?: Evidence[];
@@ -120,6 +138,7 @@ export interface Message {
   pages?: { url: string; title: string }[];
   addedNote?: string;
   privateTurn?: boolean;
+  cursor?: { tool: string; nextOffset: number };
   resumeLength?: number;
   model?: string;
   totalTokens?: number;
@@ -140,9 +159,9 @@ export interface Thread extends Organization {
 }
 
 export type Action =
-  | { type: 'send'; question: string; skipFiles?: boolean; web?: boolean; thinking?: boolean; materials?: Material[] }
+  | { type: 'send'; mentions?: Mention[]; question: string; skipFiles?: boolean; web?: boolean; thinking?: boolean; materials?: Material[] }
   | { type: 'edit'; target: string; question: string }
-  | { type: 'regenerate' | 'retry' | 'continue'; target: string };
+  | { type: 'regenerate' | 'resume' | 'retry' | 'continue'; target: string };
 
 export interface Result {
   thread: Thread;
@@ -153,6 +172,8 @@ export type Annotation = { type: 'reuse'; index: number; enabled: boolean } |
   { type: 'decision'; text: string };
 
 export interface Desktop {
+  choices(query?: string): Promise<Choice[]>;
+  diagnostic(run: string): Promise<string | undefined>;
   copyText(text: string): Promise<void>;
   parseFile(name: string, bytes: ArrayBuffer): Promise<Segment[]>;
   annotate(id: string, source: string, change: Annotation): Promise<Thread>;

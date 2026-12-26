@@ -1,4 +1,4 @@
-import { defineTool } from '@haharness/tools';
+import { defineTool } from '@haharness/ability';
 defineTool({
   id: 'test.count', title: '类型', description: '验证字段类型',
   effects: { network: false, writes: false },

@@ -6,4 +6,4 @@
 
 **选择与代价**　Memory 保存和查询记录，Context 在预算内选取分组，Model 适配供应商协议。Chat 决定资料范围，按请求装配工具目录。Tools 统一描述、校验和执行，具体工具再检查当前用户、目标和修订号。模型只看见本步可用的操作与允许返回的结果。这样需要维护应用适配层，可以独立替换存储或模型，也保留了无需模型参与的调用路径。
 
-**验证与重评**　对照[目录测试](../../packages/tools/test/tools.test.ts)、[桌面工具测试](../../apps/chat/test/tools.test.ts)和[预算测试](../../packages/context/test/budget.test.ts)。即使模型请求被禁用的操作也要拒绝。出现第二个入口重复实施相同权限策略时再考虑共享该策略。面向用户的工具管理另见[阶段范围](../roadmap.md)。
+**验证与重评**　对照[目录测试](../../packages/ability/test/tools.test.ts)、[桌面工具测试](../../apps/chat/test/tools.test.ts)和[预算测试](../../packages/context/test/budget.test.ts)。即使模型请求被禁用的操作也要拒绝。出现第二个入口重复实施相同权限策略时再考虑共享该策略。面向用户的工具管理另见[阶段范围](../roadmap.md)。

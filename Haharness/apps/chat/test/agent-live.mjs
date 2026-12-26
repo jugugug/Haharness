@@ -20,7 +20,7 @@ async function ask(id, question, control = noop) {
   const thread = (await db.ask(id, { type: 'send', question }, (t) => control(t.messages.at(-1)), noop)).thread;
   const a = thread.messages.at(-1);
   if (!seed) console.log({ id, requests: requests - before, status: a.status, answer: a.content.slice(0, 360),
-    actions: a.actions?.map((v) => v.title + ' ' + v.summary), plans: JSON.stringify(a.run?.plans),
+    actions: a.actions?.map((v) => v.title + ' ' + v.summary), tasks: JSON.stringify(a.run?.tasks),
     sources: a.evidence?.map((s) => [s.ref, !!s.found, !!s.read, !!s.cited]) });
   assert.equal(a.status, 'complete', a.error);
   return a;
@@ -32,9 +32,9 @@ try {
   }
   seed = false;
   {
-    const a = await ask('compare', '请先用 task.plan 公布计划，再用 history.search 搜索“花灯展台”，限定返回五条。用 history.read 分别读取青松、白桦两区原文，仅汇报青松区的核验号码并附它的 ref，不要列出其它结果。结束前更新计划。');
+    const a = await ask('compare', '请先用 task.manage 列出简短步骤，再用 history.search 搜索“花灯展台”，限定返回五条。用 history.read 分别读取青松、白桦两区原文，仅汇报青松区的核验号码并附它的 ref，不要列出其它结果。完成每一步后更新任务清单。');
     assert.match(a.content, /151/);
-    assert.ok(a.run.plans.length);
+    assert.ok(a.run.tasks?.length);
     assert.equal(a.evidence.filter((s) => s.found).length, 5);
     assert.equal(a.evidence.filter((s) => s.read).length, 2);
     assert.equal(a.evidence.filter((s) => s.cited).length, 1);
@@ -56,8 +56,8 @@ try {
     assert.equal(a.memoryChanges?.length ?? 0, choice === 'reject' ? 0 : 1);
   }
   let changed = false;
-  const extra = await ask('steer', '先用 task.plan 列出两步计划，再用中文写一个春游方案。', ({run}) => {
-    if (!changed && run.plans?.length) {
+  const extra = await ask('steer', '请先列出两步任务清单，再用中文写一个春游方案。', ({run}) => {
+    if (!changed && run.tasks?.length) {
       changed = true;
       db.control('steer', run.id, { type: 'supplement', text: '改变任务，取消春游方案。最后只输出“白桦 28”。' });
     }

@@ -47,3 +47,5 @@ const reply = await core.run(generateText, {
 结构化 `generateMessage` 的 user 消息可带 `images`，适配器将正文和最多 4 张本地 PNG 或 JPEG 数据 URL 依次编码为[视觉输入](https://api-docs.deepseek.com/zh-cn/guides/vision/)。不接受远程图片地址，普通 `generateText` 不接受图片。返回的 `promptTokens` 来自服务端本次输入统计，缺失时不估填。`totalTokens` 还包括输出。
 
 DeepSeek 结构化调用只认工具协议字段。适配器检查混入普通回答的 DSML 调用标记，包含跨流式片段的标记。遇到异常时中止并提示重试，不把正文解析为可执行操作。
+
+ModelError.code 提供可机器识别的协议、网络、超时、服务端、限流、认证或额度、空输出及截断等分类。单次适配器不重试，恢复由调用方在任务预算内选择。协议泄漏不传给正文，也不执行。

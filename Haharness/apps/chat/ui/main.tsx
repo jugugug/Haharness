@@ -1,12 +1,13 @@
 import { RunControls } from './execution.js';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Ellipsis, PanelLeft, SquarePen, Trash2, X } from 'lucide-react';
+import { Ellipsis, Moon, PanelLeft, SquarePen, Sun, Trash2, X } from 'lucide-react';
 import { Composer, Transcript } from './conversation.js';
+import { ContextInfo } from './context-info.js';
 import { MemoryNavigation, Settings } from './memory.js';
 import type { Reference } from '../src/desktop/protocol.js';
-import { Sidebar } from './sidebar.js';
-import { emptyDraft, payload, useDrafts, type Draft } from './drafts.js';
+import { Sidebar, useSidebar } from './sidebar.js';
+import { emptyDraft, payload, useDrafts, type Draft, type DraftMention } from './drafts.js';
 import { useChat } from './use-chat.js';
 import './style.css';
 import './workspace.css';
@@ -47,7 +48,7 @@ function App() {
   const { threads, current, select } = chat;
   const id = chat.active;
   const busy = current?.messages.at(-1)?.status === 'generating';
-  const [hidden, hide] = useState(() => localStorage.sidebarHidden === 'true');
+  const { visible, drawer, toggle, showSearch, dismiss } = useSidebar();
   const [dark, setDark] = useState(() => localStorage.dark === 'true');
   const { drafts, patch, attach, storageError } = useDrafts();
   const [extras, setExtras] = useState<Record<string, { run: string; text: string }>>({});
@@ -67,7 +68,7 @@ function App() {
   const [deleting, confirm] = useState(false);
   const target = threads.find((t) => t.id === editing);
   const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [settings, open] = useState<'记忆' | '个性化' | '通用'>();
   const draft = drafts[id] ?? emptyDraft;
@@ -78,16 +79,16 @@ function App() {
     current.messages[i + 1]?.detached ? [] : m.materials?.filter((p) => p.reusable) ?? []) ?? [];
   useEffect(() => { enableWeb(undefined); }, [id]);
 
-  const change = (text: string) => patch(id, (d) => ({ ...d, text }));
+  const change = (text: string, mentions: DraftMention[] = []) => patch(id, (d) => ({ ...d, text, mentions }));
   const choose = useCallback((next: string) => {
+    dismiss();
     select(next);
-    input.current?.focus();
-  }, [select]);
+    requestAnimationFrame(() => input.current?.focus());
+  }, [select, dismiss]);
 
-  useEffect(() => { localStorage.sidebarHidden = String(hidden); }, [hidden]);
-  useEffect(() => {
-    localStorage.dark = String(dark);
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
+    localStorage.dark = String(dark);
   }, [dark]);
   useEffect(() => {
     if (editing) {
@@ -95,15 +96,20 @@ function App() {
       dialog.current?.querySelector('input')?.select();
     }
   }, [editing]);
+  useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => {
-    input.current?.focus();
     function key(event: KeyboardEvent) {
-      if (document.querySelector('dialog[open]') || (!event.ctrlKey && !event.metaKey)) return;
+      if (document.querySelector('dialog[open]') || event.isComposing) return;
+      if (event.key === 'Escape' && drawer) {
+        dismiss();
+        return;
+      }
+      if (!event.ctrlKey && !event.metaKey) return;
       switch (event.key.toLowerCase()) {
-        case 'b': hide((previous) => !previous); break;
+        case 'b': toggle(); break;
         case 'n': choose(''); break;
         case 'k':
-          hide(false);
+          showSearch();
           requestAnimationFrame(() => search.current?.focus());
           break;
         default: return;
@@ -112,11 +118,12 @@ function App() {
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [choose]);
+  }, [choose, drawer, dismiss, toggle, showSearch]);
 
   async function deliver(destination: string, data: Draft, network: boolean) {
     patch(destination, () => emptyDraft);
-    const ok = await chat.run({ type: 'send', question: data.text.trim(), web: network, skipFiles: !!data.skipFiles,
+    const ok = await chat.run({ type: 'send', question: data.text.trim(),
+      mentions: (data.mentions ?? []).map(m=>({id:m.id, offset:m.offset-(data.text.length-data.text.trimStart().length)})), web: network, skipFiles: !!data.skipFiles,
       thinking: !!data.thinking, materials: payload(data).materials }, destination);
     if (!ok) patch(destination, (d) => d.text || d.parts.length ? d : data);
   }
@@ -164,30 +171,38 @@ function App() {
   }
 
   function visit(ref: Reference, match?: string) {
+    dismiss();
     open(undefined);
     select(ref.thread);
     requestAnimationFrame(() => {
       const item = document.getElementById(ref.message);
       if (!item) { chat.setNotice('此消息已移除。'); return; }
-      const content = item.querySelector<HTMLElement>('.markdown[hidden]');
-      if (content) item.querySelector<HTMLButtonElement>('.reading > button')?.click();
+      item.querySelector<HTMLButtonElement>('.fold-reply[aria-expanded=false]')?.click();
       requestAnimationFrame(() => reveal(item, match));
     });
   }
 
   return <MemoryNavigation.Provider value={{ threads, visit, open }}>
     {settings && <Settings initial={settings} close={() => open(undefined)} dark={dark} toggleTheme={() => setDark(!dark)}/>}
-    {!hidden && <Sidebar threads={threads} active={id} visit={visit} select={choose} edit={edit} settings={() => open('个性化')}
-      close={() => hide(true)} search={search} dark={dark} toggleTheme={() => setDark(!dark)}/>}
-    <main>
-      <header className="bar">
-        {hidden && <>
-          <button className="icon" title="显示侧栏 (Ctrl+B)" onClick={() => hide(false)}><PanelLeft/></button>
-          <button className="icon" title="新对话 (Ctrl+N)" onClick={() => choose('')}><SquarePen/></button>
-        </>}
-        <span className="title">{current?.title ?? '新对话'}</span>
-        {current && !busy && <button className="icon" title="对话选项" onClick={() => edit(id)}><Ellipsis/></button>}
-      </header>
+    <header className="bar">
+      <div className="identity">
+        <span className="brand">Haharness</span>
+        <button className="icon" aria-expanded={visible} aria-controls={visible ? 'sidebar' : undefined}
+          title={visible ? '隐藏侧栏 (Ctrl+B)' : '显示侧栏 (Ctrl+B)'} onClick={toggle}><PanelLeft/></button>
+      </div>
+      <div className="quick-new">
+        {!visible && <button className="icon" title="新对话 (Ctrl+N)" onClick={() => choose('')}><SquarePen/></button>}
+      </div>
+      <span className="title">{current?.title ?? '新对话'}</span>
+      {current && !busy && <button className="icon" title="对话选项" onClick={() => edit(id)}><Ellipsis/></button>}
+      <button className="icon theme" title={dark ? '浅色外观' : '深色外观'} onClick={() => setDark(!dark)}>
+        {dark ? <Sun/> : <Moon/>}
+      </button>
+    </header>
+    {drawer && <button className="drawer-scrim" aria-label="收起导航" onClick={dismiss}/>}
+    {visible && <Sidebar threads={threads} active={id} visit={visit} select={choose} edit={edit}
+      settings={() => { dismiss(); open('个性化'); }} search={search}/>}
+    <main inert={drawer}>
       {storageError && <div className="notice">本地存储空间不足，草稿仅保留到本次退出。</div>}
       {chat.notice && <div className="notice" role="alert">{chat.notice}
         <button className="icon" onClick={() => chat.setNotice('')} title="关闭"><X/></button>
@@ -214,12 +229,12 @@ function App() {
             <div className="run-buttons">
               <button onClick={() => editExtra()}>放弃补充</button>
               <button disabled={!!queue[id]} className="accept" onClick={() => {
-                change([draft.text, extra.text].filter(Boolean).join('\n')); editExtra();
+                change([draft.text, extra.text].filter(Boolean).join('\n'),draft.mentions); editExtra();
                 input.current?.focus();
               }}>加入草稿</button>
             </div>
           </div><small className="unsent-extra">{extra.text}</small></div>}
-        <Composer shared={shared.length} options={(options) => patch(id, (d) => ({ ...d, ...options }))} input={input} empty={!current} draft={draft} change={change}
+        <Composer key={'composer-'+id} shared={shared.length} options={(options) => patch(id, (d) => ({ ...d, ...options }))} input={input} empty={!current} draft={draft} change={change}
           think={() => patch(id, (d) => ({ ...d, thinking: !d.thinking }))}
           last={current?.messages.at(-2)?.content ?? ''} queued={!!queue[id]} withdraw={() => withdraw(id)}
           enqueue={() => setQueue((all) => ({ ...all, [id]: current!.messages.at(-1)!.id }))}
@@ -237,7 +252,8 @@ function App() {
           remove={(key) => patch(id, (d) => ({ ...d, parts: d.parts.filter((p) => p.key !== key) }))}
           web={web} toggleWeb={() => enableWeb(web ? undefined : id)}
           generating={busy} ready={chat.ready} submit={submit}/>
-        {current && <footer>AI 生成的内容可能有误，请核实重要信息。</footer>}
+        {current && <ContextInfo key={current.messages.at(-1)?.id} thread={current}
+          jump={(message) => visit({ thread: id, message })}/>}
       </section>
     </main>
     <dialog ref={dialog} onClose={() => { edit(''); confirm(false); exported(''); }}>

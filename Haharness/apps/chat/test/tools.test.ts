@@ -54,7 +54,7 @@ test('跨多步检索记忆、历史、网页并阅读，保留来源和一条�
   assert.ok(!requests.at(-1)!.some((s) => s.startsWith('web.')));
   db.change(db.notebook().revision, { type: 'options', key: 'history', value: false });
   await ask('c', '普通问题');
-  assert.deepEqual(requests.at(-1), ['memory.search', 'memory.read', 'memory.save', 'memory.update', 'memory.forget', 'recall.search', 'recall.read', 'task.plan']);
+  assert.deepEqual(requests.at(-1), ['memory.search', 'memory.read', 'memory.save', 'memory.update', 'memory.forget', 'recall.search', 'recall.read', 'task.manage', 'tools.request']);
 });
 
 test('无本轮来源的链接和伪造的记忆引用不会触发读取，动态关闭设置阻止旧权限继续工作', async (t) => {
@@ -94,18 +94,19 @@ test('任务补充中止旧批次的后续写入，新模型请求包含最新�
   core.register(generateMessage, ({ messages, tools }) => {
     requests++;
     if (requests === 1) return { text: '', model: 'test', toolCalls: [
-      { name: 'task.plan', id: 'a', arguments: JSON.stringify({ steps: '核对|保存', completed: 0 }) },
+      { name: 'task.manage', id: 'a', arguments: JSON.stringify({ action: 'create', title: '记录称呼', steps: '核对|保存' }) },
       { name: 'memory.save', id: 'b', arguments: JSON.stringify({ text: '叫我青禾', category: 'nickname' }) },
     ] };
     assert.match(messages[1]!.content, /不要保存/);
     assert.match(messages.at(-1)!.content, /要求已变化/);
+    assert.match(messages.at(-2)!.content, /旧清单回执已过期/);
     assert.ok(!tools.some((d) => d.id === 'memory.save' || d.id.startsWith('web.')));
     return { text: '不保存', model: 'test' };
   });
   let changed = false;
   const result = await db.ask('a', { type: 'send', question: '请记住叫我青禾' }, (thread) => {
     const run = thread.messages.at(-1)!.run!;
-    if (!changed && run.plans?.length) {
+    if (!changed && run.tasks?.length) {
       changed = true;
       db.control('a', run.id, { type: 'supplement', text: '不要保存，仅在这里叫我青禾' });
     }
@@ -237,7 +238,7 @@ test('上轮有效计划可衔接，任务修订后旧计划不再作为有效�
   core.register(generateMessage, ({ messages }) => {
     prompt = messages.at(-1)!.content;
     if (prompt.endsWith('先计划')) return { model:'test', text:'', toolCalls:[
-      { id:'p', name:'task.plan', arguments:'{"steps":"查资料|写结论","completed":1}' }] };
+      { id:'p', name:'task.manage', arguments:JSON.stringify({ action:'create', title:'核对任务', steps:'查资料|写结论', start:'1' }) }] };
     return { model:'test', text:'已接收' };
   });
   for (const revise of [false,true]) {
@@ -245,13 +246,13 @@ test('上轮有效计划可衔接，任务修订后旧计划不再作为有效�
     let changed = false;
     await db.ask(id, { type:'send',question:'先计划' }, (thread) => {
       const run = thread.messages.at(-1)!.run!;
-      if (run.plans?.length && revise && !changed) {
+      if (run.tasks?.length && revise && !changed) {
         changed = true;
         db.control(id, run.id, { type:'supplement', text:'取消原计划' });
       }
     }, () => {});
     const next = await db.ask(id, { type:'send', question:'目前进展' }, () => {}, () => {});
-    assert.equal(prompt.includes('上轮模型报告的计划'), !revise);
+    assert.equal(prompt.includes('上轮任务清单仅供衔接'), !revise);
     assert.equal(!!next.thread.messages.at(-1)!.context?.plan, !revise);
   }
 });

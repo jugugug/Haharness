@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { FileText, Paperclip, Quote, X } from 'lucide-react';
-import type { Material, Segment } from '../src/desktop/protocol.js';
+import { useEffect, useState } from 'react';
+import { FileText, Quote, X } from 'lucide-react';
+import type { Material, Segment, Choice, Mention } from '../src/desktop/protocol.js';
 
 export interface Part extends Material {
   key: string;
@@ -8,7 +8,9 @@ export interface Part extends Material {
   segments?: Segment[];
   selected?: number[];
 }
+export type DraftMention = Mention & { choice: Choice };
 export interface Draft {
+  mentions?: DraftMention[];
   once?: boolean;
   skipFiles?: boolean;
   text: string;
@@ -21,7 +23,11 @@ const storageKey = 'haharness.drafts.v1';
 
 export function useDrafts() {
   const [drafts, set] = useState<Record<string, Draft>>(() => {
-    try { return JSON.parse(localStorage.getItem(storageKey) ?? '{}'); }
+    try {
+      const saved: Record<string,Draft> = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
+      for (const draft of Object.values(saved)) delete draft.mentions;
+      return saved;
+    }
     catch { return {}; }
   });
   const [storageError, failed] = useState(false);
@@ -90,19 +96,6 @@ export function payload(draft: Draft) {
   const issue = draft.parts.some((p, i) => p.segments && !selected[i]!.length) ? '请勾选片段或移除空文件。' :
     size > 12000 || images > 4 || materials.length > 16 ? '请减少勾选范围。最多 16 个片段、12,000 字和 4 张图。' : '';
   return { materials, selected, size, images, issue };
-}
-
-export function AttachButton({ add, disabled }: { add: (files: File[]) => void; disabled: boolean }) {
-  const picker = useRef<HTMLInputElement>(null);
-  return <>
-    <input type="file" hidden multiple ref={picker} onChange={(e) => {
-      add(Array.from(e.target.files ?? []));
-      e.target.value = '';
-    }}/>
-    <button className="icon attach" title="添加文件或图片" disabled={disabled} onClick={() => picker.current?.click()}>
-      <Paperclip/>
-    </button>
-  </>;
 }
 
 export type SelectParts = (key: string, indices: number[] | undefined) => void;

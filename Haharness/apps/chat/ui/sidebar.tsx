@@ -1,23 +1,49 @@
-import { useEffect, useRef, useState } from 'react';
-import { Archive, Pin, Clock3, Ellipsis, Moon, PanelLeft, Search, Settings, SquarePen, Sun, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Archive, Pin, Clock3, Ellipsis, Search, Settings, SquarePen, X } from 'lucide-react';
 import type { Thread, Reference } from '../src/desktop/protocol.js';
 
 const minWidth = 208;
 const maxWidth = () => Math.min(420, window.innerWidth - 420);
 const clamp = (size: number) => Math.max(minWidth, Math.min(maxWidth(), size));
 
-export function Sidebar({ threads, active, select, visit, edit, close, search, dark, toggleTheme, settings }: {
+const compactLayout = window.matchMedia('(max-width: 760px)');
+
+// 窄窗临时展开的导航不覆盖桌面的收放偏好。
+export function useSidebar() {
+  const [hidden, hide] = useState(() => localStorage.sidebarHidden === 'true');
+  const [compact, setCompact] = useState(compactLayout.matches);
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => { localStorage.sidebarHidden = String(hidden); }, [hidden]);
+  useEffect(() => {
+    const adjust = () => {
+      setCompact(compactLayout.matches);
+      setDrawer(false);
+    };
+    compactLayout.addEventListener('change', adjust);
+    return () => compactLayout.removeEventListener('change', adjust);
+  }, []);
+  const toggle = useCallback(() => compact ? setDrawer((v) => !v) : hide((v) => !v), [compact]);
+  const showSearch = useCallback(() => compact ? setDrawer(true) : hide(false), [compact]);
+  const dismiss = useCallback(() => setDrawer(false), []);
+  return { visible: compact ? drawer : !hidden, drawer, toggle, showSearch, dismiss };
+}
+
+function preferredWidth() {
+  return clamp(Number(localStorage.sidebarWidth) || Math.round(Math.min(274, Math.max(226, window.innerWidth * .19))));
+}
+
+export function Sidebar({ threads, active, select, visit, edit, search, settings }: {
   visit: (ref: Reference, match?: string) => void;
   settings: () => void;
   threads: Thread[]; active: string; select: (id: string) => void;
-  edit: (id: string) => void; close: () => void; dark: boolean; toggleTheme: () => void;
+  edit: (id: string) => void;
   search: React.RefObject<HTMLInputElement | null>;
 }) {
-  const [width, resize] = useState(() => clamp(Number(localStorage.sidebarWidth) || 260));
+  const [width, resize] = useState(preferredWidth);
   const [query, setQuery] = useState('');
   const dragging = useRef(false);
   useEffect(() => {
-    const adjust = () => resize((value) => clamp(value));
+    const adjust = () => resize(preferredWidth());
     window.addEventListener('resize', adjust);
     return () => window.removeEventListener('resize', adjust);
   }, []);
@@ -40,11 +66,7 @@ export function Sidebar({ threads, active, select, visit, edit, close, search, d
     });
   }) : [];
 
-  return <aside style={{ width }}>
-    <div className="bar side-top">
-      <div className="brand">Haharness</div>
-      <button className="icon" title="隐藏侧栏 (Ctrl+B)" onClick={close}><PanelLeft/></button>
-    </div>
+  return <aside id="sidebar" style={{ width }}>
     <div className="nav">
       <button className="nav-row" onClick={() => { setQuery(''); showArchive(false); chooseGroup(''); select(''); }}>
         <SquarePen/>新对话<kbd>Ctrl N</kbd>
@@ -52,7 +74,12 @@ export function Sidebar({ threads, active, select, visit, edit, close, search, d
       <label className="nav-row search">
         <Search/><input placeholder="搜索对话" aria-label="搜索对话" ref={search} value={query}
           onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Escape') setQuery(''); }}/>
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && query && !event.nativeEvent.isComposing) {
+              setQuery('');
+              event.stopPropagation();
+            }
+          }}/>
         {query ? <button className="icon" title="清空搜索" onClick={() => setQuery('')}><X/></button> : <kbd>Ctrl K</kbd>}
       </label>
     </div>
@@ -84,12 +111,7 @@ export function Sidebar({ threads, active, select, visit, edit, close, search, d
         {needle ? <Search/> : <Clock3/>}{needle ? '没有匹配的对话' : '暂无历史对话'}
       </div>}
     </div>
-    <div className="side-options">
-      <button className="nav-row" onClick={settings}><Settings/>设置</button>
-      <button className="icon" title={dark ? '浅色外观' : '深色外观'} onClick={toggleTheme}>
-        {dark ? <Sun/> : <Moon/>}
-      </button>
-    </div>
+    <button className="nav-row side-options" onClick={settings}><Settings/>设置</button>
     <div className="resize" role="separator" aria-orientation="vertical" tabIndex={0} aria-label="调整侧栏宽度"
       aria-valuenow={width} aria-valuemin={minWidth} aria-valuemax={Math.max(minWidth, maxWidth())}
       onPointerDown={(e) => { dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); }}

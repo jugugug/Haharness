@@ -5,7 +5,7 @@ import remarkMath from 'remark-math';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
-import { Check, Copy, ChevronDown, ChevronUp, ExternalLink, ListTree } from 'lucide-react';
+import { Check, Copy, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, ExternalLink } from 'lucide-react';
 import { publicUrl } from '../src/desktop/protocol.js';
 
 export function Link({ url, children }: { url: string; children: React.ReactNode }) {
@@ -49,33 +49,49 @@ const components: Components = {
   },
 };
 
-// 保持组件身份，流式追加时保留代码折叠和横向滚动位置。
-export const Answer = memo(function Answer({ text, live }: { text: string; live: boolean }) {
+// 折叠和目录共用同一份正文，保留代码块状态和横向滚动位置。
+const Body = memo(function Body({ text }: { text: string }) {
+  return <Markdown remarkPlugins={[remarkGfm, remarkMath]}
+    rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 15 }], rehypeHighlight]}
+    skipHtml components={components}>{text}</Markdown>;
+});
+
+const headings = 'h1,h2,h3,h4,h5,h6';
+
+export type Locate = (target: () => Element | null | undefined) => void;
+
+export function useAnswer(text: string, live: boolean, locate: Locate) {
   const deferred = useDeferredValue(text);
   const container = useRef<HTMLDivElement>(null);
   const [collapsed, fold] = useState(false);
-  const [sections, set] = useState<string[]>([]);
+  const [sections, setSections] = useState<string[]>([]);
   useEffect(() => {
-    if (live) { fold(false); set([]); return; }
-    const nodes = container.current?.querySelectorAll('h1,h2,h3,h4,h5,h6') ?? [];
-    set(Array.from(nodes, (node) => node.textContent ?? ''));
+    if (live) { fold(false); return; }
+    const nodes = container.current?.querySelectorAll(headings) ?? [];
+    setSections(Array.from(nodes, (node) => node.textContent ?? ''));
   }, [live, text]);
-  return <>
-    {!live && (sections.length > 1 || text.length > 1000) && <div className="reading">
-      {sections.length > 1 && <details>
-        <summary><ListTree/> 目录 · {sections.length}</summary>
-        {sections.map((title, i) => <button key={i} onClick={(e) => {
-          e.currentTarget.closest('details')!.open = false;
-          fold(false);
-          requestAnimationFrame(() => container.current?.querySelectorAll('h1,h2,h3,h4,h5,h6')[i]?.scrollIntoView({ block: 'start' }));
-        }}>{title}</button>)}
-      </details>}
-      <button onClick={() => fold(!collapsed)}>{collapsed ? '展开回答' : '收起回答'}</button>
-    </div>}
-    <div ref={container} className="markdown" hidden={collapsed} dir="auto">
-      <Markdown remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 500, maxSize: 15 }], rehypeHighlight]}
-        skipHtml components={components}>{live ? deferred : text}</Markdown>
+
+  const label = collapsed ? '展开回答' : '收起回答';
+  const toggle = !live && (sections.length > 1 || text.length > 1000) &&
+    <button className="icon fold-reply" title={label} aria-label={label} aria-expanded={!collapsed}
+      onClick={() => {
+        fold(!collapsed);
+        if (collapsed) locate(() => container.current);
+      }}>
+      {collapsed ? <ChevronsUpDown/> : <ChevronsDownUp/>}
+    </button>;
+  const content = <>
+    {!live && sections.length > 1 && <details className="reading">
+      <summary>目录</summary>
+      {sections.map((title, i) => <button key={i} onClick={(e) => {
+        e.currentTarget.closest('details')!.open = false;
+        fold(false);
+        locate(() => container.current?.querySelectorAll(headings)[i]);
+      }}>{title}</button>)}
+    </details>}
+    <div ref={container} className="markdown" hidden={!live && collapsed} dir="auto">
+      <Body text={live ? deferred : text}/>
     </div>
   </>;
-});
+  return { content, toggle };
+}

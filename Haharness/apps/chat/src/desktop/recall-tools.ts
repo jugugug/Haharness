@@ -1,5 +1,5 @@
 import { rankRecords } from '@haharness/memory';
-import { defineTool, ToolError, toolset } from '@haharness/tools';
+import { defineTool, ToolError, toolset } from '@haharness/ability';
 import { categories, type Message, type NotebookState } from './protocol.js';
 import { pageFields } from './memory-tools.js';
 import type { historyCandidates } from './recall.js';
@@ -39,7 +39,22 @@ export function recallTools(thread: string, earlier: [Message, Message][],
   const source = ({ kind, id, scope, updated }: Entry) => ({ kind, id, scope, updated });
   const area = (e: Entry) => e.kind === 'note' ? 'memory' : e.scope === thread ? 'current' : 'history';
   const issued = new Map<string, { scope: string; updated: number; text: string }>();
-  return toolset(
+  // 检查点只保留引用。按当前授权和版本重建短摘录，不信任旧响应。
+  function restore(evidence: NonNullable<Message['evidence']>) {
+    const current = new Map(rows('all').map(row => [key(row), row]));
+    const excerpts: { ref: string; excerpt: string }[] = [];
+    for (const item of evidence) {
+      if (item.kind === 'web') continue;
+      const row = current.get((item.kind === 'note' ? 'note:' : 'turn:') + item.id);
+      if (!row || row.updated !== item.updated) throw new ToolError('原来源已变化，请重新检索');
+      const ref = issue(key(row));
+      issued.set(ref, { scope: area(row), updated: row.updated, text: row.text });
+      excerpts.push({ ref, excerpt: row.text.slice(0, 120) });
+      delete item.cited;
+    }
+    return excerpts.slice(-40);
+  }
+  const tools = toolset(
     defineTool({
       id: 'recall.search', title: '查找记忆与对话', effects,
       description: '找以前的内容、作品、决定或不确定存在哪里的记忆，优先用此工具。默认合并已授权来源。可省略关键词按时间列举，原文用 recall.read。',
@@ -57,7 +72,7 @@ export function recallTools(thread: string, earlier: [Message, Message][],
             length: e.text.length, date: new Date(e.updated).toISOString() };
         });
         return { data: { items, nextOffset: offset + items.length < hits.length ? offset + items.length : null },
-          summary: '找到 ' + items.length + ' 条候选', sources: page.map(source) };
+          summary: '找到 ' + items.length + ' 条候选' + (offset ? ' · 从第 ' + (offset + 1) + ' 条起' : ''), sources: page.map(source) };
       },
     }),
     defineTool({
@@ -76,4 +91,5 @@ export function recallTools(thread: string, earlier: [Message, Message][],
       },
     }),
   );
+  return { tools, restore };
 }

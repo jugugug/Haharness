@@ -3,6 +3,8 @@ import type { Desktop, Thread } from './protocol.js';
 
 const { contextBridge, ipcRenderer } = electron;
 const desktop: Desktop = {
+  choices: query => ipcRenderer.invoke('chat:choices', query),
+  diagnostic: (run) => ipcRenderer.invoke('chat:diagnostic', run),
   copyText: (value) => ipcRenderer.invoke('chat:copy', value),
   notebook: () => ipcRenderer.invoke('chat:notebook'),
   change: (revision, mutation) => ipcRenderer.invoke('chat:change', revision, mutation),

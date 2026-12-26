@@ -29,7 +29,7 @@ export async function checkWorkspace(page, app, profile) {
   await tool('深度思考').click();
   assert.equal(await tool('联网').getAttribute('aria-pressed'), 'false');
   await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
-  assert.equal(await input.inputValue(), '给我一份阅读示例');
+  assert.equal(await input.textContent(), '给我一份阅读示例');
   await page.screenshot({ path: 'build/desktop-draft.png', scale: 'css' });
 
   const rich = [
@@ -49,6 +49,7 @@ export async function checkWorkspace(page, app, profile) {
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();
   await page.locator('.reading').waitFor();
+  assert.match(await page.locator('.markdown h2').first().evaluate((el) => getComputedStyle(el).fontFamily), /Noto Serif SC/);
   assert.equal(await page.locator('.markdown .safe-link').count(), 1);
   assert.equal(await page.locator('.markdown table').count(), 1);
   assert.doesNotMatch(await page.locator('article').innerText(), /private-marker/);
@@ -89,13 +90,34 @@ export async function checkWorkspace(page, app, profile) {
     }
     console.log('Clipboard bridge OK. Native clipboard:', native);
   } finally { await app.evaluate(() => globalThis.restoreCopy()); }
-  await page.getByText('收起回答', { exact: true }).click();
+  const actions = page.locator('.reply-actions');
+  const fold = actions.getByTitle('收起回答');
+  const toc = page.locator('.reading');
+  assert.equal(await fold.innerText(), '');
+  assert.ok(await actions.locator('.icon svg').evaluateAll((icons) =>
+    icons.length === 3 && icons.every((icon) => icon.getBoundingClientRect().width <= 13)));
+  assert.ok(await toc.locator('summary').evaluate((e) => {
+    const style = getComputedStyle(e);
+    return e.textContent === '目录' && style.fontFamily.includes('Noto Serif SC') &&
+      style.backgroundColor === 'rgba(0, 0, 0, 0)' && !e.querySelector('svg');
+  }));
+  assert.equal(await page.locator('.reply .context-info, .reply .usage').count(), 0);
+  assert.doesNotMatch(await page.locator('main').innerText(), /AI 生成的内容可能有误/);
+  await fold.click();
   assert.ok(await page.locator('.markdown').isHidden());
-  await page.getByText('展开回答', { exact: true }).click();
+  await actions.getByTitle('展开回答').click();
+  await page.locator('.markdown:visible').waitFor();
   await page.screenshot({ path: 'build/desktop-reading.png', scale: 'css' });
-  await page.locator('.reading summary').click();
-  await page.locator('.reading details button').last().click();
-  assert.ok(!await page.locator('.reading details').evaluate((e) => e.open));
+  await fold.click();
+  await toc.locator('summary').click();
+  await toc.getByRole('button', { name: '验证清单' }).click();
+  assert.ok(!await toc.evaluate((e) => e.open));
+  await page.locator('.markdown:visible').waitFor();
+  await fold.click();
+  await page.getByLabel('搜索对话').fill('验证清单');
+  await page.locator('.hit').click();
+  await page.locator('.markdown:visible').waitFor();
+  await page.waitForFunction(() => CSS.highlights.get('search-hit')?.size);
   await page.locator('.markdown h2').first().evaluate((node) => {
     const r = document.createRange();
     r.selectNodeContents(node);
@@ -106,7 +128,7 @@ export async function checkWorkspace(page, app, profile) {
   await tool('引用选中内容').click();
   await page.getByTitle('移除 引用回答').waitFor();
   await input.press('ArrowUp');
-  assert.equal(await input.inputValue(), '给我一份阅读示例');
+  assert.equal(await input.textContent(), '给我一份阅读示例');
   await input.fill('解释一下');
   await input.press('Enter');
   await page.locator('article').nth(1).locator('.markdown strong').waitFor();
@@ -115,7 +137,7 @@ export async function checkWorkspace(page, app, profile) {
   await input.fill('排队的问题');
   await page.getByTitle('本轮成功后自动发送').click();
   await tool('撤回到草稿').click();
-  assert.equal(await input.inputValue(), '排队的问题');
+  assert.equal(await input.textContent(), '排队的问题');
   await page.getByTitle('本轮成功后自动发送').click();
   await app.evaluate(() => globalThis.finish());
   await page.locator('article').nth(2).locator('.markdown strong').waitFor();
@@ -140,12 +162,12 @@ export async function checkWorkspace(page, app, profile) {
   await tool('保存').click();
   await page.keyboard.press('Control+n');
   await page.locator('h1.intro').waitFor();
-  assert.equal(await input.inputValue(), '');
+  assert.equal(await input.textContent(), '');
   await page.getByLabel('搜索对话').fill('验证清单');
   await page.locator('.hit').click();
   await page.locator('.reply.highlight').waitFor();
   assert.ok(await page.evaluate(() => CSS.highlights.get('search-hit')?.size));
-  assert.equal(await input.inputValue(), '保留的草稿');
+  assert.equal(await input.textContent(), '保留的草稿');
   await page.getByTitle('查看归档').click();
   await page.getByTitle('阅读笔记').waitFor();
   await page.screenshot({ path: 'build/desktop-archive.png', scale: 'css' });
@@ -192,7 +214,18 @@ export async function checkDocuments(page, app) {
   await page.locator('article').last().getByTitle('复制回复').waitFor();
   await page.getByText('已重新附带').waitFor();
   await page.screenshot({ path: 'build/desktop-reuse.png', scale: 'css' });
-  await page.locator('.context-info summary').first().click();
+  const usage = page.getByTitle('查看上下文用量');
+  assert.equal(await usage.count(), 1);
+  assert.match(await usage.innerText(), /上下文 · 预计 .+ \/ .+/);
+  assert.ok(await usage.evaluate((el) => el.getBoundingClientRect().top >= document.querySelector('.composer').getBoundingClientRect().bottom));
+  await usage.click();
+  const rounds = page.getByLabel('查看轮次');
+  await rounds.waitFor();
+  assert.match(await rounds.locator('option:checked').innerText(), /第 2 轮/);
+  await rounds.selectOption({ index: 0 });
+  assert.match(await rounds.locator('option:checked').innerText(), /第 1 轮/);
+  await page.keyboard.press('Escape');
+  await page.locator('#context-report').waitFor({ state: 'hidden' });
   await page.locator('.source-links button').last().click();
   await page.locator('.reference[open] img').waitFor();
   await page.locator('.reference[open]').evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
@@ -222,12 +255,13 @@ export async function checkDocuments(page, app) {
     await app.evaluate(() => globalThis.finish());
     await last.getByTitle('复制回复').waitFor();
   }
-  const summary = page.locator('.context-info').last();
-  await summary.locator('summary').click();
+  const summary = page.locator('#context-report');
+  await usage.click();
   await summary.getByText(/原话摘录.*只做本地版/).waitFor();
   await summary.scrollIntoViewIfNeeded();
   await page.screenshot({ path: 'build/desktop-context.png', scale: 'css' });
   await summary.getByText(/原话摘录.*只做本地版/).click();
+  await summary.waitFor({ state: 'hidden' });
   assert.ok(await page.locator('article').first().evaluate((el) => el.getBoundingClientRect().bottom > 0));
   await page.locator('.question').first().evaluate((node) => {
     const range = document.createRange();
@@ -252,7 +286,7 @@ export async function checkDocuments(page, app) {
   await input.fill('新草稿');
   await app.evaluate(() => globalThis.finish());
   await page.getByText('加入草稿').click();
-  assert.equal(await input.inputValue(), '新草稿\n后续加一个结论');
+  assert.equal(await input.textContent(), '新草稿\n后续加一个结论');
 
   await page.keyboard.press('Control+n');
   await page.locator('h1').waitFor();

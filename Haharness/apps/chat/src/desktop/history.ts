@@ -16,6 +16,10 @@ function header(thread: Thread): Change {
 
 function record(scope: string, item: Message, rollback?: Message): Change {
   const { id, content, updated, created, ...metadata } = item;
+  if (metadata.run) {
+    metadata.run = { ...metadata.run };
+    delete metadata.run.trace;
+  }
   return { put: { scope, id, text: content, kind: 'message', source: 'desktop',
     metadata: { ...metadata, created, rollback } }, at: updated };
 }
@@ -36,6 +40,8 @@ export class History {
       this.store = sqliteMemory(this.db, 'chat');
       this.notebook = new Notebook(sqliteMemory(this.db, 'personal'), this.store);
       this.db.exec('BEGIN IMMEDIATE');
+      this.db.exec('CREATE TABLE IF NOT EXISTS run_trace (id TEXT PRIMARY KEY, scope TEXT, started INTEGER, payload TEXT)');
+      this.prune();
       this.migrate();
       for (const row of this.store.query({ kind: 'message' })) {
         const item = decode(row);
@@ -102,7 +108,34 @@ export class History {
       ...changed.map((item) => record(scope, item, item.role === 'assistant' ? rollback : undefined))]);
   }
 
+  // 诊断独立于会话内容。重试保留旧 runId，单条最多 32 KiB，最多 300 条。
+  private prune() {
+    this.db.prepare('DELETE FROM run_trace WHERE started < ? OR id IN (SELECT id FROM run_trace ORDER BY started DESC LIMIT -1 OFFSET 300)')
+      .run(Date.now() - 14 * 86400000);
+  }
+
+  diagnostic(id: string) {
+    const row = this.db.prepare('SELECT payload FROM run_trace WHERE id=? AND started>=?').get(id, Date.now()-14*86400000);
+    return row && String(row.payload);
+  }
+
+  archive(scope: string, item: Message) {
+    const p = item.run;
+    if (!p) return;
+    const trace = p.trace?.slice(-64) ?? [];
+    let payload = '';
+    do {
+      payload = JSON.stringify({ id: p.id, step: p.step, elapsed: p.elapsed, phase: p.phase, failure: p.failure, rounds: p.rounds, research: p.research, excess: p.excess, trace });
+      if (Buffer.byteLength(payload) <= 32768) break;
+      trace.shift();
+    } while (trace.length);
+    if (Buffer.byteLength(payload) > 32768) return;
+    this.db.prepare('INSERT OR REPLACE INTO run_trace VALUES (?,?,?,?)').run(p.id, scope, p.started, payload);
+    this.prune();
+  }
+
   remove(scope: string) {
+    this.db.prepare('DELETE FROM run_trace WHERE scope=?').run(scope);
     this.store.change(this.store.query({ scope }).map(({ id }) => ({ remove: { scope, id } })));
   }
 

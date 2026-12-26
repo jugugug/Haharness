@@ -1,4 +1,4 @@
-import type { Intervention, Message, Note, Progress } from './protocol.js';
+import type { Choice, Intervention, Message, Note, Progress } from './protocol.js';
 
 // 每次运行都有独立标识。同一回答被重试时，旧窗口事件和旧授权不得落到新任务上。
 export class Execution {
@@ -25,7 +25,16 @@ export class Execution {
   state = (phase: Progress['phase']) => {
     this.progress.phase = phase;
   };
-  request = (step: number) => {
+  request = (step: number, budget: import('@haharness/loop').RevisionBudget) => {
+    const rounds = this.progress.rounds ??= [];
+    const current = rounds.at(-1);
+    if (current?.revision === budget.revision) Object.assign(current, budget);
+    else {
+      const started = Date.now();
+      if (current) current.ended = started;
+      rounds.push({ ...budget, applied: this.revision(), startAction: this.answer.actions?.length ?? 0,
+        firstStep: step, started, knownTokens: 0 });
+    }
     this.progress.applied = this.revision();
     this.progress.step = step;
     this.publish();
@@ -33,15 +42,23 @@ export class Execution {
 
   confirm = (note: Note, signal: AbortSignal) => {
     if (this.refused || signal.aborted) return Promise.resolve(false);
-    const ticket = crypto.randomUUID();
-    this.progress.approval = { ticket, note: note.id, updated: note.updated };
+    return this.ask({ ticket: crypto.randomUUID(), note: note.id, updated: note.updated }, signal);
+  };
+
+  requestTools(choice: Choice, reason: string, signal: AbortSignal) {
+    if (signal.aborted) return Promise.resolve(false);
+    return this.ask({ ticket: crypto.randomUUID(), choice, reason }, signal);
+  }
+
+  private ask(approval: NonNullable<Progress['approval']>, signal: AbortSignal) {
+    this.progress.approval = approval;
     return new Promise<boolean>((resolve) => {
       const abort = () => finish(false);
       const finish = (yes: boolean) => {
         signal.removeEventListener('abort', abort);
         this.decide = undefined;
         delete this.progress.approval;
-        if (!yes) this.refused = true;
+        if (!yes && 'note' in approval) this.refused = true;
         resolve(yes);
       };
       this.decide = finish;
@@ -54,6 +71,8 @@ export class Execution {
     const state = this.progress;
     if (state.id !== id || !['thinking', 'calling_tool', 'waiting_approval'].includes(state.phase))
       throw new Error('任务已变化');
+    (this.progress.trace ??= []).push({ kind: 'control', action: action.type, revision: state.rounds?.at(-1)?.revision ?? 0, step: this.progress.step });
+    if (this.progress.trace.length > 64) this.progress.trace.shift();
     switch (action.type) {
       case 'pause':
         if (!this.waiting) {
@@ -69,8 +88,9 @@ export class Execution {
         if (!text || text.length > 2000 || this.revision() >= 8) throw new Error('补充内容超限');
         (this.answer.additions ??= []).push(text);
         this.supplement();
-        this.inference.abort();
+        const old = this.inference;
         this.inference = new AbortController();
+        old.abort();
         this.decide?.(false);
         break;
       }
@@ -92,6 +112,8 @@ export class Execution {
   finish() {
     this.decide?.(false);
     this.release();
+    const last = this.progress.rounds?.at(-1);
+    if (last) last.ended = Date.now();
     this.progress.elapsed = Date.now() - this.progress.started;
   }
 }

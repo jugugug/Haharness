@@ -29,14 +29,14 @@ function readReply(data: unknown, calls = new Calls(new Map()), capture?: (part:
     return { ...complete(content ?? '', data.model, data.usage), toolCalls };
   }
   if (role !== 'assistant' || typeof content !== 'string' || !content.trim()) {
-    throw new ModelError('DeepSeek 未返回完整的文本回复。');
+    throw new ModelError('DeepSeek 未返回完整的文本回复。', 'MODEL_EMPTY');
   }
   return complete(content, data.model, data.usage);
 }
 
 const marker = '<｜｜DSML';
 function guardProtocol(text: string) {
-  if (text.includes(marker)) throw new ModelError('模型没有正确发出工具调用，已停止。请重试或缩小范围。');
+  if (text.includes(marker)) throw new ModelError('模型没有正确发出工具调用，已停止。请重试或缩小范围。', 'MODEL_PROTOCOL_INVALID');
 }
 
 function complete(text: string, model: string, usage: unknown): GeneratedText {
@@ -90,13 +90,13 @@ async function streamReply(response: Response, emit: (text: string) => void, cal
       held = last >= 0 && marker.startsWith(next.slice(last)) ? next.slice(last) : '';
       if (next.length > held.length) emit(next.slice(0, next.length - held.length));
     }
-    if (choice.finish_reason === 'length') throw new OutputLimitError('回复超出长度限制。');
+    if (choice.finish_reason === 'length') throw new OutputLimitError('回复超出长度限制。', 'MODEL_TRUNCATED');
     if (choice.finish_reason != null) {
       if (choice.finish_reason !== 'stop' && choice.finish_reason !== 'tool_calls') throw new ModelError('回复异常中断。');
       stopped = choice.finish_reason;
     }
   }
-  throw new ModelError('流式回复不完整，请重新发送。');
+  throw new ModelError('流式回复不完整，请重新发送。', stopped === 'stop' ? 'MODEL_EMPTY' : 'MODEL_NETWORK');
 }
 
 function httpError(status: number): ModelError {
@@ -105,7 +105,8 @@ function httpError(status: number): ModelError {
     402: 'API 账户余额不足，请在 DeepSeek 开放平台检查余额。',
     429: '请求频率超过限制，请稍后再试。',
   };
-  return new ModelError(`DeepSeek 请求失败（HTTP ${status}）。${hints[status] ?? ''}`);
+  return new ModelError(`DeepSeek 请求失败（HTTP ${status}）。${hints[status] ?? ''}`,
+    status === 429 ? 'MODEL_RATE_LIMIT' : status >= 500 ? 'MODEL_SERVER' : [401,402,403].includes(status) ? 'MODEL_AUTH' : 'MODEL_ERROR');
 }
 
 /** 一次调用只发送一次请求。密钥保留在实现内部，不进入契约或消息历史。 */
@@ -122,6 +123,7 @@ function transport(options: { apiKey: string }) {
     const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
     const failure = (fallback: string) => new ModelError(
       cancel?.aborted ? '已停止生成。' : timeout.aborted ? 'DeepSeek 请求超时。' : fallback,
+      timeout.aborted ? 'MODEL_TIMEOUT' : 'MODEL_NETWORK',
     );
     if (signal.aborted) throw failure('请求已取消。');
     let response: Response;

@@ -9,5 +9,5 @@
     "tsBuildInfoFile": "dist/build.tsbuildinfo"
   },
   "include": ["src/**/*.ts"],
-  "references": [{ "path": "../tools" }, { "path": "../model" }, { "path": "../hacore" }]
+  "references": [{ "path": "../ability" }, { "path": "../model" }, { "path": "../hacore" }]
 }

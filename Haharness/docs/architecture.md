@@ -6,12 +6,14 @@
 
 在工程目录使用 `npm run haharness` 完成构建并启动 Electron。主进程和 React 渲染进程随应用一起启动，通过预加载桥通信，不依赖本机 HTTP 服务。命令行 Chat 是可选入口。
 
+渲染进程的[顶栏、导航和工作区](../apps/chat/ui/main.tsx)共享明暗主题。侧栏宽度、宽窗收放和主题沿用本地外观偏好。窄窗浮层仅存在于当前窗口状态。[界面约定](decisions/0012-desktop-appearance.md)
+
 ## 桌面 Agent 如何运行
 
 应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、runLoop 和 buildContext。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
 
 1. [Chat 工具](../apps/chat/src/desktop/tools.ts) 复用历史过滤函数。memory.search 和 memory.read 可读取关于你和已保存记忆，memory.save、memory.update、memory.forget 执行单条变更。history.list、history.search 和 history.read 只访问其他会话可引用的问答。阅读引用只在本轮有效。
-2. [Tools](../packages/tools/README.md) 在每次执行前检查参数和权限。web.search 和 web.read 通过可替换查询函数使用 lookupWeb，单独按需请求 DeepSeek。只有联网开关开启的本次发送会装配联网权限。
+2. [Ability](../packages/ability/README.md) 在每次执行前检查参数和权限。web.search 和 web.read 通过可替换查询函数使用 lookupWeb，单独按需请求 DeepSeek。本次发送选择联网或明确授予深度研究后才允许联网。
 3. [Loop](../packages/loop/README.md) 通过同一 Hacore 运行上下文调用模型和工具。每步由 Chat 重新构建上下文，将工具描述和完整调用、结果序列计入必要预算。只传回工具结果的公开数据。工具请求前的临时输出会清除，最终回答仍占单个位置。
 4. 本地回答元数据保存执行摘要、相关记忆标识、历史引用和网页来源。原始工具参数和工具响应不会单独写入时间线。退出时取消，启动不会恢复执行。
 
@@ -69,7 +71,7 @@ apps/chat 的运行环境读取本地配置
 
 [Loop](../packages/loop/src/index.ts) 在调用组之间和模型请求前后检查暂停、取消与修订。独立的本地读取限并发，结果按请求顺序回传。记忆写入、计划变更、联网和需要确认的操作保序。工具事件通过 callId 关联具体操作，模型接收的调用数组仍保持原身份。
 
-[运行控制](../apps/chat/src/desktop/execution.ts) 隔离不同会话和同一回答的不同运行。补充作为本轮用户要求保留，原问题仍是记忆写入和链接授权的依据。应用启动后只恢复结果和公开记录，不恢复旧授权。用户在[界面](../apps/chat/ui/execution.tsx)中可以核对模型提出的计划和实际执行的动作。候选、已读和明确引用分别按实际返回、工具类型和最终回答标记计算。[决策 0010](decisions/0010-agent-control.md)
+[运行控制](../apps/chat/src/desktop/execution.ts) 隔离不同会话和同一回答的不同运行。补充作为本轮用户要求保留，原问题仍是记忆写入和链接授权的依据。应用启动后只恢复结果和公开记录，不恢复旧授权。用户在[界面](../apps/chat/ui/execution.tsx)中无需展开工具日志即可看到当前任务清单及真实进度，展开工具记录可查看操作详情。候选、已读和明确引用分别按实际返回、工具类型和最终回答标记计算。[决策 0010](decisions/0010-agent-control.md) · [决策 0017](decisions/0017-manage-task.md)
 
 ### 桌面对话
 
@@ -111,4 +113,22 @@ core.run(report) ───► report
 
 产品可以通过一个能力读取已有任务，通过另一个能力修改任务定义或请求执行。任务归属、授权、冲突处理由任务模块负责，内核无需了解 Chat 或 Dot。
 
-当前只在本地应用进程中运行可信代码。应用退出后工作停止。工作恢复、云端调度、用户安装扩展和不可信代码隔离均未实现。
+当前只在本地应用进程中运行可信代码。应用退出后工作停止。退出后自动恢复、云端调度、用户安装扩展和不可信代码隔离均未实现。
+
+## 执行恢复
+
+[Model](../packages/model/src/generate-text.ts) 分类错误，[Loop](../packages/loop/src/index.ts) 通过 Hacore 执行模型请求，发出 TraceEvent 并按调用方选择恢复。[Chat](../apps/chat/src/desktop/conversations.ts) 关联上下文估算、压缩数与用户介入。[History](../apps/chat/src/desktop/history.ts) 在任务结束时写入 SQLite run_trace，通过受限 IPC 按 runId 取回。诊断失败不会撤销回答。进程突然退出可能没有终态追踪。
+
+[工具目录](../apps/chat/src/desktop/tools.ts) 仅在允许历史引用时提供 recall.overview、history.list。范围沿用 historyCandidates。浏览时可传 since、until、role、order、session、offset、limit。省略角色和会话编号时仍为每会话最近一轮。session 是本次运行的临时编号。恢复时[重新校验来源](../apps/chat/src/desktop/recall-tools.ts)，旧调用协议不跨运行复用。
+
+## 修订预算
+
+[Chat](../apps/chat/src/chat.ts) 传入任务上限，[Loop](../packages/loop/src/index.ts) 根据宿主版本和取消信号独立管理总时钟与修订时钟。每步在准备上下文前重算可用工具、剩余步数和恢复模式。[执行控制器](../apps/chat/src/desktop/execution.ts) 记录实际提交的补充数量，run.rounds 记录修订边界、已知用量、耗时起止与工具统计。run_trace 持久化各轮摘要，诊断不复制补充原文。详见[决策 0014](decisions/0014-revision-budget.md)。
+
+## 行内提及与任务授权
+
+[0016](decisions/0016-ability.md) 将原 Tools 升级为 Ability。Hacore 继续提供程序调用契约。[发现来源](../apps/chat/src/desktop/abilities.ts)读取已有定义，按可提及、可申请、可用性筛选。chat:choices 按输入的查询返回展示字段。草稿在内存中保留行内对象，发送时只附 ID 和位置。Conversations 校验后保存展示快照。模型得到本任务允许使用及可申请的能力说明，自行决定如何回答。
+
+[研究资源](decisions/0015-research.md)沿用任务授权。Ability 的 taskGrants 在本次运行内维护允许和拒绝集合，tools.request 沿用 Execution 的单次票据和 approve 回调，授权在执行前复查后生效。Loop 每步获取有效上限和工具目录。Context 窗口大小保持不变，研究临时记录、网页编号与读取摘要只在任务闭包内，诊断只增加超额次数信息和研究统计。
+
+[轻量 Task](decisions/0017-manage-task.md) 归属 `@haharness/ability` 内的 `manage/task`。Chat 在 `abilities` 中发现 `Task` 并在 `chatTools` 绑定本次运行的任务实例：`task.manage` 统一受现有 Loop 总预算约束（不设独立固定次数上限，重建不刷新预算），并由 `createTaskManager` 提供按 `{taskId, version, revision}` 作用域生效的连续变更防重、已完成步骤防改名及单一 ID 严格校验。上下文预算方面，`chat.ts` 将当前有效 `task` 标记为必要材料，`Loop` 向 `projectSteps(steps, tools)` 传入本次请求实际发送的工具描述列表（收尾与总结恢复为空），`conversations.ts` 仅按实际工具定义和必要材料计算剩余字节预算传给 `projectSteps(steps, maxBytes)`，优先压缩旧工具结果并折叠较早/过期清单回执（保持完整 `callId` 配对）；预算极紧时通过 `fallback` 依次释放自动复用附件并降级到 `minimalTask`，物理无法容纳时显式返回 `CONTEXT_OVERFLOW`，绝不静默丢失当前 Task。旧回答中的 `plans` 经 `normalizeTasks` 在单一边界只读兼容。

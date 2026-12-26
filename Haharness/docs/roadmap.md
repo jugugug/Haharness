@@ -2,6 +2,10 @@
 
 范围确认于 2026-12-24 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
+## 轻量 Task · 本地已实现
+
+2026-12-26 在 `dev/desktop-appearance` 本地完成，未发版。见[开发计划与验收](task-plan.md)和[决定 0017](decisions/0017-manage-task.md)。在 [@haharness/ability](../packages/ability/src/manage/task.ts) 下提供 `manage/task`（单一扁平工具 `task.manage`，支持 `create`/`update`/`view`/`finish`/`cancel`、稳定步骤 ID、合并推进与自动结项），在 [Chat](../apps/chat/src/desktop/tools.ts) 接入按需提及 `@Task`、持续注入当前清单与旧快照折叠，取消 Task 独立次数上限改由现有 Loop 总预算统一约束。桌面 [执行界面](../apps/chat/ui/execution.tsx) 在工具日志上方独立呈现可折叠清单，保留旧 `plans` 只读兼容。离线验收见[Ability 单测](../packages/ability/test/task.test.ts)、[Chat 任务测试](../apps/chat/test/task.test.ts)与[桌面回归](../apps/chat/test/agent-desktop.mjs)，实测记录见[轻量 Task 评估](evaluation.md#轻量-task-行为实测--2026-12-26)。Web 来源问题仍留在[待办](../../agent/backlog.md#chat-003-研究计划进度与来源覆盖)。
+
 ## 这一阶段要解决什么
 
 用户在新会话里不必再解释自己的称呼，接着可以交付一份资料，让助手结合此前的决定完成工作。过程中用户看得见依据和进度，能补充要求或停止。对话变长以后，关键决定和未完成事项仍能找回。这条使用路径贯穿下面的开发计划。
@@ -18,7 +22,9 @@
 | P1 | 新图能连续追问，能找回早期原文及授权范围内的旧作品，停用或删除后不会自动重发 | [资料](../apps/chat/test/documents.test.mjs) · [检索](../apps/chat/test/memory.test.ts) |
 | P2 | 复杂决定可固定、替换、跨重启和跳转，当前任务能衔接进度并隔离失效的计划 | [会话](../apps/chat/test/conversations.test.ts) · [模型实测](../apps/chat/test/continuity-live.mjs) |
 
-分组重做和运行中补充界面的整体视觉调整暂缓。启动仍用 `npm run haharness`。
+## v0.0.5 后的桌面迭代
+
+明暗外观、独立顶栏、紧凑排版、运行中补充和设置页已在开发分支实现。分组重做仍暂缓。启动仍用 `npm run haharness`。见[设计决定](decisions/0012-desktop-appearance.md)、[桌面入口](../apps/chat/ui/main.tsx)和[窗口回归](../apps/chat/test/appearance.mjs)。
 
 ## 建议推进顺序
 
@@ -155,6 +161,23 @@
 ## 交付与维护
 
 - 每项开始时圈定本次用户路径、禁止行为和验收案例。涉及长期取舍时补充[决策记录](decisions/README.md)。未确认的建议不得自动扩大任务。
-- 产品统一通过 `npm run haharness` 启动。新能力在应用内装配，无独立 Tools 或 Loop 服务。桌面改动同时验收 Windows 界面、键盘操作、取消、失败和重启后的状态。
+- 产品统一通过 `npm run haharness` 启动。新能力在应用内装配，无独立 Ability 或 Loop 服务。桌面改动同时验收 Windows 界面、键盘操作、取消、失败和重启后的状态。
 - 用 `npm run check` 检查离线实现，桌面改动加跑 `npm run test:desktop`。真实模型评估单列授权、样本和费用，不能用模拟结果替代。详见[交接与发布](../../agent/delivery.md)。
 - 完成后在对应小节写明已交付部分、实现与验证链接、尚存限制。同步更新使用说明和[当前交接](../../agent/handoff.md)。保留原有动机，后续方便判断这次改动是否真正解决了问题。
+
+## v0.0.5 后的任务可靠性
+
+- 第一阶段在本地完成。模型和工具异常分类、按运行追踪与用户端失败信息使中断可以追溯。
+- 第二阶段在本地完成。预算提醒、无新增来源检测、有限自动恢复、手动继续任务和基础反馈避免整轮丢失。
+- 第三阶段在本地完成。历史范围概览、按角色与会话浏览、执行过程及复制诊断接入桌面。
+- [决策 0013](decisions/0013-recovery.md) 说明边界。独立诊断面板及异常评估平台暂缓，故障测试纳入已有测试。隔轮图片指代仍见[待办](../../agent/backlog.md)。
+
+## 运行中补充要求
+
+已在本地实现[双层预算](decisions/0014-revision-budget.md)。修复第八步或恢复时提交补充后无法继续的问题。原目标和各次修订可在执行过程里分别查看。验证应包含两种思考模式、真实流式输出、连续补充、写入防重与硬上限。
+
+## 行内提及与深度研究
+
+[0015](decisions/0015-research.md) 已在本地实现。针对研究提前收尾，完成加号与行内选择、模型主动申请和预算重排、临时记录与来源核对。验收看[研究测试](../apps/chat/test/research.test.ts)和[行为评估](evaluation.md)。保留深度思考独立开关。首项只有深度研究，外部集成、插件管理和多 Agent 未排期。
+
+[0016](decisions/0016-ability.md) 已完成 Ability 包迁移、来源发现与任务授权、深度研究按需使用。前端保留行内选择，候选项随可用来源变化。记忆提及由负责人保留待定，未安排开发。Skill 和 MCP 仅用于讨论扩展性，当前没有接入。

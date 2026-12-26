@@ -1,23 +1,18 @@
 import { EvidenceList, RunLog } from './execution.js';
 import { useCallback, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MemoryInfo } from './memory.js';
-import { Answer, Link } from './answers.js';
-import { AttachButton, Materials, payload, type SelectParts, type Draft } from './drafts.js';
-import { Brain, Quote, ListPlus } from 'lucide-react';
-import { ArrowDown, ArrowUp, Check, CodeXml, Copy, Globe, Lightbulb,
-  Pencil, Play, PenLine, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { Link, useAnswer, type Locate } from './answers.js';
+import { Prompt, Question } from './mentions.js';
+import { Plus } from 'lucide-react';
+import { Materials, payload, type SelectParts, type Draft, type DraftMention } from './drafts.js';
+import { ArrowDown, ArrowUp, Check, Copy, Globe, Lightbulb, ListPlus,
+  Pencil, Play, Quote, RotateCcw, Square } from 'lucide-react';
 import type { Annotation, Thread, Message, Action, Material } from '../src/desktop/protocol.js';
-
-const prompts = [
-  { name: '辅助写作', Icon: PenLine, prompt: '请帮我润色下面这段文字，让表达更简洁自然。\n\n' },
-  { name: '编写代码', Icon: CodeXml, prompt: '请帮我编写一段代码，实现以下功能。\n\n' },
-  { name: '头脑风暴', Icon: Lightbulb, prompt: '围绕下面的主题，帮我想出五个不同的创意。\n\n' },
-];
 
 type Change = Exclude<Action, { type: 'send' }>;
 type Run = (action: Action) => Promise<boolean>;
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+function CopyButton({ text, label, diagnostic }: { text: string; label: string; diagnostic?: string }) {
   const [state, setState] = useState('');
   useEffect(() => {
     if (!state) return;
@@ -25,12 +20,12 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     return () => clearTimeout(timer);
   }, [state]);
   return <>
-    <button className="icon" title={state || label} onClick={async () => {
+    <button className={diagnostic ? 'refill' : 'icon'} title={state || label} onClick={async () => {
       try {
-        await window.chat.copyText(text);
+        await window.chat.copyText(diagnostic ? await window.chat.diagnostic(diagnostic) ?? text : text);
         setState('已复制');
       } catch { setState('复制失败'); }
-    }}>{state === '已复制' ? <Check/> : <Copy/>}</button>
+    }}>{state === '已复制' ? <Check/> : <Copy/>}{diagnostic && (state || label)}</button>
     {state === '复制失败' && <small>复制失败，请手动复制</small>}
   </>;
 }
@@ -38,31 +33,8 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 type Annotate = (source: string, change: Annotation) => void;
 type Detach = (source: string, index: number) => void;
 
-function ContextInfo({ reply }: { reply: Message }) {
-  const info = reply.context;
-  if (!info) return null;
-  const extracted = new Set(info.excerpts.map((e) => e.source));
-  const leftOut = info.omitted.filter((id) => !extracted.has(id));
-  const jump = (source: string) => document.getElementById(source)?.scrollIntoView({ block: 'start' });
-  return <details className="context-info">
-    <summary>上下文 · 预计 {info.used.toLocaleString()} / {info.available.toLocaleString()}
-      {!!info.omitted.length && ' · ' + info.excerpts.length + ' 轮摘录，' + (info.omitted.length - info.excerpts.length) + ' 轮省略'}
-    </summary>
-    <div>
-      <meter max={info.available} value={info.used}/>
-      <span>末次请求 · 输入{info.actual ? '实测 ' + info.actual.toLocaleString() : '用量未返回'} · 输出预留 {info.reserve.toLocaleString()} tokens</span>
-      <span>含指令、工具与资料估算 · 文本校准 ×{info.factor.toFixed(2)}
-        {!!reply.compressed && ' · 缩减 ' + reply.compressed + ' 条工具结果'}</span>
-      {info.decision && <button onClick={() => jump(info.decision!)}>已带入固定决定 ↗</button>}
-      {info.plan && <span>已带入上轮计划与进度</span>}
-      {info.excerpts.map(({ source, text }) => <button key={source} onClick={() => jump(source)}>原话摘录 ↗　{text}</button>)}
-      {!!leftOut.length && <span>未带入的轮次
-        {leftOut.map((source, i) => <button key={source} onClick={() => jump(source)}>查看第 {i + 1} 处 ↗</button>)}</span>}
-    </div>
-  </details>;
-}
-
-const Exchange = memo(function Exchange({ user, reply, busy, request, editor, confirm, detach, annotate }: {
+const Exchange = memo(function Exchange({ user, reply, busy, request, editor, confirm, detach, annotate, locate }: {
+  locate: Locate;
   annotate: Annotate;
   editor: React.ReactNode; confirm: React.ReactNode;
   detach: Detach; user: Message; reply: Message; busy: boolean; request: (action: Change) => void;
@@ -70,6 +42,7 @@ const Exchange = memo(function Exchange({ user, reply, busy, request, editor, co
   const target = user.id;
   const [deleting, setDeleting] = useState(-1);
   const done = reply.status === 'complete';
+  const answer = useAnswer(reply.content, reply.status === 'generating', locate);
   const status = reply.error ?? (reply.status === 'stopped' ? '已停止生成' :
     reply.status === 'interrupted' ? '上次生成已中断' : '');
   return <article id={user.id}>
@@ -93,23 +66,19 @@ const Exchange = memo(function Exchange({ user, reply, busy, request, editor, co
             <button disabled={busy} onClick={() => { setDeleting(-1); detach(target, i); }}>确认删除</button></div>
             : <button disabled={busy} onClick={() => setDeleting(i)}>删除本地副本</button>}
         </details>)}
-        {user.content}</div>
+        <Question user={user}/></div>
       <div className="question-actions">
         <CopyButton text={user.content} label="复制问题"/>
         <button className="icon" title="编辑消息" disabled={busy}
           onClick={() => request({ type: 'edit', target, question: user.content })}><Pencil/></button>
       </div>
     </>}
-    <div className="reply" id={reply.id}>
-      <div className="author">Haharness</div>
-      {(reply.thinking || reply.totalTokens !== undefined) && <div className="usage">
-        {reply.thinking && <span><Brain/>{reply.thinkingConfirmed
-          ? reply.status === 'generating' && !reply.content ? '深度思考中' : '深度思考'
-          : reply.status === 'generating' ? '正在请求深度思考' : '未确认深度思考'}</span>}
-        {reply.totalTokens !== undefined && <span>{reply.totalTokens.toLocaleString()} tokens</span>}
-      </div>}
+    <div className="reply" id={reply.id} role="group" aria-label="Haharness">
+      {reply.thinking && <div className="thinking">{reply.thinkingConfirmed
+        ? reply.status === 'generating' && !reply.content ? '深度思考中' : '深度思考'
+        : reply.status === 'generating' ? '正在请求深度思考' : '未确认深度思考'}</div>}
       <RunLog reply={reply}/>
-      <Answer text={reply.content} live={reply.status === 'generating'}/>
+      {answer.content}
       {reply.detached ? <small className="omitted">资料已删除，此轮已退出上下文。</small> :
         !!user.materials?.length && <div className="source-links">
           <small>本轮资料</small>
@@ -126,7 +95,6 @@ const Exchange = memo(function Exchange({ user, reply, busy, request, editor, co
       </div>}
       <MemoryInfo reply={reply}/>
       <EvidenceList reply={reply}/>
-      <ContextInfo reply={reply}/>
       {!!reply.pages?.length && <details className="tool-log">
         <summary>网页来源 · {reply.pages.length}</summary>
         {reply.pages.map((p) => <div key={p.url} className="tool-source">
@@ -134,24 +102,31 @@ const Exchange = memo(function Exchange({ user, reply, busy, request, editor, co
           <CopyButton label="复制网址" text={p.url}/>
         </div>)}
       </details>}
-      {!reply.context && !!reply.omitted && <small className="omitted">本次未带入 {reply.omitted} 轮历史，本地记录仍保留</small>}
       {reply.status === 'generating' ? <span className="pulse" role="status" aria-label="正在生成"/> :
         confirm ?? <div className="reply-actions">
           {reply.content && <CopyButton text={reply.content} label="复制回复"/>}
           {!done && <span className={reply.status === 'error' ? 'error' : ''}>{status}</span>}
           {!done && !reply.detached && reply.content && <button className="refill" disabled={busy}
             onClick={() => request({ type: 'continue', target })}><Play/>继续生成</button>}
+          {!done && !reply.detached && (reply.run?.phase === 'limited' || reply.actions?.some(a => a.status === 'success')) &&
+            <button className="refill" disabled={busy} onClick={() => request({ type: 'resume', target })}>
+              <Play/>继续任务</button>}
+          {(reply.status === 'error' || done && (reply.run?.research || reply.run?.excess?.length || reply.run?.recovery || (reply.run?.rounds?.length ?? 0) > 1)) && reply.run && <CopyButton diagnostic={reply.run.id} label="复制诊断信息" text={JSON.stringify({
+            runId: reply.run.id, step: reply.run.step, phase: reply.run.phase, elapsed: reply.run.elapsed,
+            code: reply.run.failure, trace: reply.run.trace
+          }, null, 2)}/>}
           {reply.status === 'error' ?
             <button className="refill" disabled={busy} onClick={() => request({ type: 'retry', target })}>
-              <RotateCcw/>重试</button> :
+              <RotateCcw/>{reply.actions?.length ? '重新执行' : '重试'}</button> :
             <button className={done ? 'icon' : 'refill'} title="重新生成" disabled={busy}
               onClick={() => request({ type: 'regenerate', target })}><RotateCcw/>{!done && '重新生成'}</button>}
+          {answer.toggle}
         </div>}
     </div>
   </article>;
 });
 
-const labels = { edit: '发送', regenerate: '重新生成', continue: '继续生成', retry: '重试' };
+const labels = { edit: '发送', regenerate: '重新生成', continue: '继续生成', resume: '继续任务', retry: '重试' };
 
 function InlineAction({ action, count, cancel, run }: {
   action: Change; count: number; cancel: () => void; run: Run;
@@ -200,6 +175,8 @@ function InlineAction({ action, count, cancel, run }: {
   </form>;
 }
 
+const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+
 export function Transcript({ thread, run, quote, detach, annotate }: { annotate: Annotate; detach: Detach; thread: Thread; run: Run; quote: (part: Material) => void }) {
   const [selected, selection] = useState<Material>();
   useEffect(() => {
@@ -209,6 +186,16 @@ export function Transcript({ thread, run, quote, detach, annotate }: { annotate:
   }, []);
   const viewport = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
+  // 展开长文会改变正文高度。先暂停自动跟随，等正文可见再定位到所选章节。
+  const locate = useCallback<Locate>((target) => {
+    setPinned(false);
+    requestAnimationFrame(() => {
+      const el = viewport.current;
+      if (!el) return;
+      target()?.scrollIntoView({ block: 'start' });
+      setPinned(nearBottom(el));
+    });
+  }, []);
   const [pending, setPending] = useState<Change>();
   const messages = thread.messages;
   const busy = messages.at(-1)?.status === 'generating';
@@ -225,10 +212,11 @@ export function Transcript({ thread, run, quote, detach, annotate }: { annotate:
   useLayoutEffect(() => {
     if (!pinned) return;
     bottom();
-    const column = viewport.current?.firstElementChild;
-    if (!column) return;
+    const el = viewport.current;
+    if (!el?.firstElementChild) return;
     const observer = new ResizeObserver(bottom);
-    observer.observe(column);
+    observer.observe(el.firstElementChild);
+    observer.observe(el);
     return () => observer.disconnect();
   }, [pinned]);
   return <div className="transcript">
@@ -243,8 +231,7 @@ export function Transcript({ thread, run, quote, detach, annotate }: { annotate:
       selection(text && message && start === end ? {
         title: start?.classList.contains('question') ? '引用提问' : '引用回答', text, message,
       } : undefined);
-    }} onScroll={({ currentTarget: el }) =>
-      setPinned(el.scrollHeight - el.scrollTop - el.clientHeight < 64)}>
+    }} onScroll={({ currentTarget: el }) => setPinned(nearBottom(el))}>
       <div className="column">
         {messages.map((user, i) => {
           if (user.role !== 'user') return null;
@@ -252,7 +239,7 @@ export function Transcript({ thread, run, quote, detach, annotate }: { annotate:
             <InlineAction action={pending} run={run} cancel={() => setPending(undefined)}
               count={(messages.length - i - 2) / 2}/>;
           return <Exchange annotate={annotate} detach={detach} key={user.id} user={user} reply={messages[i + 1]!}
-            busy={busy || !!pending} request={request}
+            busy={busy || !!pending} request={request} locate={locate}
             editor={pending?.type === 'edit' ? form : null}
             confirm={pending?.type !== 'edit' ? form : null}/>;
         })}
@@ -275,79 +262,65 @@ export function Composer({ shared, options, draft, change, submit, generating, r
   add, remove, select, think, last, queued, enqueue, withdraw }: {
   shared: number; options: (values: Pick<Draft, 'once' | 'skipFiles'>) => void;
   web: boolean; toggleWeb: () => void;
-  draft: Draft; change: (text: string) => void; submit: () => void;
+  draft: Draft; change: (text: string, mentions:DraftMention[]) => void; submit: () => void;
   generating: boolean; ready: boolean; empty: boolean;
-  input: React.RefObject<HTMLTextAreaElement | null>;
+  input: React.RefObject<HTMLDivElement | null>;
   select: SelectParts; add: (files: File[]) => void; remove: (key: string) => void;
   think: () => void; last: string; queued: boolean; enqueue: () => void; withdraw: () => void;
 }) {
   const { text: value, parts, thinking } = draft;
   const { selected, issue, size, images } = payload(draft);
   const files = parts.some((p) => !p.message);
-  const invalid = !!issue || parts.some((p) => !!p.issue) || !value.trim() || !ready;
+  const open = useRef<(() => void) | null>(null);
+  const linked = !!draft.mentions?.some(m=>m.choice.network);
+  web ||= linked;
+  const invalid = (files && linked) || !!issue || parts.some((p) => !!p.issue) || !value.trim() || !ready;
   const [dragging, drag] = useState(false);
-  useLayoutEffect(() => {
-    const el = input.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = el.scrollHeight + 'px';
-  }, [value, input]);
 
   return <div className="column write-area">
     <div className={'composer' + (dragging ? ' dragging' : '')}
       onDragOver={(e) => { e.preventDefault(); if (!queued) drag(true); }}
       onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) drag(false); }}
       onDrop={(e) => { e.preventDefault(); drag(false); if (!queued) add(Array.from(e.dataTransfer.files)); }}>
-      {!!parts.length && <Materials parts={parts} selected={selected} select={select} {...(!queued && { remove })}/>}
-      {!!parts.length && <small className={issue ? 'error' : 'file-hint'}>
-        {issue || (parts.some((p) => p.issue) ? '本地预览，未发送。' :
-          '将发送 ' + size.toLocaleString() + ' 字' + (images ? '及 ' + images + ' 张图' : '') +
-          ' 至 DeepSeek。选中内容保存在本对话，可逐项删除。' + (files ? '本轮关闭联网与记忆写入。' : ''))}
-      </small>}
-      {(files || shared > 0) && <div className="file-policy">
-        {files && <label>新文件<select aria-label="新文件使用范围" disabled={queued} value={draft.once ? 'once' : 'thread'}
-          onChange={(e) => options({ once: e.target.value === 'once' })}>
-          <option value="thread">本会话可复用</option><option value="once">仅本轮</option>
-        </select></label>}
-        {shared > 0 && <label><input type="checkbox" checked={!draft.skipFiles && !web} disabled={queued || web}
-          onChange={(e) => options({ skipFiles: !e.target.checked })}/>可用会话资料 · {shared} 段</label>}
-        <small>{web ? '联网时不附带旧文件' : (files && !draft.once || shared && !draft.skipFiles) ?
-          '追问时可能重发至 DeepSeek，附带文件时关闭联网和记忆写入' : '仅保留原问答文字供后续参考'}</small>
+      {(parts.length > 0 || shared > 0) && <div className="draft-info">
+        {!!parts.length && <Materials parts={parts} selected={selected} select={select} {...(!queued && { remove })}/>}
+        {!!parts.length && <small className={issue ? 'error' : 'file-hint'}>
+          {issue || (parts.some((p) => p.issue) ? '本地预览，未发送。' :
+            '将发送 ' + size.toLocaleString() + ' 字' + (images ? '及 ' + images + ' 张图' : '') +
+            ' 至 DeepSeek。选中内容保存在本对话，可逐项删除。' + (files ? '本轮关闭联网与记忆写入。' : ''))}
+        </small>}
+        {(files || shared > 0) && <div className="file-policy">
+          {files && <label>新文件<select aria-label="新文件使用范围" disabled={queued} value={draft.once ? 'once' : 'thread'}
+            onChange={(e) => options({ once: e.target.value === 'once' })}>
+            <option value="thread">本会话可复用</option><option value="once">仅本轮</option>
+          </select></label>}
+          {shared > 0 && <label><input type="checkbox" checked={!draft.skipFiles && !web} disabled={queued || web}
+            onChange={(e) => options({ skipFiles: !e.target.checked })}/>可用会话资料 · {shared} 段</label>}
+          <small>{web ? '联网时不附带旧文件' : (files && !draft.once || shared && !draft.skipFiles) ?
+            '追问时可能重发至 DeepSeek，附带文件时关闭联网和记忆写入' : '仅保留原问答文字供后续参考'}</small>
+        </div>}
       </div>}
-      <textarea ref={input} rows={1} maxLength={100000} value={value} aria-label="消息" readOnly={queued}
-        onPaste={(e) => { if (e.clipboardData.files.length) {
-          e.preventDefault(); if (!queued) add(Array.from(e.clipboardData.files));
-        } }}
-        onChange={(e) => change(e.target.value)}
+      <Prompt draft={draft} input={input} open={open} disabled={queued} files={files} add={add} update={change}
         placeholder={generating ? '继续写下一条，完成后可发送…' : empty ? '给 Haharness 发送消息' : '继续对话…'}
-        onKeyDown={(event) => {
-          if (queued) return;
-          if (event.key === 'ArrowUp' && !value && last && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-            event.preventDefault(); change(last); return;
-          }
-          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
-          event.preventDefault();
-          if (!generating && !invalid) submit();
-        }}/>
+        last={last} submit={()=>{if(!generating && !invalid)submit();}}/>
       <div className="tools">
-        <AttachButton add={add} disabled={queued}/>
-        <span className="model"><Sparkles/>DeepSeek Flash</span>
+        <button className="icon attach" title="添加文件或提及" disabled={queued}
+          onMouseDown={e=>e.preventDefault()} onClick={()=>open.current?.()}><Plus/></button>
         <button className="web-option think-option" aria-pressed={!!thinking} disabled={queued}
-          title="本次发送使用深度思考，可能增加用量和等待时间" onClick={think}><Brain/>深度思考</button>
-        <button className="web-option" aria-pressed={web && !files} disabled={generating || queued || files}
+          title="本次发送使用深度思考，可能增加用量和等待时间" onClick={think}><Lightbulb/>深度思考</button>
+        <button className="web-option" aria-pressed={web && !files} disabled={linked || generating || queued || files}
           title={files ? "带文件时关闭联网" : "仅本次发送可搜索和阅读网页，可能额外计费"} onClick={toggleWeb}><Globe/>联网</button>
+        <span className="model">DeepSeek Flash</span>
         {generating && !invalid && !queued && <button className="icon" title="本轮成功后自动发送" onClick={enqueue}><ListPlus/></button>}
         <button className="send" disabled={!ready || (!generating && invalid) || (queued && !generating)}
           title={generating ? '停止生成' : '发送消息 (Enter)'} onClick={submit}>
-          {generating ? <Square fill="currentColor" size={13}/> : <ArrowUp size={21}/>}
+          {generating ? <Square fill="currentColor" size={12}/> : <ArrowUp size={18}/>}
         </button>
       </div>
     </div>
     {queued && <div className="queued">已排队 · 本轮成功后自动发送<button onClick={withdraw}>撤回到草稿</button></div>}
-    {web && !files && <small className="web-hint">仅本次发送允许 DeepSeek 搜索和阅读链接。查询词可能来自上下文，会额外产生 API 用量。</small>}
-    {empty && <div className="prompts">{prompts.map(({ Icon, name, prompt }) =>
-      <button key={name} onClick={() => { change(prompt); input.current?.focus(); }}>
-        <Icon/>{name}
-      </button>)}</div>}
+    {linked && files && <small className="error">请移除文件或联网提及，再发送。</small>}
+    {linked && !files && <small className="web-hint">本次提及允许按需联网，不附带旧文件。使用时可能增加耗时和 API 费用。</small>}
+    {!linked && web && !files && <small className="web-hint">仅本次发送允许 DeepSeek 搜索和阅读链接。查询词可能来自上下文，会额外产生 API 用量。</small>}
   </div>;
 }

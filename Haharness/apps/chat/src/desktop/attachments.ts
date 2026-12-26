@@ -1,4 +1,4 @@
-import { defineTool, ToolError, toolset } from '@haharness/tools';
+import { defineTool, ToolError, toolset } from '@haharness/ability';
 import type { Material, Message } from './protocol.js';
 
 export function attachments(sources: Message[], previous: string | undefined, user: Message, answer: Message,

@@ -1,3 +1,4 @@
+import type { Ability } from './discovery.js';
 import type { RunContext } from '@haharness/hacore';
 
 // 同一组字段生成模型描述和本地校验。当前只开放扁平对象。
@@ -12,15 +13,13 @@ type Input<F extends Fields> = {
 };
 /** 仅用于可直接展示的业务提示。其他异常统一脱敏。 */
 export class ToolError extends Error {}
-export interface ToolInfo {
-  readonly id: string;
-  readonly title: string;
-  readonly description: string;
+export interface ToolInfo extends Omit<Ability, 'network' | 'tools'> {
   readonly effects: { readonly network: boolean; readonly writes: boolean; readonly independent?: boolean };
 }
 export interface ToolContext {
   readonly core: RunContext;
   readonly signal: AbortSignal;
+  waiting?: (active: boolean) => void;
   beforeStart?: (signal: AbortSignal) => Promise<void>;
 }
 export interface ToolOutput {
@@ -80,13 +79,22 @@ export function toolset(...groups: (Tool | Toolset)[]): Toolset {
   return Object.freeze(list);
 }
 
-/** 一个目录只属于一轮授权范围。调用时重新核对策略，不能通过猜名称调用隐藏工具。 */
+/** 普通工具复用已有定义作为发现来源，只有明确选择的该操作可获权。 */
+export function toolSource(read: () => Toolset) {
+  return () => read().map(({id,title,description,icon,mentionable,requestable,available,targets,effects}) => ({
+    id,title,description,network:effects.network,tools:[id],
+    ...(icon && {icon}), ...(mentionable && {mentionable}), ...(requestable && {requestable}),
+    ...(available !== undefined && {available}), ...(targets && {targets}),
+  }));
+}
+
 export function createCatalog(tools: Toolset, policy: ToolPolicy, options: {
+  dynamic?: boolean;
   approve?: (tool: ToolInfo, input: Readonly<Record<string, unknown>>, signal: AbortSignal) => Promise<boolean>;
   timeoutMs?: number;
 } = {}) {
-  const visible = (t: Tool) => [true, 'allow', 'ask'].includes(policy(t));
-  const available = toolset(tools).filter(visible);
+  const visible = (t: Tool) => t.available !== false && [true, 'allow', 'ask'].includes(policy(t));
+  const available = toolset(tools).filter(t => options.dynamic || visible(t));
   const byId = new Map(available.map((tool) => [tool.id, tool]));
   const describe = ({ id, title, description, parameters, effects }: Tool) =>
     ({ id, title, description, parameters, effects, group: id.split('.')[0]! });
@@ -124,19 +132,25 @@ export function createCatalog(tools: Toolset, policy: ToolPolicy, options: {
       const input = Object.freeze({ ...args });
       if (!visible(tool)) return finish({ status: 'denied', summary: '当前权限不允许此操作' });
       const denied = () => finish({ status: 'denied', summary: '当前权限不允许此操作' });
-      const signal = AbortSignal.any([context.signal, AbortSignal.timeout(options.timeoutMs ?? 65_000)]);
+      const timed = () => AbortSignal.any([context.signal, AbortSignal.timeout(options.timeoutMs ?? 65_000)]);
+      let signal = context.waiting ? context.signal : timed();
       try {
         const decision = policy(tool, input);
         if (decision !== true && decision !== 'allow' && decision !== 'ask') return denied();
         if (decision === 'ask') {
           report?.({ id, title, phase: 'approval' });
           if (!options.approve) return denied();
-          if (!await cancellable(options.approve(tool, input, signal), signal))
+          context.waiting?.(true);
+          let accepted;
+          try { accepted = await cancellable(options.approve(tool, input, signal), signal); }
+          finally { context.waiting?.(false); }
+          if (!accepted)
             return finish({ status: 'denied', summary: '用户未确认本次操作，未执行。请勿再次请求' });
           if (context.beforeStart) await cancellable(context.beforeStart(signal), signal);
           const current = policy(tool, input);
           if (!visible(tool) || (current !== true && current !== 'allow' && current !== 'ask')) return denied();
         }
+        if (context.waiting) signal = timed();
         report?.({ id, title, phase: 'started' });
         signal.throwIfAborted();
         const output = await cancellable(Promise.resolve(tool.execute(input, { core: context.core, signal })), signal);
@@ -163,4 +177,3 @@ function cancellable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 export type ToolCatalog = ReturnType<typeof createCatalog>;
-export { webTools, type WebLookup } from './web.js';

@@ -1,3 +1,5 @@
+import { abilities } from './abilities.js';
+import { mentionChoices } from '@haharness/ability';
 import { parseLocal } from './parse-local.js';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { writeFile } from 'node:fs/promises';
@@ -40,10 +42,11 @@ function parseAction(value: unknown): Action {
           ...(m.message !== undefined && { message: threadId(m.message) }) };
       });
       if (materials.reduce((n, m) => n + m.text.length, 0) > 12000) throw new Error('附带资料过长');
-      return { type, ...('skipFiles' in value && value.skipFiles === true && { skipFiles: true }), question: text(question, 100_000), materials, web: 'web' in value && value.web === true,
+      return { type, ...('mentions' in value && { mentions: value.mentions as import('./protocol.js').Mention[] }), ...('skipFiles' in value && value.skipFiles === true && { skipFiles: true }), question: text(question, 100_000), materials, web: 'web' in value && value.web === true,
         thinking: 'thinking' in value && value.thinking === true };
     }
     case 'edit': return { type, target: threadId(target), question: text(question, 100_000) };
+    case 'resume':
     case 'continue':
     case 'regenerate':
     case 'retry': return { type, target: threadId(target) };
@@ -56,7 +59,7 @@ function openWindow() {
     width: 1220, height: 810, minWidth: 600, minHeight: 480,
     title: 'Haharness', backgroundColor: '#ffffff', show: false,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#00000000', symbolColor: '#555555', height: 42 },
+    titleBarOverlay: { color: '#00000000', symbolColor: '#808080', height: 46 },
     webPreferences: {
       preload: join(import.meta.dirname, 'preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true,
@@ -85,6 +88,11 @@ function openWindow() {
       return run(...args);
     });
   }
+  handle('chat:choices', (query = '') => {
+    if (typeof query !== 'string' || query.length > 128) throw new Error('无效的提及查询');
+    return mentionChoices(abilities, query);
+  });
+  handle('chat:diagnostic', (run) => chats.diagnostic(threadId(run)));
   handle('chat:copy', (value) => {
     if (typeof value !== 'string' || value.length > 2_000_000 || value.includes('\0'))
       throw new Error('无效复制内容');

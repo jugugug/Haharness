@@ -51,7 +51,7 @@ export function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function invalid(): never { throw new ModelError('模型返回的工具调用不完整。'); }
+function invalid(): never { throw new ModelError('模型返回的工具调用不完整。', 'MODEL_PROTOCOL_INVALID'); }
 
 export class Calls {
   private readonly items = new Map<number, ToolCall>();

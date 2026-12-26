@@ -1,3 +1,4 @@
+import { checkLayout, checkPreferences, checkWhileWriting } from './appearance.mjs';
 import { checkAgent } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -37,6 +38,10 @@ async function start() {
           role: 'assistant', content: '网页摘要', server_tool_calls: [{ calls: [
             { type: 'deepseek_web_search', status: 'completed', sources }] }],
         } }] });
+      }
+      if(last.role==='user' && last.content.toString().endsWith('研究测试申请') && tools?.some(t=>t.function?.name==='tools_request')) {
+        const tool_calls=[{index:0,id:'req1',type:'function',function:{name:'tools_request',arguments:JSON.stringify({id:'deep_research',reason:'交叉核对公开来源'})}}];
+        return new Response('data: '+JSON.stringify({model:'offline',choices:[{delta:{tool_calls},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n');
       }
       const mixed = messages.findLast((m) => m.role === 'user')?.content.toString().endsWith('大家都喊我青禾，查一下工具设计。');
       if (mixed && last.role === 'user' && tools?.some((t) => t.function?.name === 'memory_save')) {
@@ -95,25 +100,14 @@ try {
   assert.equal(await page.locator('.intro').innerText(), 'Haharness');
   assert.equal(await page.locator('.intro svg, .brand svg').count(), 0);
   await page.screenshot({ path: 'build/desktop-home.png', scale: 'css' });
-  const divider = page.getByRole('separator');
-  await page.bringToFront();
-  await divider.hover({ position: { x: 4, y: 200 } });
-  await page.mouse.down();
-  await page.mouse.move(320, 200, { steps: 6 });
-  await page.mouse.move(320, 200);
-  await page.locator('[role="separator"][aria-valuenow="320"]').waitFor();
-  await page.mouse.up();
-  assert.equal(await divider.getAttribute('aria-valuenow'), '320');
-  await page.getByTitle('隐藏侧栏', { exact: false }).click();
-  await page.locator('aside').waitFor({ state: 'detached' });
-  await page.getByTitle('显示侧栏', { exact: false }).click();
-  assert.equal(await divider.getAttribute('aria-valuenow'), '320');
+  await checkLayout(page);
 
   const settings = page.getByRole('button', { name: '设置', exact: true });
   const memoryTab = page.getByRole('button', { name: '记忆', exact: true });
   const about = page.getByLabel('关于你', { exact: true });
   const closeSettings = page.getByTitle('关闭设置');
   await settings.click();
+  await checkPreferences(page);
   assert.equal(await about.inputValue(), '');
   await about.fill('在测试环境进行设计');
   const custom = page.getByLabel('自定义指令');
@@ -152,7 +146,7 @@ try {
   await page.getByText('确认删除').click();
   await page.getByText('管理记忆 · 0').waitFor();
   await closeSettings.click();
-  const input = page.locator('textarea');
+  const input = page.getByLabel('消息', { exact: true });
   await input.fill('请做一个流式输出测试');
   await input.press('Enter');
   await page.locator('.markdown strong').waitFor();
@@ -160,7 +154,14 @@ try {
   await app.evaluate(() => globalThis.finish());
   await page.getByText('第二段也已到达。').waitFor();
   await page.getByTitle('复制回复').waitFor();
-  assert.equal(await page.locator('.author svg').count(), 0);
+  const body = await page.locator('.markdown').evaluate((el) => {
+    const { fontSize, lineHeight, fontFamily } = getComputedStyle(el);
+    return { fontSize, lineHeight, fontFamily };
+  });
+  assert.equal(body.fontSize, '13px');
+  assert.equal(body.lineHeight, '20px');
+  assert.match(body.fontFamily, /Noto Sans SC/);
+  assert.equal(await page.locator('.row.selected .thread').evaluate((el) => getComputedStyle(el).fontWeight), '500');
   await page.screenshot({ path: 'build/desktop-thread.png', scale: 'css' });
   await page.keyboard.press('Control+k');
   await page.getByLabel('搜索对话').fill('不存在的关键词');
@@ -178,8 +179,8 @@ try {
   page = await start();
   await page.getByText('请做一个流式输出测试', { exact: true }).click();
   await page.getByText('已停止生成').waitFor();
-  await page.locator('textarea').fill('下一轮');
-  await page.locator('textarea').press('Enter');
+  await page.getByLabel('消息', { exact: true }).fill('下一轮');
+  await page.getByLabel('消息', { exact: true }).press('Enter');
   await page.getByTitle('停止生成').waitFor();
   await page.locator('.markdown').last().getByText('流式回复').waitFor();
   const questions = await app.evaluate(() => globalThis.questions);
@@ -212,7 +213,7 @@ try {
   await first.getByRole('button', { name: '发送', exact: true }).click();
   await page.locator('.markdown strong').waitFor();
   assert.equal(await page.locator('article').count(), 1);
-  assert.equal(await box2.inputValue(), '草稿');
+  assert.equal(await box2.textContent(), '草稿');
   assert.deepEqual(await app.evaluate(() => globalThis.questions), ['替换后的问题']);
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('重新生成').click();
@@ -352,7 +353,7 @@ try {
   page = await start();
   await page.getByTitle('查看归档').click();
   await page.getByTitle('阅读笔记').click();
-  assert.equal(await page.getByLabel('消息', { exact: true }).inputValue(), '保留的草稿');
+  assert.equal(await page.getByLabel('消息', { exact: true }).textContent(), '保留的草稿');
   await page.getByTitle('对话选项').click();
   assert.ok(await page.getByLabel('置顶').isChecked());
   assert.ok(await page.getByLabel('归档').isChecked());
@@ -362,8 +363,131 @@ try {
   await page.locator('.hit').first().click();
   await page.getByText('候选 5 · 已读 2 · 明确引用 1').waitFor();
   await page.getByText('已提交给模型').waitFor();
+  await checkWhileWriting(page, app);
+  await checkMentions(page,app);
   console.log('Electron offline smoke test passed');
 } finally {
   if (app?.process().exitCode === null) await app.close();
   await rm(profile, { recursive: true, force: true, maxRetries: 5 });
+}
+
+async function checkMentions(page,app) {
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  const input=page.getByLabel('消息',{exact:true});
+  assert.deepEqual(await page.evaluate(()=>window.chat.choices('记忆')),[]);
+  assert.deepEqual(await page.evaluate(async()=> (await window.chat.choices()).map(c=>c.id)),['deep_research','manage.task']);
+  assert.deepEqual(await page.evaluate(async()=> (await window.chat.choices('任务')).map(c=>c.id)),['manage.task']);
+  await input.fill('请介绍 ');
+  await page.keyboard.insertText('@Ta');
+  await page.getByRole('option',{name:/Task/}).waitFor();
+  await input.press('Enter');
+  await input.locator('.mention').waitFor();
+  await page.keyboard.insertText(' 能做什么，先别执行');
+  await input.press('Enter');
+  await page.locator('.question .mention').waitFor();
+  await page.locator('.markdown strong').waitFor();
+  assert.equal(await app.evaluate(()=>globalThis.offeredWeb),false);
+  await app.evaluate(()=>globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  assert.equal(await page.locator('.task-panel').count(),0);
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await input.fill('请用');
+  await page.keyboard.insertText('@深度');
+  await input.press('Escape');
+  await input.evaluate(el=>el.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true})));
+  await input.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter',isComposing:true})));
+  await input.evaluate(el=>el.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})));
+  await page.getByRole('option',{name:/深度研究/}).waitFor();
+  await input.press('Escape');
+  assert.equal(await input.textContent(),'请用@深度');
+  assert.equal(await input.locator('.mention').count(),0);
+  await input.fill('请用');
+  await page.keyboard.insertText('@深度');
+  await page.getByRole('option',{name:/深度研究/}).waitFor();
+  await input.press('Enter');
+  await input.locator('.mention').waitFor();
+  await input.press('Backspace');
+  assert.equal(await input.textContent(),'请用');
+  await input.press('Control+z');
+  await input.locator('.mention').waitFor();
+  await page.keyboard.insertText('检查这个结论');
+  assert.equal(await input.textContent(),'请用深度研究检查这个结论');
+  await page.screenshot({path:'build/research-inline.png',scale:'css'});
+  await input.press('Enter');
+  await page.locator('.question .mention').waitFor();
+  await page.locator('.markdown strong').waitFor();
+  assert.ok(await app.evaluate(()=>globalThis.offeredWeb));
+  await app.evaluate(()=>globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  assert.equal(await page.locator('.research-progress').count(),0);
+  await input.fill('研究测试申请');
+  await input.press('Enter');
+  await page.getByText('允许本次任务').waitFor();
+  await page.screenshot({path:'build/research-approval.png',scale:'css'});
+  await page.getByText('允许本次任务').click();
+  await page.locator('.markdown strong').nth(1).waitFor();
+  assert.ok(await app.evaluate(()=>globalThis.offeredWeb));
+  await app.evaluate(()=>globalThis.finish());
+  await page.getByTitle('复制回复').nth(1).waitFor();
+  await input.fill('普通文字');
+  await input.evaluate(el=>{
+    const data=new DataTransfer();
+    data.setData('text/plain','@深度研究');
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  });
+  assert.equal(await input.locator('.mention').count(),0);
+  await input.press('Enter');
+  await page.locator('.markdown strong').nth(2).waitFor();
+  assert.equal(await app.evaluate(()=>globalThis.offeredWeb),false);
+  await app.evaluate(()=>globalThis.finish());
+  await page.getByTitle('复制回复').nth(2).waitFor();
+  await input.fill('研究测试申请');
+  await input.press('Enter');
+  await page.getByText('允许本次任务').waitFor();
+  await page.getByRole('button',{name:'拒绝',exact:true}).click();
+  await page.locator('.markdown strong').nth(3).waitFor();
+  assert.equal(await app.evaluate(()=>globalThis.offeredWeb),false);
+  if(!await page.locator('html.dark').count())await page.getByTitle('深色外观').click();
+  await input.fill('请核对');
+  await input.press('ArrowLeft');
+  await input.press('ArrowLeft');
+  await page.getByTitle('添加文件或提及').click();
+  await page.getByRole('option',{name:/深度研究/}).waitFor();
+  await page.screenshot({path:'build/research-menu.png',scale:'css'});
+  await page.getByRole('option',{name:/深度研究/}).click();
+  await input.locator('.mention').waitFor();
+  assert.equal(await input.textContent(),'请深度研究核对');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.getByText('撤回到草稿').waitFor();
+  await app.evaluate(()=>globalThis.finish());
+  await page.locator('.question .mention').nth(1).waitFor();
+  await page.locator('.markdown strong').nth(4).waitFor();
+  assert.ok(await app.evaluate(()=>globalThis.offeredWeb));
+  await app.evaluate(()=>globalThis.finish());
+  await page.getByTitle('复制回复').nth(4).waitFor();
+  assert.equal(await page.locator('.research-progress').count(),0);
+  await page.keyboard.insertText('@深度');
+  await page.getByRole('option',{name:/深度研究/}).waitFor();
+  await input.press('Tab');
+  await page.keyboard.insertText('联网查询工具设计');
+  await input.press('Enter');
+  await page.locator('.markdown strong').nth(5).waitFor();
+  await page.locator('.research-progress').getByText(/网页来源 1/).waitFor();
+  await app.evaluate(()=>globalThis.finish());
+  await page.getByTitle('复制回复').nth(5).waitFor();
+  await input.fill('下一条');
+  await input.press('Shift+Enter');
+  await page.keyboard.insertText('@深度');
+  await page.getByRole('option',{name:/深度研究/}).waitFor();
+  await input.press('Enter');
+  await input.locator('.mention').waitFor();
+  await page.screenshot({path:'build/research-dark.png',scale:'css'});
+  await page.setViewportSize({width:1100,height:760});
+  await page.reload();
+  await page.locator('.prompt').waitFor();
+  await page.getByTitle('请用@深度研究检查这个结论').first().click();
+  assert.equal(await input.textContent(),'下一条\n@深度研究');
+  assert.equal(await input.locator('.mention').count(),0);
 }

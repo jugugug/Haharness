@@ -1,5 +1,5 @@
 import { rankRecords } from '@haharness/memory';
-import { defineTool, ToolError, toolset } from '@haharness/tools';
+import { defineTool, ToolError, toolset } from '@haharness/ability';
 import type { Notebook } from './notebook.js';
 import { categories, type Category } from './protocol.js';
 import type { Message, Note } from './protocol.js';

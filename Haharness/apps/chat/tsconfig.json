@@ -14,7 +14,7 @@
     { "path": "../../packages/context" },
     { "path": "../../packages/hacore" },
     { "path": "../../packages/loop" },
-    { "path": "../../packages/tools" },
+    { "path": "../../packages/ability" },
     { "path": "../../packages/memory" },
     { "path": "../../packages/model" }
   ]
