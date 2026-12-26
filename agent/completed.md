@@ -6,9 +6,13 @@
 
 ## CHAT-005 切换联网时输入框上移
 
-**2026-12-26 · 未发布 · 桌面 Chat / 输入体验**　固定窗口和草稿反复切换「联网」时，首页字标与输入框上下跳动，已有对话消息可视区缩小、底部正文随之移动。
+**2026-12-26 · 未发布 · 桌面 Chat / 输入体验**　固定窗口和草稿反复切换「联网」时，首页字标与输入框上下跳动，已有对话消息可视区缩小、底部正文随之移动。首轮修复见 `472c750`，独立审查后补充修复排队/撤回时的资料卡片位移。
 
-**复现与原因**　[Composer](../Haharness/apps/chat/ui/conversation.tsx) 在 `.composer` 下方、同一 `.write-area` 内按条件插入 `.web-hint`（`13px` 行高 `1.65` 与 `8px` 上下外边距，单行占 `37.5 px`，窄主栏换行占 `58.9 px`），另在排队时插入 `.queued`（占 `40 px`）。实测修复前：新对话首页（1220×810 与 600×480）切换「联网」或选择 `@深度研究` 均令 `.intro` 与 `.composer` 上移 `18.7 px`；已有长回答对话中 `.composer` 上移 `37.5 px`（761×480 窄主栏 `58.9 px`）、`.viewport` 同步缩小且跟随底部时正文上跳；生成中排队下一条令 `.composer` 上移 `40 px`，叠加 `@深度研究` 时框下并存两行提示。
+**复现与原因**　[Composer](../Haharness/apps/chat/ui/conversation.tsx) 在 `.composer` 下方、同一 `.write-area` 内按条件插入 `.web-hint`（`13px` 行高 `1.65` 与 `8px` 上下外边距，单行占 `37.5 px`，窄主栏换行占 `58.9 px`），另在排队时插入 `.queued`（占 `40 px`）。此外，排队时 [Composer](../Haharness/apps/chat/ui/conversation.tsx) 原通过省略 `remove` 回调令 [Materials](../Haharness/apps/chat/ui/drafts.tsx) 从 DOM 移除每张卡片的删除按钮（`29 px` 宽 + `8 px` 间距 = `37 px`）以及多段预览 `.pick-row` 中的「清空 / 自动选取」按钮，导致：
+
+- 首页（1220×810 与 600×480）切换「联网」或选择 `@深度研究` 令 `.intro` 与 `.composer` 上移 `18.7 px`；已有长回答对话 `.composer` 上移 `37.5 px`（761×480 窄主栏 `58.9 px`）、`.viewport` 同步缩小且跟随底部时正文上跳。
+- 生成中排队下一条原令 `.composer` 上移 `40 px`，叠加 `@深度研究` 时框下并存两行提示。
+- 携带资料排队/撤回时：临界长度文件名在删除按钮移除后重新换行（`20.0 px` 位移）；3 个附件或 5 条引用因每卡缩窄 `37 px` 从 2 行塌缩为 1 行（1220×810 下 `.composer` 与 `.viewport` 跳动 `63.3–63.4 px`）；窄高（600×480 生成中 `<= 620 px`）单条/多条卡片因缺少 `29 px` 按钮每行缩高 `8.3 px`；展开长文本预览缩高 `20.0 px`，展开多段 PDF 的 `.pick-row` 缩高 `6.0 px`、变宽 `37.0 px`。
 
 **修复与边界处理**
 
@@ -16,10 +20,10 @@
 - **独立复核的同类场景**：
   - `@深度研究`：同步移除框下重复 `.web-hint`，保留[提及菜单](../Haharness/apps/chat/ui/mentions.tsx)与行内标签悬停中的联网及费用说明，选中时「联网」按钮仍呈禁用选中态。
   - 会话已有可复用资料（`.file-policy`）：在 [workspace.css](../Haharness/apps/chat/ui/workspace.css) 增加 `@container (max-width:600px)` 下 `.file-policy small { flex-basis:100%; }` 并收紧 `row-gap: 2px`，使窄窗与拖宽侧栏后的窄主栏（761×480）在切换「联网」时保持相同行数与高度，同时维持跳过旧文件的勾选禁用逻辑。
-  - 生成中排队与撤回（`.queued`）：将排队状态（含深度思考标记）与「撤回到草稿」按钮移入 `.composer .tools`，替换排队期间已禁用的草稿工具按钮并保留右侧停止按钮，排队和撤回均保持 `.tools` 高度 `29 px` 不变，与 `@深度研究` 共存时不再叠加框下提示。
+  - 生成中排队与撤回（`.queued` 与 `.materials`）：将排队状态（含深度思考标记）与「撤回到草稿」按钮移入 `.composer .tools`，替换排队期间已禁用的草稿工具按钮并保留右侧停止按钮，排队和撤回均保持 `.tools` 高度 `29 px` 不变且不叠加框下提示；[Materials](../Haharness/apps/chat/ui/drafts.tsx) 新增 `disabled` 属性，排队时改为就地禁用移除按钮与 `.pick-row` 的「清空 / 自动选取」（与现有分段勾选框一致，并在 [workspace.css](../Haharness/apps/chat/ui/workspace.css) 补充 `.material button:disabled` 弱化态与 `.pick-row button:enabled:hover`），保持所有卡片、预览与按钮占位完全稳定，同时继续允许展开/收起预览并禁止排队期间删改资料。
   - 冲突错误与真实内容增高：`@深度研究` 与新文件冲突时保留框下 `role="alert"` 提示（`.write-area > .error`）并继续阻止发送；移除文件或提及后立即消除错误且不残留空行。附件、引用与多行草稿仍允许自然撑高输入框。
 
-**验证**　在[外观回归](../Haharness/apps/chat/test/appearance.mjs)新增 `checkComposerStability`，并在[桌面回归](../Haharness/apps/chat/test/desktop.mjs)更新联网提示断言并接入该检查。离线模拟网络与临时目录验证覆盖浅/深色外观、1220×810 / 761×480（含 320 px 侧栏）/ 600×480、新对话首页与长回答（底部跟随与上翻阅读）、上下文用量弹出层、深度思考 / `+` 菜单 / `@Task` 对照、`@深度研究` 增删撤与文件冲突、可复用资料切换及生成中排队撤回：上述非内容增高场景中 `.intro`、`.composer`、`.write-area`、`.file-policy`、`.viewport`、`footer`、`scrollTop` 及正文位置变化均为 `0.0 px`。`npm run check` 175/175 与本地示例通过，`npm run test:desktop` 通过。
+**验证**　在[外观回归](../Haharness/apps/chat/test/appearance.mjs)新增并扩展 `checkComposerStability`，并在[桌面回归](../Haharness/apps/chat/test/desktop.mjs)更新联网提示断言并接入该检查。离线模拟网络与临时目录验证覆盖：浅/深色外观、1220×810 / 761×480（含 320 px 侧栏）/ 600×480、新对话首页与长回答（底部跟随与上翻阅读）、上下文用量弹出层、深度思考 / `+` 菜单 / `@Task` 对照、`@深度研究` 增删撤与文件冲突、可复用资料切换，以及生成中普通草稿、`@深度研究`、长文件名附件（验证 1220 下真实 2 行换行，含收起与展开预览）、3 个多附件跨行、多段 PDF（`区域简报.pdf`，含收起与展开 `.pick-row`）、单条引用（收起与展开）及 5 条多引用跨行的排队与撤回，同时校验排队时资料区全部按钮与勾选框禁用、撤回后恢复。上述全部场景中 `.intro`、`.composer`、`.write-area`、`.draft-info`、`.materials`、`.pick-row`、各 `.material` 卡片尺寸与坐标、`.file-policy`、`.viewport`、`footer`、`scrollTop` 及正文位置变化均为 `0.0 px`。`npm run check` 175/175 与本地示例通过，`npm run test:desktop` 通过。
 
 **已知限制**　验证基于模拟网络、标准缩放（100%）与合成事件；150% 系统缩放与原生输入法仍待真机人工抽检。
 

@@ -283,7 +283,7 @@ export function Composer({ shared, options, draft, change, submit, generating, r
       onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) drag(false); }}
       onDrop={(e) => { e.preventDefault(); drag(false); if (!queued) add(Array.from(e.dataTransfer.files)); }}>
       {(parts.length > 0 || shared > 0) && <div className="draft-info">
-        {!!parts.length && <Materials parts={parts} selected={selected} select={select} {...(!queued && { remove })}/>}
+        {!!parts.length && <Materials parts={parts} selected={selected} select={select} remove={remove} disabled={queued}/>}
         {!!parts.length && <small className={issue ? 'error' : 'file-hint'}>
           {issue || (parts.some((p) => p.issue) ? '本地预览，未发送。' :
             '将发送 ' + size.toLocaleString() + ' 字' + (images ? '及 ' + images + ' 张图' : '') +

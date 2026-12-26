@@ -108,7 +108,7 @@
 .context-info meter { width:100%; }
 .context-info meter::-webkit-meter-optimum-value { background:var(--secondary); }
 .context-info button { text-align:left; overflow-wrap:anywhere; }
-.context-info [popover] button:hover,.source-links button:hover,.pick-row button:hover { text-decoration:underline; }
+.context-info [popover] button:hover,.source-links button:hover,.pick-row button:enabled:hover { text-decoration:underline; }
 .segments > div:has(label) { display:grid; grid-template-columns:minmax(85px, 24%) minmax(0, 1fr);
   align-items:start; gap:10px; border-top:1px solid var(--rule); padding:5px 2px; }
 .segments > div:has(label) pre { font:inherit; line-height:1.5; padding:3px; }
@@ -116,6 +116,7 @@
 .segments label:has(input:checked) { color:var(--accent); font-weight:500; }
 .segments > div:has(input:not(:checked)) pre { color:var(--secondary); }
 .material summary small { margin-left:12px; font-size:12px; }
+.material button:disabled { opacity:.38; }
 .tools button:disabled:not(.send) { opacity:.55; }
 @media (max-width:740px) {
   .segments > div:has(label) { grid-template-columns:1fr; gap:0; }

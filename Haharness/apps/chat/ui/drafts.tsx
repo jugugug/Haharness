@@ -99,9 +99,10 @@ export function payload(draft: Draft) {
 }
 
 export type SelectParts = (key: string, indices: number[] | undefined) => void;
-export function Materials({ parts, selected, select, remove }: {
-  parts: Part[]; selected: number[][]; select: SelectParts; remove?: (key: string) => void;
+export function Materials({ parts, selected, select, remove, disabled = false }: {
+  parts: Part[]; selected: number[][]; select: SelectParts; remove?: (key: string) => void; disabled?: boolean;
 }) {
+  const locked = disabled || !remove;
   return <div className="materials">{parts.map((p, i) => {
     const list = p.segments, chosen = selected[i]!;
     const first = list?.[chosen[0] ?? 0];
@@ -120,12 +121,12 @@ export function Materials({ parts, selected, select, remove }: {
           /\.[ct]sv$/i.test(p.title) ? '按记录计行，后续片段附短首行。' : first?.imageUrl ? '图片仅发送首帧，长边最多 1600 像素。' : '按行提取正文。'}</small>}
         {list && list.length > 1 && <div className="pick-row">
           <span>仅发送勾选内容 · 自动选取最多 4 段</span>
-          {remove && <><button onClick={() => select(p.key, [])}>清空</button>
-            <button onClick={() => select(p.key, undefined)}>自动选取</button></>}
+          {remove && <><button type="button" disabled={locked} onClick={() => select(p.key, [])}>清空</button>
+            <button type="button" disabled={locked} onClick={() => select(p.key, undefined)}>自动选取</button></>}
         </div>}
         {list && <div className="segments">{list.map((part, n) => <div key={n}>
           {list.length > 1 && <label>
-            <input type="checkbox" checked={chosen.includes(n)} disabled={!remove}
+            <input type="checkbox" checked={chosen.includes(n)} disabled={locked}
               onChange={(e) => select(p.key, e.target.checked ? [...chosen, n].sort((a, b) => a - b) : chosen.filter((j) => j !== n))}/>
             {part.location}</label>}
           {part.imageUrl ? <img loading="lazy" src={part.imageUrl} alt={part.location}/> :
@@ -133,7 +134,7 @@ export function Materials({ parts, selected, select, remove }: {
         </div>)}</div>}
         {p.text && <pre>{p.text}</pre>}
       </details>
-      {remove && <button className="icon" title={'移除 ' + p.title} onClick={() => remove(p.key)}><X/></button>}
+      {remove && <button type="button" className="icon" disabled={locked} title={'移除 ' + p.title} onClick={() => remove(p.key)}><X/></button>}
     </div>;
   })}</div>;
 }

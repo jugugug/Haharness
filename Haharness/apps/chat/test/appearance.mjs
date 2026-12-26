@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { report } from './fixtures.mjs';
 
 const positions = (page) => page.locator('.brand, .identity button, .bar .title, .bar .theme').evaluateAll(
   (nodes) => nodes.map((el) => {
@@ -172,9 +173,16 @@ const composerMetrics = (page) => page.evaluate(() => {
     intro: rect('.intro'),
     composer: rect('.composer'),
     writeArea: rect('.write-area'),
+    draftInfo: rect('.draft-info'),
+    materials: rect('.materials'),
+    pickRow: rect('.pick-row'),
     filePolicy: rect('.file-policy'),
     viewport: rect('.viewport'),
     footer: rect('footer'),
+    materialBoxes: Array.from(document.querySelectorAll('.material')).map((el) => {
+      const b = el.getBoundingClientRect();
+      return { x: +b.x.toFixed(1), y: +b.y.toFixed(1), width: +b.width.toFixed(1), height: +b.height.toFixed(1) };
+    }),
     scrollTop: vp ? +vp.scrollTop.toFixed(1) : null,
     firstH: firstH ? +firstH.getBoundingClientRect().y.toFixed(1) : null,
     lastP: lastP ? +lastP.getBoundingClientRect().y.toFixed(1) : null,
@@ -188,6 +196,7 @@ export async function checkComposerStability(page, app) {
   const input = page.getByLabel('消息', { exact: true });
   const web = page.getByRole('button', { name: '联网', exact: true });
   const think = page.getByRole('button', { name: '深度思考', exact: true });
+  const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const setDark = async (dark) => {
     const isDark = await page.locator('html.dark').count() > 0;
     if (isDark !== dark) {
@@ -201,6 +210,10 @@ export async function checkComposerStability(page, app) {
     assert.deepEqual(after.intro, before.intro, label + ' 首页字标位移');
     assert.deepEqual(after.composer, before.composer, label + ' 输入框位移或高度变化');
     assert.deepEqual(after.writeArea, before.writeArea, label + ' write-area 尺寸变化');
+    assert.deepEqual(after.draftInfo, before.draftInfo, label + ' draft-info 尺寸变化');
+    assert.deepEqual(after.materials, before.materials, label + ' materials 容器尺寸变化');
+    assert.deepEqual(after.pickRow, before.pickRow, label + ' pick-row 尺寸变化');
+    assert.deepEqual(after.materialBoxes, before.materialBoxes, label + ' 附件/引用卡片位置或尺寸变化');
     assert.deepEqual(after.filePolicy, before.filePolicy, label + ' file-policy 高度变化');
     assert.deepEqual(after.viewport, before.viewport, label + ' 消息可视区变化');
     assert.deepEqual(after.footer, before.footer, label + ' 上下文用量位置变化');
@@ -363,7 +376,7 @@ export async function checkComposerStability(page, app) {
     assertStable(base, await composerMetrics(page), tag + ' 关闭联网');
   }
 
-  // 4. 生成中排队下一条与撤回（含 @深度研究）：不增高且不叠加提示
+  // 4. 生成中排队下一条与撤回（普通、@深度研究、长文件名附件、多附件、多段 PDF 预览及引用）
   await page.setViewportSize({ width: 1220, height: 810 });
   await app.evaluate((_, text) => { globalThis.rich = text; }, longReply);
   await input.click();
@@ -371,18 +384,37 @@ export async function checkComposerStability(page, app) {
   await input.press('Enter');
   await page.locator('article').nth(1).getByRole('heading', { name: '长文稳定性测试' }).waitFor();
 
+  const checkQueueCycle = async (label, extraCheck) => {
+    await settle();
+    const before = await composerMetrics(page);
+    await page.getByTitle('本轮成功后自动发送').click();
+    await page.locator('.composer .tools .queued').waitFor();
+    await settle();
+    assertStable(before, await composerMetrics(page), label + ' 排队');
+    if (extraCheck) await extraCheck(true);
+    await page.getByRole('button', { name: '撤回到草稿', exact: true }).click();
+    await page.locator('.composer .tools .queued').waitFor({ state: 'detached' });
+    await settle();
+    assertStable(before, await composerMetrics(page), label + ' 撤回');
+    if (extraCheck) await extraCheck(false);
+    return before;
+  };
+  const checkMaterialLocks = async (locked) => {
+    const buttons = page.locator('.material button, .material .segments input[type=checkbox]');
+    const count = await buttons.count();
+    assert.ok(count > 0);
+    for (let i = 0; i < count; i++) {
+      assert.equal(await buttons.nth(i).isDisabled(), locked);
+    }
+  };
+
   for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
     const tag = `排队 ${size.width}x${size.height}`;
     await page.setViewportSize(size);
     await input.click();
     await input.fill('排队草稿');
-    const beforeQueue = await composerMetrics(page);
-    await page.getByTitle('本轮成功后自动发送').click();
-    await page.locator('.composer .tools .queued').waitFor();
-    assertStable(beforeQueue, await composerMetrics(page), tag + ' 普通排队');
-    await page.getByRole('button', { name: '撤回到草稿', exact: true }).click();
+    await checkQueueCycle(tag + ' 普通');
     assert.equal(await input.textContent(), '排队草稿');
-    assertStable(beforeQueue, await composerMetrics(page), tag + ' 普通撤回');
 
     await input.click();
     await input.fill('请用');
@@ -391,13 +423,100 @@ export async function checkComposerStability(page, app) {
     await input.press('Enter');
     await input.locator('.mention').waitFor();
     await page.keyboard.insertText('核对');
-    const beforeResearchQueue = await composerMetrics(page);
-    await page.getByTitle('本轮成功后自动发送').click();
-    await page.locator('.composer .tools .queued').waitFor();
-    assertStable(beforeResearchQueue, await composerMetrics(page), tag + ' 研究提及排队');
-    await page.getByRole('button', { name: '撤回到草稿', exact: true }).click();
+    await checkQueueCycle(tag + ' 研究提及');
     assert.equal(await input.locator('.mention').count(), 1);
-    assertStable(beforeResearchQueue, await composerMetrics(page), tag + ' 研究提及撤回');
+  }
+
+  // 4a. 长文件名附件（收起与展开预览，覆盖文件名换行临界宽度）
+  await page.setViewportSize({ width: 1220, height: 810 });
+  await input.click();
+  await input.fill('检查附件排队');
+  const longFileName = '2026年度桌面端输入区布局稳定性与长文件名换行行为边界回归测试验证文档_第一阶段修订归档_最终定稿版.txt';
+  await page.locator('input[type=file]').setInputFiles({
+    name: longFileName, mimeType: 'text/plain',
+    buffer: Buffer.from('一二三四五六七八九十'.repeat(5) + '这是一行在展开预览时验证换行稳定性的正文内容。'),
+  });
+  await page.getByText(/将发送/).waitFor();
+  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
+    await page.setViewportSize(size);
+    await settle();
+    if (size.width === 1220) {
+      // 确保测试文件名在 1220 宽窗下真实换行（收起时 2 行标题 + 1 行小字）
+      assert.ok(await page.locator('.material summary').first().evaluate((el) => el.getBoundingClientRect().height >= 55));
+    }
+    await checkQueueCycle(`长文件名收起 ${size.width}x${size.height}`, checkMaterialLocks);
+    await page.locator('.material summary').first().click();
+    await page.locator('.material details[open]').waitFor();
+    await checkQueueCycle(`长文件名展开 ${size.width}x${size.height}`, checkMaterialLocks);
+    await page.locator('.material summary').first().click();
+    await page.locator('.material details[open]').waitFor({ state: 'detached' });
+  }
+  await page.setViewportSize({ width: 1220, height: 810 });
+  await page.getByTitle('移除 ' + longFileName).click();
+
+  // 4b. 多个附件跨行排布（1220 下 3 个文件跨 2 行，排队不得塌缩为 1 行）
+  const multiFiles = [
+    { name: '架构评审记录_第一阶段.txt', mimeType: 'text/plain', buffer: Buffer.from('附件一') },
+    { name: '性能基准测试_第二阶段.txt', mimeType: 'text/plain', buffer: Buffer.from('附件二') },
+    { name: '界面交互走查_第三阶段.txt', mimeType: 'text/plain', buffer: Buffer.from('附件三') },
+  ];
+  await page.locator('input[type=file]').setInputFiles(multiFiles);
+  await page.getByText(/将发送/).waitFor();
+  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
+    await page.setViewportSize(size);
+    const snap = await checkQueueCycle(`多附件 ${size.width}x${size.height}`, checkMaterialLocks);
+    assert.equal(snap.materialBoxes.length, 3);
+    assert.ok(snap.materialBoxes[2].y > snap.materialBoxes[0].y, '多附件应真实跨行');
+  }
+  await page.setViewportSize({ width: 1220, height: 810 });
+  for (const f of multiFiles) await page.getByTitle('移除 ' + f.name).click();
+
+  // 4c. 多段 PDF 展开预览（.pick-row 含清空/自动选取与勾选框）
+  await page.locator('input[type=file]').setInputFiles({
+    name: '区域简报.pdf', mimeType: 'application/pdf', buffer: report(),
+  });
+  await page.getByText(/自动选取 3/).waitFor({ timeout: 15000 });
+  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
+    await page.setViewportSize(size);
+    await checkQueueCycle(`多段PDF收起 ${size.width}x${size.height}`, checkMaterialLocks);
+    await page.locator('.material summary').first().click();
+    await page.locator('.material details[open]').waitFor();
+    await checkQueueCycle(`多段PDF展开 ${size.width}x${size.height}`, checkMaterialLocks);
+    await page.locator('.material summary').first().click();
+    await page.locator('.material details[open]').waitFor({ state: 'detached' });
+  }
+  await page.setViewportSize({ width: 1220, height: 810 });
+  await page.getByTitle('移除 区域简报.pdf').click();
+
+  // 4d. 引用（单条收起/展开 + 多条跨行）
+  const addQuote = async () => {
+    await page.locator('article').nth(1).locator('.markdown p').first().evaluate((node) => {
+      const r = document.createRange();
+      r.selectNodeContents(node);
+      document.getSelection().removeAllRanges();
+      document.getSelection().addRange(r);
+      node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    });
+    await page.getByRole('button', { name: '引用选中内容', exact: true }).click();
+  };
+  await addQuote();
+  await page.locator('.material').first().waitFor();
+  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
+    await page.setViewportSize(size);
+    await checkQueueCycle(`单引用收起 ${size.width}x${size.height}`, checkMaterialLocks);
+    await page.locator('.material summary').first().click();
+    await page.locator('.material details[open]').waitFor();
+    await checkQueueCycle(`单引用展开 ${size.width}x${size.height}`, checkMaterialLocks);
+    await page.locator('.material summary').first().click();
+    await page.locator('.material details[open]').waitFor({ state: 'detached' });
+  }
+  await page.setViewportSize({ width: 1220, height: 810 });
+  for (let i = 0; i < 4; i++) await addQuote();
+  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
+    await page.setViewportSize(size);
+    const snap = await checkQueueCycle(`多引用 ${size.width}x${size.height}`, checkMaterialLocks);
+    assert.equal(snap.materialBoxes.length, 5);
+    assert.ok(snap.materialBoxes[4].y > snap.materialBoxes[0].y, '多引用应真实跨行');
   }
 
   await page.getByTitle('停止生成').click();
