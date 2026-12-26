@@ -7,7 +7,7 @@ import { createHacore } from '@haharness/hacore';
 import { generateMessage, lookupWeb, ModelError, type MessageInput, type TextMessage } from '@haharness/model';
 import { boundedLoop, runLoop } from '@haharness/loop';
 import { summarizeTask } from '@haharness/ability';
-import { Conversations } from '@haharness/chat/conversations';
+import { Conversations, restoreRecoveredParts, validateMaterials } from '@haharness/chat/conversations';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteMemory } from '@haharness/memory';
 
@@ -1969,4 +1969,206 @@ test('CHAT-014 (第三轮): 等待 tools.request 工具授权期间动态临界�
   assert.equal(tDone.thread.messages[1]!.status, 'complete',
     `calling_tool 期间精确临界长度(${callingAccepted})不得触发 CONTEXT_OVERFLOW: ${tDone.thread.messages[1]!.error}`);
   assert.equal(ctEdge.getCalls(), 2);
+});
+
+test('CHAT-013 (专项): 同名附件身份、多片段分组、交错顺序、关闭重开与旧记录保守恢复', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chat013-attach-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'chats.sqlite');
+  const { core, db } = createEnv(t, dbPath);
+
+  // 1. validateMaterials 严格模式校验内部 attachment 必须为 UUID，绝不允许绝对路径或任意字符串
+  const uuid1 = crypto.randomUUID();
+  const uuid2 = crypto.randomUUID();
+  const uuid3 = crypto.randomUUID();
+  const validStrict = validateMaterials([
+    { title: 'alpha.txt', location: '第 1 行', text: 'F-Review-000', attachment: uuid1, reusable: true },
+    { title: '引用提问', text: '原文', message: uuid2 },
+  ], { strictImage: true, strictMessageId: true });
+  assert.equal(validStrict[0]!.attachment, uuid1);
+  assert.equal(validStrict[1]!.attachment, undefined, '引用资料不得附带文件 attachment 标识');
+  assert.throws(() => validateMaterials([
+    { title: 'alpha.txt', location: '第 1 行', text: 'x', attachment: 'C:\\Users\\secret\\alpha.txt' },
+  ], { strictImage: true, strictMessageId: true }), /无效附件标识/);
+  assert.throws(() => validateMaterials([
+    { title: 'alpha.txt', location: '第 1 行', text: 'x', attachment: '/etc/passwd' },
+  ], { strictImage: true, strictMessageId: true }), /无效附件标识/);
+
+  // 辅助：模拟前端 payload(draft) 从恢复后的 RecoveredPart[] 重新组装发送材料（默认 once=true -> reusable:false）
+  const rebuildPayload = (parts: ReturnType<typeof restoreRecoveredParts>['parts']) =>
+    parts.flatMap<ReturnType<typeof validateMaterials>[number]>((p) => p.segments
+      ? (p.selected ?? p.segments.map((_, i) => i)).map((n) => ({
+          title: p.title, ...p.segments![n]!, attachment: p.key, reusable: false,
+        }))
+      : [{ title: p.title, text: p.text, ...(p.message && { message: p.message }) }]);
+
+  // 2. 场景 A & B（停止回滚 + 失败回滚 + close() 重开）：同名文本 A->B->A、同名图片 A->B->C 与内部标识零泄露
+  const imgA = 'data:image/png;base64,QUFBQUFB';
+  const imgB = 'data:image/png;base64,QkJCQkJC';
+  const imgC = 'data:image/png;base64,Q0NDQ0ND';
+  core.register(generateMessage, () => ({ model: 'mock', text: '原完整回答-ORDER' }));
+  const base = await db.ask('t-order', { type: 'send', question: '基准问题' }, noop, noop);
+  const qId = base.thread.messages[0]!.id;
+
+  // 2a. 重新生成中追加同名文本 alpha(000) -> beta(001) -> alpha(002) -> 停止回滚 -> 恢复 -> 核对实际模型请求
+  let runA = '';
+  let stepA = 0;
+  let origReqA: MessageInput | undefined;
+  const gA1 = Promise.withResolvers<void>();
+  const gA2 = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    stepA++;
+    if (stepA === 1) {
+      gA1.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    origReqA = input;
+    gA2.resolve();
+    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    return { model: 'mock', text: '' };
+  });
+  const jobA = db.ask('t-order', { type: 'regenerate', target: qId }, (th) => { runA = th.messages[1]!.run!.id; }, noop);
+  await gA1.promise;
+  db.control('t-order', runA, {
+    type: 'supplement',
+    text: '请按顺序比较这三份资料',
+    materials: [
+      { title: 'alpha.txt', location: '第 1 行', text: 'F-Review-000', attachment: uuid1, reusable: true },
+      { title: 'beta.txt', location: '第 1 行', text: 'F-Review-001', attachment: uuid2, reusable: true },
+      { title: 'alpha.txt', location: '第 1 行', text: 'F-Review-002', attachment: uuid3, reusable: true },
+    ],
+  });
+  await gA2.promise;
+  db.stop('t-order');
+  const resA = await jobA;
+  assert.doesNotMatch(JSON.stringify(origReqA!.messages), /"attachment"\s*:/, '模型请求不得包含内部 attachment 字段');
+  const rbA = resA.thread.messages[1]!.rolledBackRevisions!.at(-1)!;
+  assert.equal(rbA.materials!.length, 3);
+  assert.deepEqual(rbA.materials!.map((m) => m.attachment), [uuid1, uuid2, uuid3]);
+  assert.deepEqual(rbA.materials!.map((m) => m.reusable), [false, false, false], '回滚恢复不得保留会话复用授权');
+
+  const restoredA = restoreRecoveredParts(rbA.materials);
+  assert.equal(restoredA.hasLocalFiles, true);
+  assert.equal(restoredA.parts.length, 3, '同名文本 A->B->A 必须恢复为 3 个独立附件');
+  assert.equal(new Set(restoredA.parts.map((p) => p.key)).size, 3);
+  assert.deepEqual(restoredA.parts.map((p) => [p.title, p.segments![0]!.text]), [
+    ['alpha.txt', 'F-Review-000'],
+    ['beta.txt', 'F-Review-001'],
+    ['alpha.txt', 'F-Review-002'],
+  ]);
+
+  // 单独删除第一个同名附件不影响第二个同名附件
+  const afterDeleteFirst = restoredA.parts.filter((p) => p.key !== restoredA.parts[0]!.key);
+  assert.equal(afterDeleteFirst.length, 2);
+  assert.deepEqual(afterDeleteFirst.map((p) => [p.title, p.segments![0]!.text]), [
+    ['beta.txt', 'F-Review-001'],
+    ['alpha.txt', 'F-Review-002'],
+  ]);
+
+  // 将完整恢复的 3 份资料重新发送，核对实际模型请求顺序与编号对应完全一致
+  let resentReqA: MessageInput | undefined;
+  core.replace(generateMessage, (input) => { resentReqA = input; return { model: 'mock', text: '重发完成' }; });
+  await db.ask('t-order', { type: 'send', question: rbA.text, materials: rebuildPayload(restoredA.parts) }, noop, noop);
+  const resentUserA = (resentReqA!.messages.at(-1) as TextMessage).content;
+  assert.ok(resentUserA.indexOf('F-Review-000') < resentUserA.indexOf('F-Review-001'));
+  assert.ok(resentUserA.indexOf('F-Review-001') < resentUserA.indexOf('F-Review-002'));
+  assert.doesNotMatch(resentUserA, /"attachment"\s*:/);
+
+  // 2b. 同名图片 image.png(A) -> ref.png(B) -> image.png(C) + close() 重开持久化 -> 重发核对 images 数组精确一致
+  let runImg = '';
+  let stepImg = 0;
+  const gI1 = Promise.withResolvers<void>();
+  const gI2 = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    stepImg++;
+    if (stepImg === 1) {
+      gI1.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    gI2.resolve();
+    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    return { model: 'mock', text: '' };
+  });
+  const jobImg = db.ask('t-order', { type: 'regenerate', target: qId }, (th) => { runImg = th.messages[1]!.run!.id; }, noop);
+  await gI1.promise;
+  db.control('t-order', runImg, {
+    type: 'supplement',
+    text: '比较第一张和第二张图片',
+    materials: [
+      { title: 'image.png', location: '首帧', text: '图片', imageUrl: imgA, attachment: crypto.randomUUID(), reusable: true },
+      { title: 'ref.png', location: '首帧', text: '图片', imageUrl: imgB, attachment: crypto.randomUUID(), reusable: true },
+      { title: 'image.png', location: '首帧', text: '图片', imageUrl: imgC, attachment: crypto.randomUUID(), reusable: true },
+    ],
+  });
+  await gI2.promise;
+  db.close();
+  await jobImg;
+
+  const reopened = new Conversations(dbPath, () => core);
+  try {
+    const loaded = reopened.list().find((x) => x.id === 't-order')!;
+    const rbImg = loaded.messages[1]!.rolledBackRevisions!.find((r) => r.text === '比较第一张和第二张图片')!;
+    assert.ok(rbImg && rbImg.materials?.length === 3);
+    const restoredImg = restoreRecoveredParts(rbImg.materials);
+    assert.equal(restoredImg.parts.length, 3, 'close() 重开后三张同名图片必须恢复为 3 个独立附件');
+    let resentImgReq: MessageInput | undefined;
+    core.replace(generateMessage, (input) => { resentImgReq = input; return { model: 'mock', text: '图片重发完成' }; });
+    await reopened.ask('t-order', { type: 'send', question: rbImg.text, materials: rebuildPayload(restoredImg.parts) }, noop, noop);
+    const sentMsg = resentImgReq!.messages.at(-1) as TextMessage;
+    assert.deepEqual(sentMsg.images, [imgA, imgB, imgC], '重发后图片二进制顺序必须与原始顺序 A->B->C 逐项一致');
+  } finally {
+    reopened.close();
+  }
+
+  // 3. 纯恢复边界矩阵：相邻同名、三份同名不同内容、单多片段、双同名多片段、交错混合、旧版无 attachment 保守恢复
+  const gSingle = crypto.randomUUID();
+  const gMulti1 = crypto.randomUUID();
+  const gMulti2 = crypto.randomUUID();
+
+  // 3a. 相邻两个同名文件 + 三个同名不同内容文件
+  const adj = restoreRecoveredParts([
+    { title: 'same.txt', location: '第 1 行', text: 'S-1', attachment: crypto.randomUUID() },
+    { title: 'same.txt', location: '第 1 行', text: 'S-2', attachment: crypto.randomUUID() },
+    { title: 'same.txt', location: '第 1 行', text: 'S-3', attachment: crypto.randomUUID() },
+  ]);
+  assert.equal(adj.parts.length, 3);
+  assert.deepEqual(adj.parts.map((p) => p.segments![0]!.text), ['S-1', 'S-2', 'S-3']);
+
+  // 3b. 单个多片段文件
+  const soloMulti = restoreRecoveredParts([
+    { title: 'solo.txt', location: '第 1–50 行', text: 'P1', attachment: gSingle },
+    { title: 'solo.txt', location: '第 51–100 行', text: 'P2', attachment: gSingle },
+  ]);
+  assert.equal(soloMulti.parts.length, 1);
+  assert.deepEqual(soloMulti.parts[0]!.selected, [0, 1]);
+  assert.deepEqual(soloMulti.parts[0]!.segments!.map((s) => s.text), ['P1', 'P2']);
+
+  // 3c. 两个相邻同名多片段文件 + 引用 + 图片交错排列
+  const complex = restoreRecoveredParts([
+    { title: 'report.txt', location: '第 1 行', text: 'M1-A', attachment: gMulti1 },
+    { title: 'report.txt', location: '第 2 行', text: 'M1-B', attachment: gMulti1 },
+    { title: 'report.txt', location: '第 1 行', text: 'M2-A', attachment: gMulti2 },
+    { title: 'report.txt', location: '第 2 行', text: 'M2-B', attachment: gMulti2 },
+    { title: '引用回答', text: 'Q-MID', message: 'msg-ref-1' },
+    { title: 'pic.png', location: '首帧', text: '图片', imageUrl: imgB, attachment: crypto.randomUUID() },
+    { title: 'report.txt', location: '第 1 行', text: 'M3-SINGLE', attachment: crypto.randomUUID() },
+  ]);
+  assert.equal(complex.parts.length, 5);
+  assert.deepEqual(complex.parts[0]!.segments!.map((s) => s.text), ['M1-A', 'M1-B']);
+  assert.deepEqual(complex.parts[1]!.segments!.map((s) => s.text), ['M2-A', 'M2-B']);
+  assert.equal(complex.parts[2]!.message, 'msg-ref-1');
+  assert.equal(complex.parts[3]!.segments![0]!.imageUrl, imgB);
+  assert.deepEqual(complex.parts[4]!.segments!.map((s) => s.text), ['M3-SINGLE']);
+
+  // 3d. 旧版缺少 attachment 字段的恢复记录：采取保守恢复，绝不按文件名合并或重排
+  const legacy = restoreRecoveredParts([
+    { title: 'alpha.txt', location: '第 1 行', text: 'OLD-000', reusable: false },
+    { title: 'beta.txt', location: '第 1 行', text: 'OLD-001', reusable: false },
+    { title: 'alpha.txt', location: '第 1 行', text: 'OLD-002', reusable: false },
+    { title: 'alpha.txt', location: '第 2 行', text: 'OLD-003', reusable: false },
+  ]);
+  assert.equal(legacy.parts.length, 4, '旧版缺少 attachment 字段不得按文件名或相邻位置静默合并');
+  assert.deepEqual(legacy.parts.map((p) => p.segments![0]!.text), ['OLD-000', 'OLD-001', 'OLD-002', 'OLD-003']);
 });

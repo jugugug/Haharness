@@ -1,5 +1,5 @@
 import { checkComposerStability, checkLayout, checkPreferences, checkWhileWriting } from './appearance.mjs';
-import { checkAgent, checkDiagnostics, checkSecondRoundDesktop, checkThirdRoundDesktop } from './agent-desktop.mjs';
+import { checkAgent, checkDiagnostics, checkRecoveryAttachmentOrder, checkSecondRoundDesktop, checkThirdRoundDesktop } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -95,14 +95,32 @@ async function start() {
   return page;
 }
 
+async function closeApp() {
+  if (!app) return;
+  const current = app;
+  app = undefined;
+  try {
+    if (current.process().exitCode === null) await current.close();
+  } catch { /* already closed */ }
+}
+
 try {
   let page = await start();
+  const restart = async (between) => {
+    await closeApp();
+    if (between) await between();
+    page = await start();
+    return { page, app };
+  };
   if (process.argv.includes('--round2')) {
     await checkSecondRoundDesktop(page, app);
     console.log('Electron round2 desktop test passed');
   } else if (process.argv.includes('--round3')) {
     await checkThirdRoundDesktop(page, app);
     console.log('Electron round3 desktop test passed');
+  } else if (process.argv.includes('--recovery-order')) {
+    ({ page, app } = await checkRecoveryAttachmentOrder(page, app, profile, restart));
+    console.log('Electron recovery-order desktop test passed');
   } else {
   assert.equal(await page.locator('.intro').innerText(), 'Haharness');
   assert.equal(await page.locator('.intro svg, .brand svg').count(), 0);
@@ -396,10 +414,11 @@ try {
   await checkDiagnostics(page, app, profile);
   await checkSecondRoundDesktop(page, app);
   await checkThirdRoundDesktop(page, app);
+  ({ page, app } = await checkRecoveryAttachmentOrder(page, app, profile, restart));
   console.log('Electron offline smoke test passed');
   }
 } finally {
-  if (app?.process().exitCode === null) await app.close();
+  await closeApp();
   await rm(profile, { recursive: true, force: true, maxRetries: 5 });
 }
 

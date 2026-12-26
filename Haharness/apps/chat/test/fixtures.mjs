@@ -11,6 +11,16 @@ export function card() {
   ctx.fillText('KITE 839', 58, 126);
   return canvas.toBuffer('image/png');
 }
+export function labeledCard(label, bg, width = 320, height = 160) {
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 42px Arial';
+  ctx.fillText(label, 24, Math.round(height * 0.62));
+  return canvas.toBuffer('image/png');
+}
 export function report() {
   const doc = new PDFDocument();
   for (const label of ['North: 52', 'South: 716']) {

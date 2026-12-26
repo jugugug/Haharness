@@ -106,7 +106,7 @@ function openWindow() {
     if (c.type === 'clearRollback') {
       return chats.annotate(threadId(id), threadId(source), {
         type: 'clearRollback',
-        ...(c.revision !== undefined && { revision: threadId(c.revision) }),
+        ...(c.revision !== undefined && { revision: text(c.revision, 128) }),
       });
     }
     return chats.annotate(threadId(id), threadId(source), change as Annotation);

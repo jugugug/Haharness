@@ -41,10 +41,15 @@ export function validateMaterials(value: unknown, options: MaterialValidationOpt
     if (m.message !== undefined) {
       message = strictMessageId ? requireUuid(m.message) : requireText(m.message, 128);
     }
+    let attachment: string | undefined;
+    if (m.attachment !== undefined && !message) {
+      attachment = strictMessageId ? requireUuid(m.attachment, '无效附件标识') : requireText(m.attachment, 128);
+    }
     return {
       ...(m.reusable === true && !message && { reusable: true }),
       ...(typeof m.imageUrl === 'string' && { imageUrl: m.imageUrl }),
       ...(m.location !== undefined && { location: requireText(m.location, 200) }),
+      ...(attachment !== undefined && { attachment }),
       title: requireText(m.title, 160),
       text: m.text,
       ...(message !== undefined && { message }),

@@ -5,9 +5,9 @@ import { Ellipsis, Moon, PanelLeft, SquarePen, Sun, Trash2, X } from 'lucide-rea
 import { Composer, QueueCard, Transcript, type QueuedItem } from './conversation.js';
 import { ContextInfo } from './context-info.js';
 import { MemoryNavigation, Settings } from './memory.js';
-import { effectiveSkipFiles, revisionsOf, type Material, type Reference, type Revision, type Segment } from '../src/desktop/protocol.js';
+import { effectiveSkipFiles, restoreRecoveredParts, revisionsOf, type Reference, type Revision } from '../src/desktop/protocol.js';
 import { Sidebar, useSidebar } from './sidebar.js';
-import { emptyDraft, payload, useDrafts, type Draft, type DraftMention, type Part } from './drafts.js';
+import { emptyDraft, payload, useDrafts, type Draft, type DraftMention } from './drafts.js';
 import { useChat } from './use-chat.js';
 import './style.css';
 import './workspace.css';
@@ -55,34 +55,6 @@ function sameDraft(a: Draft, b: Draft) {
     a.parts.every((p, i) => p.key === b.parts[i]?.key) &&
     JSON.stringify(a.mentions ?? []) === JSON.stringify(b.mentions ?? [])
   );
-}
-
-function restoreRecoveredParts(materials: readonly Material[] = []): { parts: Part[]; hasLocalFiles: boolean } {
-  const parts: Part[] = [];
-  const fileGroups = new Map<string, { title: string; segments: Segment[] }>();
-  let hasLocalFiles = false;
-  for (const m of materials) {
-    if (m.message) {
-      parts.push({ ...m, key: crypto.randomUUID() });
-    } else {
-      hasLocalFiles = true;
-      let group = fileGroups.get(m.title);
-      if (!group) {
-        group = { title: m.title, segments: [] };
-        fileGroups.set(m.title, group);
-        parts.push({ key: crypto.randomUUID(), title: m.title, text: '', segments: group.segments });
-      }
-      group.segments.push({
-        location: m.location ?? (m.imageUrl ? '图片' : '已选片段'),
-        text: m.text,
-        ...(m.imageUrl && { imageUrl: m.imageUrl }),
-      });
-    }
-  }
-  for (const part of parts) {
-    if (part.segments) part.selected = part.segments.map((_, idx) => idx);
-  }
-  return { parts, hasLocalFiles };
 }
 
 function App() {

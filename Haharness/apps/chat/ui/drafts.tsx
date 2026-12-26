@@ -88,8 +88,8 @@ function selection(part: Part, question: string) {
 
 export function payload(draft: Draft) {
   const selected = draft.parts.map((p) => selection(p, draft.text));
-  const materials: Material[] = draft.parts.flatMap<Material>(({ title, text, message, segments }, i) =>
-    segments ? selected[i]!.map((n) => ({ title, ...segments[n]!, reusable: !draft.once })) :
+  const materials: Material[] = draft.parts.flatMap<Material>(({ key, title, text, message, segments }, i) =>
+    segments ? selected[i]!.map((n) => ({ title, ...segments[n]!, attachment: key, reusable: !draft.once })) :
       [{ title, text, ...(message && { message }) }]);
   const size = materials.reduce((n, p) => n + p.text.length, 0);
   const images = materials.filter((m) => m.imageUrl).length;

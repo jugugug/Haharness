@@ -14,6 +14,7 @@ import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './r
 import { History, message } from './history.js';
 import {
   mergeRolledBackRevisions,
+  restoreRecoveredParts,
   revisionsOf,
   type Action,
   type Annotation,
@@ -27,6 +28,7 @@ import {
   type Thread,
 } from './protocol.js';
 import { maxQuestionLength, requireText, validateMaterials, validateMentionsField } from './validate.js';
+export { restoreRecoveredParts, validateMaterials };
 
 const titleOf = (question: string) => question.trim().split(/\r?\n/).map((line) =>
   line.replace(/^[#>*\s]+/, '').trim()).find(Boolean)?.slice(0, 60) || '新对话';

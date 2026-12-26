@@ -52,9 +52,17 @@ export interface Material {
   reusable?: boolean;
   location?: string;
   imageUrl?: string;
+  /** 内部附件分组标识（随机 UUID，仅用于区分独立文件与归属同一文件的多片段，不泄露本地路径且不发送给模型）。 */
+  attachment?: string;
   title: string;
   text: string;
   message?: string;
+}
+
+export interface RecoveredPart extends Material {
+  key: string;
+  segments?: Segment[];
+  selected?: number[];
 }
 
 export interface Revision {
@@ -277,4 +285,40 @@ export function mergeRolledBackRevisions(previous: Message, interrupted: Message
   }
   if (!recovered.length) return previous;
   return { ...previous, rolledBackRevisions: [...existing, ...recovered] };
+}
+
+/**
+ * 将回滚恢复记录中的扁平资料还原为草稿附件列表：
+ * - 严格保持原始排列顺序，绝不按文件名、内容或相邻位置静默合并或重排。
+ * - 仅将相邻且携带相同非空内部 attachment 分组标识（且标题一致）的非引用片段归属为同一多片段文件附件。
+ * - 对缺少 attachment 的旧版记录采取保守策略：每项非引用资料作为独立附件按原序恢复，确保顺序与内容完整。
+ */
+export function restoreRecoveredParts(materials: readonly Material[] = []): { parts: RecoveredPart[]; hasLocalFiles: boolean } {
+  const parts: RecoveredPart[] = [];
+  let lastFile: { attachment: string; title: string; segments: Segment[] } | undefined;
+  let hasLocalFiles = false;
+  for (const m of materials) {
+    if (m.message) {
+      lastFile = undefined;
+      parts.push({ title: m.title, text: m.text, message: m.message, key: crypto.randomUUID() });
+      continue;
+    }
+    hasLocalFiles = true;
+    const seg: Segment = {
+      location: m.location ?? (m.imageUrl ? '图片' : '已选片段'),
+      text: m.text,
+      ...(m.imageUrl && { imageUrl: m.imageUrl }),
+    };
+    if (m.attachment && lastFile && lastFile.attachment === m.attachment && lastFile.title === m.title) {
+      lastFile.segments.push(seg);
+    } else {
+      const segments: Segment[] = [seg];
+      parts.push({ key: crypto.randomUUID(), title: m.title, text: '', segments });
+      lastFile = m.attachment ? { attachment: m.attachment, title: m.title, segments } : undefined;
+    }
+  }
+  for (const part of parts) {
+    if (part.segments) part.selected = part.segments.map((_, idx) => idx);
+  }
+  return { parts, hasLocalFiles };
 }

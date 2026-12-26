@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteMemory } from '@haharness/memory';
-import { card } from './fixtures.mjs';
+import { card, labeledCard } from './fixtures.mjs';
 
 // 固定模型与网络边界，仍通过 Electron、IPC、Chat、Loop、Tools 和真实 SQLite 执行。
 export async function checkAgent(page, app) {
@@ -1140,4 +1140,375 @@ export async function checkThirdRoundDesktop(page, app) {
   await page.getByTitle('第三轮回滚基准问题').click();
   await page.locator('article').nth(1).locator('.rollback-recovered').getByText('ROLLBACK-B').waitFor();
   assert.equal(await app.evaluate(() => globalThis.r3Requests.length), 0);
+}
+
+// 专项修复（CHAT-013 同名附件身份、多片段分组与资料顺序恢复）桌面端到端回归，含真实程序关闭重启与旧记录兼容。
+export async function checkRecoveryAttachmentOrder(page, app, profile, restart) {
+  async function installMock(currentApp) {
+    await currentApp.evaluate(() => {
+      globalThis.roRequests = [];
+      globalThis.roHold = false;
+      globalThis.roFailNext = false;
+      globalThis.roStreamText = 'RO-OK';
+      globalThis.roFinish = null;
+      globalThis.fetch = async (_, { body, signal }) => {
+        const { messages, tools } = JSON.parse(body);
+        const toolNames = (tools || []).map((t) => t.function?.name || t.type);
+        const lastUser = [...messages].reverse().find((m) => m.role === 'user');
+        const userText = !lastUser ? '' : typeof lastUser.content === 'string'
+          ? lastUser.content
+          : lastUser.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+        const images = !lastUser || !Array.isArray(lastUser.content)
+          ? []
+          : lastUser.content.filter((p) => p.type === 'image_url').map((p) => p.image_url?.url ?? '');
+        globalThis.roRequests.push({ userText, images, toolNames, raw: JSON.stringify(messages) });
+        if (globalThis.roFailNext) {
+          globalThis.roFailNext = false;
+          return new Response('', { status: 429 });
+        }
+        if (!globalThis.roHold) {
+          return new Response(
+            'data: ' + JSON.stringify({ model: 'mock', choices: [{ delta: { content: globalThis.roStreamText }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n',
+          );
+        }
+        return new Response(new ReadableStream({
+          async start(controller) {
+            const enc = new TextEncoder();
+            const send = (delta, finish_reason = null) => {
+              controller.enqueue(enc.encode('data: ' + JSON.stringify({ model: 'mock', choices: [{ delta, finish_reason }] }) + '\n\n'));
+            };
+            signal.addEventListener('abort', () => { try { controller.error(new Error('aborted')); } catch {} });
+            send({ content: globalThis.roStreamText });
+            await new Promise((resolve) => { globalThis.roFinish = resolve; });
+            if (signal.aborted) return;
+            send({ content: '\n\n完成。' }, 'stop');
+            controller.enqueue(enc.encode('data: [DONE]\n\n'));
+            controller.close();
+          },
+        }));
+      };
+    });
+  }
+
+  function extractMaterialList(userText) {
+    const start = userText.indexOf('[');
+    const end = userText.indexOf('\n\n用户问题：\n');
+    assert.ok(start >= 0 && end > start, '模型请求必须包含结构化资料前缀');
+    return JSON.parse(userText.slice(start, end));
+  }
+
+  async function addFilesSequential(p, files) {
+    const fileInput = p.locator('input[type=file]');
+    const before = await p.locator('.composer .material').count();
+    for (let i = 0; i < files.length; i++) {
+      await fileInput.setInputFiles(files[i]);
+      await p.locator('.composer .material').nth(before + i).waitFor();
+    }
+    await p.waitForFunction(
+      () => !Array.from(document.querySelectorAll('.composer .material small')).some((el) => el.textContent?.includes('正在读取')),
+      null,
+      { timeout: 15000 },
+    );
+  }
+
+  await installMock(app);
+  let curPage = page;
+  let curApp = app;
+  const input = () => curPage.getByLabel('消息', { exact: true });
+  const webBtn = () => curPage.locator('.composer').getByRole('button', { name: '联网', exact: true });
+
+  // === 场景 A：同名文本文件 alpha.txt(000) -> beta.txt(001) -> alpha.txt(002)（手动停止回滚 + 恢复 + 单独删其一） ===
+  await curPage.keyboard.press('Control+n');
+  await curPage.locator('.intro').waitFor();
+  await curApp.evaluate(() => { globalThis.roHold = false; globalThis.roStreamText = '同名文本基准原回答'; });
+  await input().fill('场景A同名文本基准');
+  await input().press('Enter');
+  await curPage.locator('article').nth(0).getByText('同名文本基准原回答').waitFor();
+
+  await curApp.evaluate(() => { globalThis.roRequests = []; globalThis.roHold = true; globalThis.roStreamText = '重生成流式A'; });
+  await curPage.locator('article').nth(0).getByTitle('重新生成').click();
+  await curPage.locator('article').nth(0).getByText('重生成流式A').waitFor();
+
+  await addFilesSequential(curPage, [
+    { name: 'alpha.txt', mimeType: 'text/plain', buffer: Buffer.from('F-Review-000') },
+    { name: 'beta.txt', mimeType: 'text/plain', buffer: Buffer.from('F-Review-001') },
+    { name: 'alpha.txt', mimeType: 'text/plain', buffer: Buffer.from('F-Review-002') },
+  ]);
+  assert.equal(await curPage.locator('.composer .material').count(), 3);
+  await curApp.evaluate(() => { globalThis.roStreamText = '已收到三份同名文本'; });
+  await input().fill('请按顺序比较这三份资料');
+  await input().press('Enter');
+  await curPage.locator('article').nth(0).getByText('已收到三份同名文本').waitFor();
+
+  const origA = await curApp.evaluate(() => globalThis.roRequests.at(-1));
+  const origAList = extractMaterialList(origA.userText);
+  assert.deepEqual(origAList.map((m) => [m.编号, m.title, m.text]), [
+    ['【资料1】', 'alpha.txt', 'F-Review-000'],
+    ['【资料2】', 'beta.txt', 'F-Review-001'],
+    ['【资料3】', 'alpha.txt', 'F-Review-002'],
+  ]);
+  assert.doesNotMatch(origA.raw, /"attachment"\s*:/, '内部附件标识不得泄露给模型请求');
+
+  // 手动停止回滚 -> 恢复卡显示 3 份资料 -> 移入草稿仍为 3 个独立附件且默认仅本轮
+  await curPage.getByTitle('停止生成').click();
+  await curPage.locator('article').nth(0).getByText('同名文本基准原回答').waitFor();
+  const cardA = curPage.locator('article').nth(0).locator('.rollback-recovered');
+  await cardA.getByText('3 份资料').waitFor();
+  await cardA.getByRole('button', { name: '移入草稿', exact: true }).click();
+  await cardA.waitFor({ state: 'detached' });
+
+  assert.equal(await curPage.locator('.composer .material').count(), 3, '场景A: 移入草稿后必须保持 3 个独立附件，不得合并同名文件');
+  assert.equal(await curPage.getByLabel('新文件使用范围').inputValue(), 'once', '恢复文件默认仅本轮');
+  assert.equal(await webBtn().getAttribute('aria-pressed'), 'false', '不得自动恢复联网授权');
+
+  // 直接重新发送 -> 校验模型请求顺序与编号对应完全一致
+  await curApp.evaluate(() => { globalThis.roRequests = []; globalThis.roHold = false; globalThis.roStreamText = '场景A恢复发送成功'; });
+  await input().press('Enter');
+  await curPage.locator('article').nth(1).getByText('场景A恢复发送成功').waitFor();
+  const recA = await curApp.evaluate(() => globalThis.roRequests.at(-1));
+  const recAList = extractMaterialList(recA.userText);
+  assert.deepEqual(recAList.map((m) => [m.编号, m.title, m.text]), [
+    ['【资料1】', 'alpha.txt', 'F-Review-000'],
+    ['【资料2】', 'beta.txt', 'F-Review-001'],
+    ['【资料3】', 'alpha.txt', 'F-Review-002'],
+  ], '场景A: 恢复发送后的资料顺序必须保持 000 -> 001 -> 002');
+  assert.doesNotMatch(recA.raw, /"attachment"\s*:/, '恢复发送后内部附件标识仍不得泄露给模型');
+
+  // === 场景 B：同名图片 image.png(A) -> ref.png(B) -> image.png(C) + 真实关闭重启 Electron 恢复 ===
+  const imgA = labeledCard('IMG-A-101', '#b91c1c', 360, 180);
+  const imgB = labeledCard('IMG-B-202', '#15803d', 200, 120);
+  const imgC = labeledCard('IMG-C-303', '#6d28d9', 440, 220);
+
+  await curPage.keyboard.press('Control+n');
+  await curPage.locator('.intro').waitFor();
+  await curApp.evaluate(() => { globalThis.roHold = false; globalThis.roStreamText = '同名图片基准原回答'; });
+  await input().fill('场景B同名图片基准');
+  await input().press('Enter');
+  await curPage.locator('article').nth(0).getByText('同名图片基准原回答').waitFor();
+
+  await curApp.evaluate(() => { globalThis.roRequests = []; globalThis.roHold = true; globalThis.roStreamText = '重生成流式B'; });
+  await curPage.locator('article').nth(0).getByTitle('重新生成').click();
+  await curPage.locator('article').nth(0).getByText('重生成流式B').waitFor();
+
+  await addFilesSequential(curPage, [
+    { name: 'image.png', mimeType: 'image/png', buffer: imgA },
+    { name: 'ref.png', mimeType: 'image/png', buffer: imgB },
+    { name: 'image.png', mimeType: 'image/png', buffer: imgC },
+  ]);
+  assert.equal(await curPage.locator('.composer .material').count(), 3);
+  await curApp.evaluate(() => { globalThis.roStreamText = '已收到三张同名图片'; });
+  await input().fill('请比较第一张与第二张图片');
+  await input().press('Enter');
+  await curPage.locator('article').nth(0).getByText('已收到三张同名图片').waitFor();
+  // 等待 350ms 确保流式落盘（250ms 防抖刷入 SQLite）后再真正关闭应用
+  await curPage.waitForTimeout(350);
+
+  const origB = await curApp.evaluate(() => globalThis.roRequests.at(-1));
+  assert.equal(origB.images.length, 3);
+  assert.equal(new Set(origB.images).size, 3, '三张测试图片编码结果必须互不相同');
+  const origBList = extractMaterialList(origB.userText);
+  assert.deepEqual(origBList.map((m) => [m.编号, m.title, m.图片顺序]), [
+    ['【资料1】', 'image.png', 1],
+    ['【资料2】', 'ref.png', 2],
+    ['【资料3】', 'image.png', 3],
+  ]);
+
+  // 真实关闭 Electron 并使用同一用户目录重启！
+  ({ page: curPage, app: curApp } = await restart());
+  await installMock(curApp);
+  await curPage.getByTitle('场景B同名图片基准').click();
+  await curPage.locator('article').nth(0).getByText('同名图片基准原回答').waitFor();
+  assert.equal(await curApp.evaluate(() => globalThis.roRequests.length), 0, '重启后不得自动发送恢复内容');
+
+  const cardB = curPage.locator('article').nth(0).locator('.rollback-recovered');
+  await cardB.getByText('3 份资料').waitFor();
+  await cardB.getByRole('button', { name: '移入草稿', exact: true }).click();
+  await cardB.waitFor({ state: 'detached' });
+
+  assert.equal(await curPage.locator('.composer .material').count(), 3, '场景B: 关闭重启移入草稿后必须保持 3 张独立图片附件');
+  await curApp.evaluate(() => { globalThis.roRequests = []; globalThis.roHold = false; globalThis.roStreamText = '场景B重启恢复发送成功'; });
+  await input().press('Enter');
+  await curPage.locator('article').nth(1).getByText('场景B重启恢复发送成功').waitFor();
+
+  const recB = await curApp.evaluate(() => globalThis.roRequests.at(-1));
+  assert.equal(recB.images.length, 3);
+  assert.deepEqual(recB.images, origB.images, '场景B: 恢复后实际模型请求的完整图片数据与排列顺序必须与原始请求逐张一致');
+  const recBList = extractMaterialList(recB.userText);
+  assert.deepEqual(recBList.map((m) => [m.编号, m.title, m.图片顺序]), [
+    ['【资料1】', 'image.png', 1],
+    ['【资料2】', 'ref.png', 2],
+    ['【资料3】', 'image.png', 3],
+  ]);
+
+  // === 场景 C：相邻同名多片段文件 + 交错文本/图片/引用 + 429 失败回滚 + 恢复后单独删除其一 ===
+  const multiA = 'MA-SEG1-' + 'a'.repeat(900) + '\nMA-SEG2-' + 'b'.repeat(900);
+  const multiB = 'MB-SEG1-' + 'c'.repeat(900) + '\nMB-SEG2-' + 'd'.repeat(900);
+
+  await curPage.keyboard.press('Control+n');
+  await curPage.locator('.intro').waitFor();
+  await curApp.evaluate(() => { globalThis.roHold = false; globalThis.roStreamText = '可被引用与失败回滚的完整回答C'; });
+  await input().fill('场景C多片段与混合顺序');
+  await input().press('Enter');
+  await curPage.locator('article').nth(0).getByText('可被引用与失败回滚的完整回答C').waitFor();
+
+  await curApp.evaluate(() => { globalThis.roRequests = []; globalThis.roHold = true; globalThis.roStreamText = '重生成流式C'; });
+  await curPage.locator('article').nth(0).getByTitle('重新生成').click();
+  await curPage.locator('article').nth(0).getByText('重生成流式C').waitFor();
+
+  // 构造交错顺序：同名多片段文件1(report.txt) -> 同名多片段文件2(report.txt) -> 引用回答 -> 图片(pic.png) -> 同名短文本(report.txt)
+  await addFilesSequential(curPage, [
+    { name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from(multiA) },
+    { name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from(multiB) },
+  ]);
+  // 选中当前回复创建引用
+  await curPage.locator('article').nth(0).locator('.markdown p').first().evaluate((node) => {
+    const r = document.createRange();
+    r.selectNodeContents(node);
+    document.getSelection().removeAllRanges();
+    document.getSelection().addRange(r);
+    node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await curPage.getByRole('button', { name: '引用选中内容', exact: true }).click();
+  await addFilesSequential(curPage, [
+    { name: 'pic.png', mimeType: 'image/png', buffer: imgB },
+    { name: 'report.txt', mimeType: 'text/plain', buffer: Buffer.from('SHORT-REPORT-C3') },
+  ]);
+  assert.equal(await curPage.locator('.composer .material').count(), 5);
+
+  // 追加并触发 429 失败回滚
+  await curApp.evaluate(() => { globalThis.roHold = false; globalThis.roFailNext = true; });
+  await input().fill('核对两个同名多片段与交错资料');
+  await input().press('Enter');
+  await curPage.locator('article').nth(0).getByText('可被引用与失败回滚的完整回答C').waitFor();
+
+  const cardC = curPage.locator('article').nth(0).locator('.rollback-recovered');
+  await cardC.getByText('核对两个同名多片段与交错资料').waitFor();
+  await cardC.getByRole('button', { name: '移入草稿', exact: true }).click();
+  await cardC.waitFor({ state: 'detached' });
+
+  // 必须恢复为恰好 5 个附件：前两个各自是 2 段多片段文件（互不合并），第 3 个是引用，第 4 个是图片，第 5 个是独立单段同名文件
+  assert.equal(await curPage.locator('.composer .material').count(), 5, '场景C: 相邻同名多片段与交错资料必须恢复为 5 个独立附件');
+  const matSummaries = await curPage.locator('.composer .material summary').allInnerTexts();
+  assert.match(matSummaries[0], /report\.txt[\s\S]*2 \/ 2/);
+  assert.match(matSummaries[1], /report\.txt[\s\S]*2 \/ 2/);
+  assert.match(matSummaries[2], /引用回答/);
+  assert.match(matSummaries[3], /pic\.png/);
+  assert.match(matSummaries[4], /report\.txt[\s\S]*第 1 行/);
+
+  // 单独删除第 1 个同名 report.txt，验证不影响第 2 个多片段 report.txt 与第 5 个单段 report.txt
+  await curPage.locator('.composer .material').nth(0).locator('button[title^="移除"]').click();
+  assert.equal(await curPage.locator('.composer .material').count(), 4, '单独删除一个同名附件不得影响其他同名附件');
+
+  await curApp.evaluate(() => { globalThis.roRequests = []; globalThis.roHold = false; globalThis.roStreamText = '场景C删一发四成功'; });
+  await input().press('Enter');
+  await curPage.locator('article').nth(1).getByText('场景C删一发四成功').waitFor();
+  const recC = await curApp.evaluate(() => globalThis.roRequests.at(-1));
+  const recCList = extractMaterialList(recC.userText);
+  assert.equal(recCList.length, 5, '剩 4 个附件共 5 段（多片段B 2段 + 引用 1段 + 图片 1段 + 短文本C3 1段）');
+  assert.match(recCList[0].text, /^MB-SEG1-/);
+  assert.match(recCList[1].text, /^MB-SEG2-/);
+  assert.equal(recCList[2].title, '引用回答');
+  assert.equal(recCList[3].title, 'pic.png');
+  assert.equal(recCList[3].图片顺序, 1);
+  assert.equal(recCList[4].text, 'SHORT-REPORT-C3');
+  assert.doesNotMatch(recC.userText, /MA-SEG1-|MA-SEG2-/, '被删除的第一个同名多片段文件不得发出');
+
+  // === 场景 C2：单个多片段文件 + 三个同名不同内容文件（相邻）恢复后正确分组且互不合并 ===
+  const soloMultiText = 'SOLO-P1-' + 'x'.repeat(900) + '\nSOLO-P2-' + 'y'.repeat(900);
+  await curApp.evaluate(() => { globalThis.roRequests = []; globalThis.roHold = true; globalThis.roStreamText = '重生成流式C2'; });
+  await curPage.locator('article').nth(1).getByTitle('重新生成').click();
+  await curPage.locator('article').nth(1).getByText('重生成流式C2').waitFor();
+  await addFilesSequential(curPage, [
+    { name: 'solo-multi.txt', mimeType: 'text/plain', buffer: Buffer.from(soloMultiText) },
+    { name: 'same.txt', mimeType: 'text/plain', buffer: Buffer.from('SAME-CONTENT-1') },
+    { name: 'same.txt', mimeType: 'text/plain', buffer: Buffer.from('SAME-CONTENT-2') },
+    { name: 'same.txt', mimeType: 'text/plain', buffer: Buffer.from('SAME-CONTENT-3') },
+  ]);
+  assert.equal(await curPage.locator('.composer .material').count(), 4);
+  await curApp.evaluate(() => { globalThis.roStreamText = '已收到C2'; });
+  await input().fill('检查单多片段与三同名文件');
+  await input().press('Enter');
+  await curPage.locator('article').nth(1).getByText('已收到C2').waitFor();
+  await curPage.getByTitle('停止生成').click();
+  await curPage.locator('article').nth(1).getByText('场景C删一发四成功').waitFor();
+
+  const cardC2 = curPage.locator('article').nth(1).locator('.rollback-recovered');
+  await cardC2.getByText('检查单多片段与三同名文件').waitFor();
+  await cardC2.getByRole('button', { name: '移入草稿', exact: true }).click();
+  await cardC2.waitFor({ state: 'detached' });
+  assert.equal(await curPage.locator('.composer .material').count(), 4, '场景C2: 单个多片段(1) + 三个同名文件(3) 必须恢复为 4 个附件');
+  const c2Summaries = await curPage.locator('.composer .material summary').allInnerTexts();
+  assert.match(c2Summaries[0], /solo-multi\.txt[\s\S]*2 \/ 2/);
+  assert.match(c2Summaries[1], /same\.txt[\s\S]*第 1 行/);
+  assert.match(c2Summaries[2], /same\.txt[\s\S]*第 1 行/);
+  assert.match(c2Summaries[3], /same\.txt[\s\S]*第 1 行/);
+
+  await curApp.evaluate(() => { globalThis.roRequests = []; globalThis.roHold = false; globalThis.roStreamText = '场景C2恢复发送成功'; });
+  await input().press('Enter');
+  await curPage.locator('article').nth(2).getByText('场景C2恢复发送成功').waitFor();
+  const recC2List = extractMaterialList((await curApp.evaluate(() => globalThis.roRequests.at(-1))).userText);
+  assert.equal(recC2List.length, 5);
+  assert.match(recC2List[0].text, /^SOLO-P1-/);
+  assert.match(recC2List[1].text, /^SOLO-P2-/);
+  assert.equal(recC2List[2].text, 'SAME-CONTENT-1');
+  assert.equal(recC2List[3].text, 'SAME-CONTENT-2');
+  assert.equal(recC2List[4].text, 'SAME-CONTENT-3');
+
+  // === 场景 D：旧版缺少 attachment 字段的恢复记录（直接写入 SQLite）重启后保守恢复，不按文件名合并也不重排 ===
+  const legacyThreadId = await curPage.evaluate(async () => (await window.chat.list()).find((t) => t.title === '场景A同名文本基准').id);
+  const legacyTargetReplyId = await curPage.evaluate(async (tid) => (await window.chat.list()).find((t) => t.id === tid).messages[1].id, legacyThreadId);
+  ({ page: curPage, app: curApp } = await restart(() => {
+    const rawDb = new DatabaseSync(join(profile, 'chats.sqlite'));
+    try {
+      const store = sqliteMemory(rawDb, 'chat');
+      const row = store.query({ scope: legacyThreadId, id: legacyTargetReplyId })[0];
+      assert.ok(row, '应查到原回答记录');
+      store.change([{
+        put: {
+          scope: row.scope,
+          id: row.id,
+          kind: row.kind,
+          source: row.source,
+          text: row.text,
+          metadata: {
+            ...row.metadata,
+            rolledBackRevisions: [{
+              id: 'legacy-rb-001',
+              created: Date.now(),
+              text: '旧版无身份字段恢复测试',
+              submitted: true,
+              materials: [
+                { title: 'dup.txt', location: '第 1 行', text: 'LEGACY-000', reusable: false },
+                { title: 'mid.txt', location: '第 1 行', text: 'LEGACY-001', reusable: false },
+                { title: 'dup.txt', location: '第 1 行', text: 'LEGACY-002', reusable: false },
+              ],
+            }],
+          },
+        },
+        at: row.updated,
+      }]);
+    } finally {
+      rawDb.close();
+    }
+  }));
+  await installMock(curApp);
+  await curPage.getByTitle('场景A同名文本基准').click();
+  const cardLegacy = curPage.locator('article').nth(0).locator('.rollback-recovered');
+  await cardLegacy.getByText('旧版无身份字段恢复测试').waitFor();
+  await cardLegacy.getByRole('button', { name: '移入草稿', exact: true }).click();
+  await cardLegacy.waitFor({ state: 'detached' });
+
+  assert.equal(await curPage.locator('.composer .material').count(), 3, '旧版缺少 attachment 字段时必须保守保留 3 个独立项，不得合并重排');
+  await curApp.evaluate(() => { globalThis.roRequests = []; globalThis.roHold = false; globalThis.roStreamText = '旧版恢复发送成功'; });
+  await input().press('Enter');
+  await curPage.locator('article').nth(2).getByText('旧版恢复发送成功').waitFor();
+  const recLegacy = await curApp.evaluate(() => globalThis.roRequests.at(-1));
+  const recLegacyList = extractMaterialList(recLegacy.userText);
+  assert.deepEqual(recLegacyList.map((m) => [m.编号, m.title, m.text]), [
+    ['【资料1】', 'dup.txt', 'LEGACY-000'],
+    ['【资料2】', 'mid.txt', 'LEGACY-001'],
+    ['【资料3】', 'dup.txt', 'LEGACY-002'],
+  ], '旧版无 attachment 字段恢复记录必须严格保持原始顺序与内容');
+
+  return { page: curPage, app: curApp };
 }
