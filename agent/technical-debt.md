@@ -32,4 +32,4 @@
 
 **维护风险 · Chat / Loop / Context**　[工具结果预估](../Haharness/apps/chat/src/desktop/conversations.ts)与[最终请求组装](../Haharness/apps/chat/src/chat.ts)分别估算材料开销。调整工具定义、固定材料或估算系数时，两处可能出现偏差。
 
-已修复的具体回归见 [CHAT-004](backlog.md#chat-004-收尾时省略刚读取的原文)。若再次出现预算偏差或调整预算接口，再评估共享估算逻辑。
+已修复的具体回归见 [CHAT-004](completed.md#chat-004-收尾时省略刚读取的原文)。若再次出现预算偏差或调整预算接口，再评估共享估算逻辑。
