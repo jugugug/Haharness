@@ -23,5 +23,7 @@
 
 ## 验证与重评
 
+- **第二轮待开发**　2026-12-26 在 `23b33ca` 复现资料越界、队列误发及输入丢失等问题，已触发重评。首轮结果仅覆盖当时用例。修复边界和复验要求见[CHAT-009 至 CHAT-016](../../../agent/backlog.md#运行中追加消息第二轮修复)，不改变单输入框、显式排队和单一停止入口的产品决定。
+
 - **已完成的验收**：见归档任务 [CHAT-006](../../../agent/completed.md#chat-006-harness-运行中修订任务)、[CHAT-007](../../../agent/completed.md#chat-007-chat-统一输入与连续消息)、[CHAT-008](../../../agent/completed.md#chat-008-chat-回答操作与诊断入口)。离线集成回归见 [running-revisions.test.ts](../../apps/chat/test/running-revisions.test.ts)、[discovery.test.ts](../../packages/ability/test/discovery.test.ts) 与 [loop.test.ts](../../packages/loop/test/loop.test.ts)（`npm run check` 182/182 通过）；Electron 桌面交互回归见 [agent-desktop.mjs](../../apps/chat/test/agent-desktop.mjs)、[appearance.mjs](../../apps/chat/test/appearance.mjs) 与 [workspace.mjs](../../apps/chat/test/workspace.mjs)；真实 DeepSeek 实测见 [running-revisions-live.mjs](../../apps/chat/test/running-revisions-live.mjs) 与[评估说明](../evaluation.md#运行中修订任务与连续对话实测--2026-12-26)。
 - **重评条件**：若实际请求缺少被指代内容、追加导致权限误用或重复操作、队列与草稿互相覆盖、或系统缩放/真机原生输入法出现操作异常，按对应用户路径复查。
