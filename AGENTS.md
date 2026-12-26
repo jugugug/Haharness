@@ -6,6 +6,7 @@
 - 改应用看 `Haharness/apps/`，改能力看 `Haharness/packages/`。先看对应的契约和测试，保留已有工作。
 - 桌面统一用 `npm run haharness` 启动。修改桌面端还要运行 `npm run test:desktop`。桌面和命令行真实对话会发给 DeepSeek 并可能付费。不要读取、打印、提交或转发本地密钥。
 - 查现状看 [README](README.md)、实现和测试。改变既有设计前查 [决策记录](Haharness/docs/decisions/README.md)，选定范围看 [开发计划](Haharness/docs/roadmap.md)。计划不代表已经实现。
-- 查未解决问题和复现条件看[开发待办](agent/backlog.md)。准备发布看[源码发布规范](agent/delivery.md#发布-github-源码版本)。
+- 查需跟进的问题和复现条件看[开发待办](agent/backlog.md)。审查或重访相关模块时按需查[技术债](agent/technical-debt.md)。准备发布看[源码发布规范](agent/delivery.md#发布-github-源码版本)。
+- 独立开发任务验收通过后，按[日常 Git 协作](agent/delivery.md#日常-git-协作)在开发分支提交本次成果，交接时给出提交号。推送和发布由负责人决定。
 - 新增应用或能力、修改核心时看 [开发清单](agent/development.md)。交接和发布看 [交接与发布](agent/delivery.md)。
 - 新接入的编码助手优先使用这个入口。若需要专用规则文件，只引用此入口，避免复制整套规则。
