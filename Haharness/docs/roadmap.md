@@ -2,6 +2,10 @@
 
 初始范围确认于 2026-12-24 · 状态更新于 2026-12-26 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
+## 运行中追加消息 · 已确认待开发
+
+2026-12-26 确认[决定 0018](decisions/0018-running-messages.md)。用户在同一输入框追加文字、文件、图片、引用和 Ability，按顺序看到修改前后的回答。联合验收 [CHAT-006](../../agent/backlog.md#chat-006-harness-运行中修订任务) 与 [CHAT-007](../../agent/backlog.md#chat-007-chat-统一输入与连续消息)，同时核查模型实际收到的内容、工具权限和连续消息展示。[CHAT-008](../../agent/backlog.md#chat-008-chat-回答操作与诊断入口) 独立验收统一诊断入口。下文保留历史交付范围。
+
 ## 轻量 Task · v0.0.6
 
 2026-12-26 随 [v0.0.6](../../CHANGELOG.md#v006) 交付，包含桌面外观、任务恢复、双层预算、研究授权及 Ability。见[开发计划与验收](task-plan.md)和[决定 0017](decisions/0017-manage-task.md)。在 [@haharness/ability](../packages/ability/src/manage/task.ts) 下提供 `manage/task`（单一扁平工具 `task.manage`，支持 `create`/`update`/`view`/`finish`/`cancel`、稳定步骤 ID、合并推进与自动结项），在 [Chat](../apps/chat/src/desktop/tools.ts) 接入按需提及 `@Task`、持续注入当前清单与旧快照折叠，取消 Task 独立次数上限改由现有 Loop 总预算统一约束。桌面 [执行界面](../apps/chat/ui/execution.tsx) 在工具日志上方独立呈现可折叠清单，保留旧 `plans` 只读兼容。离线验收见[Ability 单测](../packages/ability/test/task.test.ts)、[Chat 任务测试](../apps/chat/test/task.test.ts)与[桌面回归](../apps/chat/test/agent-desktop.mjs)，实测记录见[轻量 Task 评估](evaluation.md#轻量-task-行为实测--2026-12-26)。Web 来源问题仍留在[待办](../../agent/backlog.md#chat-003-网页来源覆盖与引用统计)。
