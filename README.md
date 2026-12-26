@@ -4,7 +4,7 @@
 
 Haharness 是一个用 TypeScript 构建的 Agent 运行框架。第一个应用是桌面 Chat。你可以让它翻回之前的讨论、阅读文件、记住偏好，也可以在它回答到一半时改变要求。
 
-[最新源码版 v0.0.5](https://github.com/jugugug/Haharness/releases/latest) · [版本记录](CHANGELOG.md) · [所有标签](https://github.com/jugugug/Haharness/tags) · [使用指南](Haharness/docs/usage.md) · [开发指南](AGENTS.md)
+[最新源码版 v0.0.6](https://github.com/jugugug/Haharness/releases/latest) · [版本记录](CHANGELOG.md) · [所有标签](https://github.com/jugugug/Haharness/tags) · [使用指南](Haharness/docs/usage.md) · [开发指南](AGENTS.md)
 
 ## 我们为什么做 Haharness
 
@@ -22,7 +22,7 @@ Haharness 是一个用 TypeScript 构建的 Agent 运行框架。第一个应用
 npm run haharness
 ```
 
-在句中输入 @ 或点击加号选择「深度研究」，即可允许助手在这次任务里按需联网查证。你也可以只问它能做什么。没有主动选择时，助手可以先申请授权。
+在句中输入 `@` 或点击加号，选择「Task」让助手分步推进，或选择「深度研究」允许它按需联网查证。提及只为本次任务提供权限，具体怎么用由助手根据你的问题判断。遇到需要额外授权的操作，它可以先问你。
 
 顶栏可收放侧栏和切换明暗外观。左下角的「设置」提供个性化、记忆管理和快捷键说明。
 

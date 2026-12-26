@@ -1,10 +1,10 @@
 # 轻量 Task 开发计划
 
-2026-12-26 · 本地已实现并完成第二轮审查修复，未发版 · [开发计划总览](roadmap.md) · [方案 B 的理由](decisions/0017-manage-task.md) · [当前交接](../../agent/handoff.md)
+2026-12-26 · [v0.0.6](../../CHANGELOG.md#v006) 已实现，含第二轮修复及 CHAT-004 · [开发计划总览](roadmap.md) · [方案 B 的理由](decisions/0017-manage-task.md) · [当前交接](../../agent/handoff.md)
 
 **验收目标**　用户让助手处理一件多步骤工作，可以看见它列出步骤、逐项完成、根据补充要求改变方向。即使旧工具记录被压缩，模型仍知道下一步是什么。简单问题可以直接回答。
 
-接手时先读仓库 [AGENTS.md](../../AGENTS.md)。本计划以含 Ability 和行内提及的本地工作区为起点。仅检出 v0.0.5 会缺少这些改动。先核对分支、未提交和未跟踪文件，保留现有工作。所有 npm 命令在内层 `Haharness/` 运行，产品仍只用 `npm run haharness` 启动。
+接手时先读仓库 [AGENTS.md](../../AGENTS.md)。Ability 和行内提及从 v0.0.6 起随源码提供。先核对分支、未提交和未跟踪文件，保留现有工作。所有 npm 命令在内层 `Haharness/` 运行，产品仍只用 `npm run haharness` 启动。
 
 ## 为什么现在做
 

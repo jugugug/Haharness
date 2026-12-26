@@ -2,7 +2,7 @@
 
 更新于 2026-12-26 · [背景](context.md) · [计划](../Haharness/docs/roadmap.md) · [发布规范](delivery.md)
 
-## 轻量 Task · 当前（第二轮修复及 CHAT-004 已提交）
+## 轻量 Task · v0.0.6
 
 2026-12-26 已在 `dev/desktop-appearance` 本地完成[方案 B](../Haharness/docs/decisions/0017-manage-task.md)、[轻量 Task 计划](../Haharness/docs/task-plan.md)、Codex 独立审查后的第二轮 P0/P1/P2 修复及 [CHAT-004 收尾省略刚读取原文](backlog.md#chat-004-收尾时省略刚读取的原文) 修复，与桌面外观、可靠性、双层预算及 Ability 一并保存在开发提交 `07e1c68`。启动仍只用 `npm run haharness`。
 
@@ -20,12 +20,12 @@
 
 ## 版本与下一步
 
-- v0.0.5 收录连续对话迭代。发布状态以 [Release](https://github.com/jugugug/Haharness/releases/tag/v0.0.5) 和同名标签为准。默认分支 main 展示最新发布，后续迭代另开开发分支。
-- `dev/desktop-appearance` 基于 v0.0.5，桌面外观已在本地实现。负责人确认的视觉方向和工程适配见 [0012](../Haharness/docs/decisions/0012-desktop-appearance.md)。后续可在实际阅读时复核不同设备的字体和材质，品牌强调色仍待决定。
+- v0.0.6 收录桌面外观、任务恢复、双层预算、Ability、研究授权与轻量 Task。发布状态以 [Release](https://github.com/jugugug/Haharness/releases/tag/v0.0.6) 和同名标签为准。默认分支 main 展示最新发布，后续迭代另开开发分支。
+- 桌面外观随 v0.0.6 交付。负责人确认的视觉方向和工程适配见 [0012](../Haharness/docs/decisions/0012-desktop-appearance.md)。后续可在实际阅读时复核不同设备的字体和材质，品牌强调色仍待决定。
 - [待办 CHAT-001](backlog.md) 跟踪隔轮图片追问。固定当前决定暂留 Chat，未来是否用于 Work 尚未决定。分组与项目空间、模型管理、Web 深挖、工具管理和 Dream 留待确认。
 - 启动只用 `npm run haharness`。参阅 [0011](../Haharness/docs/decisions/0011-continuity.md) 和[架构](../Haharness/docs/architecture.md)。先前实测授权不得跨轮沿用。
 
-- 本地分支已加入[任务可靠性](../Haharness/docs/decisions/0013-recovery.md)，未发版。看到工具成功而任务失败时先查「复制诊断信息」中的运行 ID、模型步号与错误代码，再看工具返回。重试会替换原回答，原运行在本地 run_trace 表单独保留。不要将真实聊天库用于回归。
+- [任务可靠性](../Haharness/docs/decisions/0013-recovery.md)随 v0.0.6 交付。看到工具成功而任务失败时先查「复制诊断信息」中的运行 ID、模型步号与错误代码，再看工具返回。重试会替换原回答，原运行在本地 run_trace 表单独保留。不要将真实聊天库用于回归。
 
 ## 代码路径
 
@@ -48,7 +48,7 @@
 
 ### 双层预算复验
 
-- [0014](../Haharness/docs/decisions/0014-revision-budget.md) 已在当前开发分支实现。普通任务每修订 8 步、12 次工具、1 次恢复、180 秒，整个任务 40 步（含恢复与中断）、60 次工具、5 次恢复、900 秒。旧方案的“整轮仅一次恢复”只适用于没有修订的任务。
+- [0014](../Haharness/docs/decisions/0014-revision-budget.md) 随 v0.0.6 交付。普通任务每修订 8 步、12 次工具、1 次恢复、180 秒，整个任务 40 步（含恢复与中断）、60 次工具、5 次恢复、900 秒。旧方案的“整轮仅一次恢复”只适用于没有修订的任务。
 - 最终 138 项离线及 Electron 回归通过。真实模型 6/6，包含实际用满 12 次工具后继续执行 4 次。详见[评估](../Haharness/docs/evaluation.md)。本轮共 41 次付费请求，后续不得沿用。排查先看 run_trace 的 rounds 和 trace.revision，applied 表示提交的补充条数，多条补充可能只产生一次修订。
 
 ### 行内提及与深度研究
@@ -59,7 +59,7 @@
 
 ### Ability 与按需使用 · 当前
 
-本地未发布。先读[决定 0016](../Haharness/docs/decisions/0016-ability.md)。包名和工作区路径改为 [@haharness/ability](../Haharness/packages/ability/README.md)，旧安装需刷新依赖链接。本机已刷新，仍用 `npm run haharness`。Hacore 契约保持原样。
+从 v0.0.5 升级时先读[决定 0016](../Haharness/docs/decisions/0016-ability.md)。包名和工作区路径改为 [@haharness/ability](../Haharness/packages/ability/README.md)，旧安装需刷新依赖链接。本机已刷新，仍用 `npm run haharness`。Hacore 契约保持原样。
 
 - [发现](../Haharness/packages/ability/src/discovery.ts)按需查询现有来源。[Chat 适配](../Haharness/apps/chat/src/desktop/abilities.ts)负责组合可提及项、可申请项和当前授权。[输入框](../Haharness/apps/chat/ui/mentions.tsx)只显示公开字段，发送只附 ID 和位置。草稿恢复、重试与历史不能复用旧授权。新增能力查[开发清单](development.md)。
 - 菜单已提供深度研究和 Task。授权后可直接答，使用相关操作才出现研究统计。记忆提及留给负责人后续设计。本轮没有接入 Skill、MCP 或第三方扫描。

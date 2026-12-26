@@ -2,9 +2,9 @@
 
 范围确认于 2026-12-24 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
-## 轻量 Task · 本地已实现
+## 轻量 Task · v0.0.6
 
-2026-12-26 在 `dev/desktop-appearance` 本地完成，未发版。见[开发计划与验收](task-plan.md)和[决定 0017](decisions/0017-manage-task.md)。在 [@haharness/ability](../packages/ability/src/manage/task.ts) 下提供 `manage/task`（单一扁平工具 `task.manage`，支持 `create`/`update`/`view`/`finish`/`cancel`、稳定步骤 ID、合并推进与自动结项），在 [Chat](../apps/chat/src/desktop/tools.ts) 接入按需提及 `@Task`、持续注入当前清单与旧快照折叠，取消 Task 独立次数上限改由现有 Loop 总预算统一约束。桌面 [执行界面](../apps/chat/ui/execution.tsx) 在工具日志上方独立呈现可折叠清单，保留旧 `plans` 只读兼容。离线验收见[Ability 单测](../packages/ability/test/task.test.ts)、[Chat 任务测试](../apps/chat/test/task.test.ts)与[桌面回归](../apps/chat/test/agent-desktop.mjs)，实测记录见[轻量 Task 评估](evaluation.md#轻量-task-行为实测--2026-12-26)。Web 来源问题仍留在[待办](../../agent/backlog.md#chat-003-研究计划进度与来源覆盖)。
+2026-12-26 随 [v0.0.6](../../CHANGELOG.md#v006) 交付，包含桌面外观、任务恢复、双层预算、研究授权及 Ability。见[开发计划与验收](task-plan.md)和[决定 0017](decisions/0017-manage-task.md)。在 [@haharness/ability](../packages/ability/src/manage/task.ts) 下提供 `manage/task`（单一扁平工具 `task.manage`，支持 `create`/`update`/`view`/`finish`/`cancel`、稳定步骤 ID、合并推进与自动结项），在 [Chat](../apps/chat/src/desktop/tools.ts) 接入按需提及 `@Task`、持续注入当前清单与旧快照折叠，取消 Task 独立次数上限改由现有 Loop 总预算统一约束。桌面 [执行界面](../apps/chat/ui/execution.tsx) 在工具日志上方独立呈现可折叠清单，保留旧 `plans` 只读兼容。离线验收见[Ability 单测](../packages/ability/test/task.test.ts)、[Chat 任务测试](../apps/chat/test/task.test.ts)与[桌面回归](../apps/chat/test/agent-desktop.mjs)，实测记录见[轻量 Task 评估](evaluation.md#轻量-task-行为实测--2026-12-26)。Web 来源问题仍留在[待办](../../agent/backlog.md#chat-003-研究计划进度与来源覆盖)。
 
 ## 这一阶段要解决什么
 

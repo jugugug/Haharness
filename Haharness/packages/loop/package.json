@@ -1,6 +1,6 @@
 {
   "name": "@haharness/loop",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -14,8 +14,8 @@
     "dist"
   ],
   "dependencies": {
-    "@haharness/ability": "0.0.5",
-    "@haharness/model": "0.0.5",
-    "@haharness/hacore": "0.0.5"
+    "@haharness/ability": "0.0.6",
+    "@haharness/model": "0.0.6",
+    "@haharness/hacore": "0.0.6"
   }
 }

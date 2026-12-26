@@ -1,5 +1,17 @@
 # Haharness 版本记录
 
+## v0.0.6
+
+2026-12-26 · [发布页](https://github.com/jugugug/Haharness/releases/tag/v0.0.6) · [与 v0.0.5 对比](https://github.com/jugugug/Haharness/compare/v0.0.5...v0.0.6)
+
+- 输入框支持用加号或 `@` 行内提及 Task 和深度研究。助手可以申请本次任务所需的授权，用户可以批准或拒绝。
+- Task 清单展示每一步的进度。中途改变方向时可调整或取消步骤，回答结束后仍会标明哪些步骤没有完成。
+- 运行中补充要求后，助手有新的执行机会，整个任务仍受总预算约束。工具或模型出错时可保留已有结果并尝试恢复，支持查看诊断和继续任务。
+- 改进桌面布局、设置、长回答阅读和上下文用量展示。修复收尾时为已关闭工具预留空间、导致刚读取的原文被省略的问题。
+- 开发者从 `@haharness/tools` 迁移到 `@haharness/ability`。从旧版升级请在内层 `Haharness/` 重新运行 `npm ci`，仍用 `npm run haharness` 启动。
+
+**已知限制**　模型有时会完成回答但未结清步骤。网页检索结果不代表已阅读全文，引用统计可能遗漏。隔轮追问图片时可明确要求重新打开原图。见[开发待办](agent/backlog.md)和[行为评估](Haharness/docs/evaluation.md)。
+
 ## v0.0.5
 
 2026-12-24 · [发布页](https://github.com/jugugug/Haharness/releases/tag/v0.0.5) · [与 v0.0.4 对比](https://github.com/jugugug/Haharness/compare/v0.0.4...v0.0.5)
