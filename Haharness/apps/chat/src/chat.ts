@@ -17,7 +17,7 @@ export interface Background {
 // 应用预算，不代表服务商的窗口上限。只裁剪完整问答，不影响保存的历史。
 export async function generateReply(core: RunContext, history: readonly TextMessage[],
   current: readonly TextMessage[], options: Options, background?: Background | (() => Background),
-  agent?: Pick<LoopInput, 'thinking' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'projectSteps' |
+  agent?: Pick<LoopInput, 'thinking' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'projectSteps' | 'onSteps' |
     'resources' | 'onRevision' | 'onRecovery' | 'onTrace' | 'recover' | 'checkpoint' | 'revisionSignal' | 'revision' | 'onState' | 'onRequest'>) {
   const read = () => typeof background === 'function' ? background() : background;
   if (agent && core.has(runLoop)) {

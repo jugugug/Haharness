@@ -1,5 +1,5 @@
 import { defineTool, ToolError, toolset } from '@haharness/ability';
-import { revisionsOf, type Material, type Message } from './protocol.js';
+import { effectiveSkipFiles, revisionsOf, type Material, type Message } from './protocol.js';
 import { checkMaterialCapacity } from './validate.js';
 
 export interface ActiveMaterial {
@@ -26,7 +26,7 @@ export function attachments(
     ...(q.materials?.flatMap((part, index) => part.reusable && !part.message
       ? [{ source: q.id, index, part }] : []) ?? []),
   ]);
-  let sessionFilesAllowed = !user.skipFiles;
+  let sessionFilesAllowed = !effectiveSkipFiles(user, answer);
   let hadAttached = fresh.some((f) => !f.part.message);
   const chosen = new Set<number>();
   const effects = { network: false, writes: false };

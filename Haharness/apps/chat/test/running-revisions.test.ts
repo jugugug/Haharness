@@ -1467,3 +1467,506 @@ test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新�
     `通过预检的临界长度(${acceptedLen})不得在下一步报 CONTEXT_OVERFLOW: ${edgeDone.thread.messages[1]!.error}`);
   assert.equal(edgeDone.thread.messages[1]!.run!.applied, 1);
 });
+
+test('CHAT-011 (第三轮): 取消会话资料后，继续生成/继续任务/重试/重新生成、重开重做与同任务连续追加均保持最近明确选择', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chat011-r3-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'chats.sqlite');
+  const { core, db } = createEnv(t, dbPath);
+
+  // 首轮发送可复用文本 FIXTUREFILE 与可复用图片，模型只答 FIN（避免历史正文复述干扰）
+  core.register(generateMessage, () => ({ model: 'mock', text: 'FIN' }));
+  const seedTurn1 = async (tid: string) => {
+    core.replace(generateMessage, () => ({ model: 'mock', text: 'FIN' }));
+    await db.ask(tid, {
+      type: 'send',
+      question: '先存资料',
+      materials: [
+        { title: 'fixture.txt', location: '第 1 行', text: 'FIXTUREFILE', reusable: true },
+        { title: 'img.png', location: '首帧', text: '图片描述', imageUrl: tinyPng, reusable: true },
+      ],
+    }, noop, noop);
+  };
+
+  // 辅助：在第二轮运行中取消可用会话资料并按模式结束（stop / error / complete）
+  const runSkipTurn2 = async (tid: string, mode: 'stop' | 'error' | 'complete', extraFresh = false) => {
+    let step = 0;
+    let runId = '';
+    const g1 = Promise.withResolvers<void>();
+    const g2 = Promise.withResolvers<void>();
+    const reqs: MessageInput[] = [];
+    core.replace(generateMessage, async (input) => {
+      step++;
+      reqs.push(input);
+      if (step === 1) {
+        g1.resolve();
+        await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+        return { model: 'mock', text: '' };
+      }
+      if (mode === 'error') throw new ModelError('限流', 'MODEL_RATE_LIMIT');
+      if (mode === 'stop') {
+        input.onDelta?.('hello');
+        g2.resolve();
+        await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+        return { model: 'mock', text: '' };
+      }
+      return { model: 'mock', text: '无旧文件完成。' };
+    });
+    const job = db.ask(tid, { type: 'send', question: '第二轮纯文字追问' },
+      (thread) => { runId = thread.messages.at(-1)!.run!.id; }, noop);
+    await g1.promise;
+    assert.match(JSON.stringify(reqs[0]!.messages), /FIXTUREFILE/, '取消前第二轮应自动带入旧文件');
+    db.control(tid, runId, {
+      type: 'supplement',
+      text: '本轮取消旧文件',
+      skipFiles: true,
+      ...(extraFresh && { materials: [{ title: 'fresh.txt', location: '第 1 行', text: 'FRESH-KEEP-11', reusable: false }] }),
+    });
+    if (mode === 'stop') {
+      await g2.promise;
+      db.stop(tid);
+    }
+    const res = await job;
+    assert.doesNotMatch(JSON.stringify(reqs[1]!.messages), /FIXTUREFILE/, '取消后下一请求不应含 FIXTUREFILE');
+    assert.ok(!reqs[1]!.tools?.some((x) => x.id.startsWith('attachment.')), '取消后不应提供 attachment 工具');
+    return res.thread.messages[2]!;
+  };
+
+  // 路径 1: 停止后 continue
+  await seedTurn1('t-cont');
+  const qCont = await runSkipTurn2('t-cont', 'stop');
+  let contReq!: MessageInput;
+  core.replace(generateMessage, (input) => {
+    contReq = input;
+    return { model: 'mock', text: ' world' };
+  });
+  await db.ask('t-cont', { type: 'continue', target: qCont.id }, noop, noop);
+  assert.doesNotMatch(JSON.stringify(contReq.messages), /FIXTUREFILE/, 'continue 不得重新带入旧文件原文');
+  assert.equal((contReq.messages.find((m) => m.role === 'user') as TextMessage).images, undefined, 'continue 不得带入旧图片');
+  assert.ok(!contReq.tools?.some((x) => x.id.startsWith('attachment.')), 'continue 不得重新提供 attachment 工具');
+
+  // 路径 2: 停止后 resume
+  await seedTurn1('t-resume');
+  const qRes = await runSkipTurn2('t-resume', 'stop');
+  let resumeReq!: MessageInput;
+  core.replace(generateMessage, (input) => {
+    resumeReq = input;
+    return { model: 'mock', text: '恢复完成。' };
+  });
+  await db.ask('t-resume', { type: 'resume', target: qRes.id }, noop, noop);
+  assert.doesNotMatch(JSON.stringify(resumeReq.messages), /FIXTUREFILE/, 'resume 不得重新带入旧文件原文');
+  assert.ok(!resumeReq.tools?.some((x) => x.id.startsWith('attachment.')), 'resume 不得重新提供 attachment 工具');
+
+  // 路径 3: 失败后 retry（含主动新附资料仍可用）
+  await seedTurn1('t-retry');
+  const qRetry = await runSkipTurn2('t-retry', 'error', true);
+  let retryReq!: MessageInput;
+  core.replace(generateMessage, (input) => {
+    retryReq = input;
+    return { model: 'mock', text: '重试完成。' };
+  });
+  await db.ask('t-retry', { type: 'retry', target: qRetry.id }, noop, noop);
+  assert.doesNotMatch(JSON.stringify(retryReq.messages), /FIXTUREFILE/, 'retry 不得重新带入旧文件原文');
+  assert.match(JSON.stringify(retryReq.messages), /FRESH-KEEP-11/, 'retry 应保留该轮新附资料');
+  assert.ok(!retryReq.tools?.some((x) => x.id.startsWith('attachment.')), 'retry 不得重新提供 attachment 工具');
+
+  // 路径 4: 完成后 regenerate + 重开后 regenerate
+  await seedTurn1('t-regen');
+  const qRegen = await runSkipTurn2('t-regen', 'complete', true);
+  let regenReq!: MessageInput;
+  core.replace(generateMessage, (input) => {
+    regenReq = input;
+    return { model: 'mock', text: '重新生成完成。' };
+  });
+  await db.ask('t-regen', { type: 'regenerate', target: qRegen.id }, noop, noop);
+  assert.doesNotMatch(JSON.stringify(regenReq.messages), /FIXTUREFILE/, 'regenerate 不得重新带入旧文件原文');
+  assert.match(JSON.stringify(regenReq.messages), /FRESH-KEEP-11/, 'regenerate 应保留该轮新附资料');
+  assert.ok(!regenReq.tools?.some((x) => x.id.startsWith('attachment.')), 'regenerate 不得重新提供 attachment 工具');
+
+  // 路径 5: 同一任务内连续追加（Rev1 skipFiles:true -> Rev2 不传 skipFiles -> 保持取消；Rev3 显式 skipFiles:false -> 恢复可用）
+  await seedTurn1('t-multi-rev');
+  let mStep = 0;
+  let mRun = '';
+  const mg1 = Promise.withResolvers<void>();
+  const mg2 = Promise.withResolvers<void>();
+  const mg3 = Promise.withResolvers<void>();
+  const mReqs: MessageInput[] = [];
+  core.replace(generateMessage, async (input) => {
+    mStep++;
+    mReqs.push(input);
+    if (mStep === 1) {
+      mg1.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    if (mStep === 2) {
+      mg2.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    if (mStep === 3) {
+      mg3.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    if (mStep === 4) {
+      return { model: 'mock', text: '', toolCalls: [{ id: 'ar-re', name: 'attachment.read', arguments: JSON.stringify({ id: 1 }) }] };
+    }
+    return { model: 'mock', text: '重新勾选后读到旧文件。' };
+  });
+  const mJob = db.ask('t-multi-rev', { type: 'send', question: '连续追加测试' },
+    (thread) => { mRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await mg1.promise;
+  db.control('t-multi-rev', mRun, { type: 'supplement', text: '第一次取消旧文件', skipFiles: true });
+  await mg2.promise;
+  db.control('t-multi-rev', mRun, { type: 'supplement', text: '第二次未改开关继续追加' });
+  await mg3.promise;
+  assert.doesNotMatch(JSON.stringify(mReqs[2]!.messages), /FIXTUREFILE/, '第二次连续追加未改开关应保持取消');
+  assert.ok(!mReqs[2]!.tools?.some((x) => x.id.startsWith('attachment.')), '第二次连续追加不得恢复 attachment 工具');
+  db.control('t-multi-rev', mRun, { type: 'supplement', text: '第三次主动重新勾选并读取', skipFiles: false });
+  await mJob;
+  assert.ok(mReqs[3]!.tools?.some((x) => x.id === 'attachment.read'), '用户主动重新勾选后应恢复 attachment.read');
+  assert.match(JSON.stringify(mReqs[4]!.messages), /FIXTUREFILE/, '重新勾选后通过 attachment.read 应能读回有效旧文件');
+
+  // 关闭重开 SQLite 后：t-regen 再次 regenerate 仍不带旧文件；独立新第三轮 send 仍按原文件复用许可可用
+  db.close();
+  const reopened = new Conversations(dbPath, () => core);
+  try {
+    let reopenRegenReq!: MessageInput;
+    core.replace(generateMessage, (input) => {
+      reopenRegenReq = input;
+      return { model: 'mock', text: '重开重生成。' };
+    });
+    await reopened.ask('t-regen', { type: 'regenerate', target: qRegen.id }, noop, noop);
+    assert.doesNotMatch(JSON.stringify(reopenRegenReq.messages), /FIXTUREFILE/, '重开后 regenerate 不得恢复旧文件');
+    assert.ok(!reopenRegenReq.tools?.some((x) => x.id.startsWith('attachment.')));
+
+    let turn3Tools: string[] = [];
+    core.replace(generateMessage, (input) => {
+      turn3Tools = (input.tools ?? []).map((x) => x.id);
+      return { model: 'mock', text: '独立第三轮完成。' };
+    });
+    await reopened.ask('t-regen', { type: 'send', question: '独立新第三轮问题' }, noop, noop);
+    assert.ok(turn3Tools.includes('attachment.list'), '独立新一轮提问应仍遵循原文件复用许可');
+  } finally {
+    reopened.close();
+  }
+});
+
+test('CHAT-013 (第三轮): 未处理恢复卡在再次成功重新生成后保留；生成中直接关闭程序重开后保留已落库追加', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chat013-r3-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'chats.sqlite');
+  const { core, db } = createEnv(t, dbPath);
+
+  // 建立 2 轮完整历史
+  let seed = 0;
+  core.register(generateMessage, () => ({ model: 'mock', text: ++seed === 1 ? '原回答一' : '原回答二' }));
+  const t1 = await db.ask('t-r3-rb', { type: 'send', question: '第一问' }, noop, noop);
+  await db.ask('t-r3-rb', { type: 'send', question: '第二问' }, noop, noop);
+  const q1 = t1.thread.messages[0]!;
+
+  // 路径 2: 重新生成第一轮 -> 追加 ROLLBACK-B -> 停止回滚产生恢复卡 -> 不处理该恢复卡，再次重新生成并正常完成
+  let runA = '';
+  const gateA = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    gateA.resolve();
+    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    return { model: 'mock', text: '' };
+  });
+  const jobA = db.ask('t-r3-rb', { type: 'regenerate', target: q1.id },
+    (thread) => { runA = thread.messages[1]!.run!.id; }, noop);
+  await gateA.promise;
+  db.control('t-r3-rb', runA, { type: 'supplement', text: 'ROLLBACK-B' });
+  db.stop('t-r3-rb');
+  const resA = await jobA;
+  assert.ok(resA.thread.messages[1]!.rolledBackRevisions?.some((r) => r.text === 'ROLLBACK-B'));
+
+  // 再次对同一回答重新生成并正常完成：恢复卡仍必须保留，且 ROLLBACK-B 不得进入这次模型请求
+  let secondRegenPrompt = '';
+  core.replace(generateMessage, (input) => {
+    secondRegenPrompt = JSON.stringify(input.messages);
+    return { model: 'mock', text: '二次重新生成成功回答' };
+  });
+  const resSuccess = await db.ask('t-r3-rb', { type: 'regenerate', target: q1.id }, noop, noop);
+  assert.equal(resSuccess.thread.messages[1]!.status, 'complete');
+  assert.equal(resSuccess.thread.messages[1]!.content, '二次重新生成成功回答');
+  assert.doesNotMatch(secondRegenPrompt, /ROLLBACK-B/, '未处理恢复卡不得自动并入再次重新生成的模型请求');
+  assert.ok(resSuccess.thread.messages[1]!.rolledBackRevisions?.some((r) => r.text === 'ROLLBACK-B'),
+    'CHAT-013 路径2: 未处理恢复卡在再次成功重新生成后不得消失');
+  assert.ok(db.list().find((x) => x.id === 't-r3-rb')!.messages[1]!.rolledBackRevisions?.some((r) => r.text === 'ROLLBACK-B'));
+
+  // 路径 3: 重新生成期间追加 lost-01（含文件+图片+引用+联网）并确认模型收到且已落库，随后直接调用 close()，重开同一库
+  let runClose = '';
+  let closeStep = 0;
+  const gStart = Promise.withResolvers<void>();
+  const gSubmitted = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    closeStep++;
+    if (closeStep === 1) {
+      gStart.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    if (closeStep === 2) {
+      gSubmitted.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    return { model: 'mock', text: '' };
+  });
+  const jobClose = db.ask('t-r3-rb', { type: 'regenerate', target: q1.id },
+    (thread) => { runClose = thread.messages[1]!.run!.id; }, noop);
+  await gStart.promise;
+  db.control('t-r3-rb', runClose, {
+    type: 'supplement',
+    text: 'lost-01',
+    materials: [
+      { title: 'sample.txt', location: '第 1 行', text: 'LOST-FILE-01', reusable: true },
+      { title: 'snap.png', location: '首帧', text: '图片', imageUrl: tinyPng, reusable: true },
+      { title: '引用提问', text: '引用原文', message: q1.id },
+    ],
+  });
+  await gSubmitted.promise;
+  // 再追加一条尚未提交给模型的 lost-02，随后直接 close()（模拟运行中直接关闭程序）
+  db.control('t-r3-rb', runClose, { type: 'supplement', text: 'lost-02-unsubmitted' });
+  db.close();
+  await jobClose;
+
+  // 重开同一 SQLite：原完整回答恢复，已有 ROLLBACK-B 与新追加 lost-01(submitted=true) / lost-02(submitted=false) 全部保留且脱权
+  const reopened1 = new Conversations(dbPath, () => core);
+  try {
+    const loaded1 = reopened1.list().find((x) => x.id === 't-r3-rb')!;
+    const ans1 = loaded1.messages[1]!;
+    assert.equal(ans1.status, 'complete');
+    assert.equal(ans1.content, '二次重新生成成功回答');
+    const rb = ans1.rolledBackRevisions ?? [];
+    assert.ok(rb.some((r) => r.text === 'ROLLBACK-B'), '原有未处理恢复卡应保留');
+    const rec1 = rb.find((r) => r.text === 'lost-01');
+    const rec2 = rb.find((r) => r.text === 'lost-02-unsubmitted');
+    assert.ok(rec1 && rec1.submitted === true, 'CHAT-013 路径3: close() 重开后应保留已提交的 lost-01');
+    assert.equal(rec1!.materials?.length, 3, 'close() 重开后应保留文件、图片与引用资料');
+    assert.equal(rec1!.materials?.[0]?.reusable, false, '恢复资料不得自动保留会话复用授权');
+    assert.equal(rec1!.materials?.[1]?.imageUrl, tinyPng, '恢复资料应保留图片数据');
+    assert.equal(rec1!.web, undefined);
+    assert.ok(rec2 && rec2.submitted === false, 'CHAT-013 路径3: close() 重开后应保留未提交的 lost-02 真实状态');
+  } finally {
+    reopened1.close();
+  }
+
+  // 二次重开确认不重复、不自动发送
+  const reopened2 = new Conversations(dbPath, () => core);
+  try {
+    const rb2 = reopened2.list().find((x) => x.id === 't-r3-rb')!.messages[1]!.rolledBackRevisions ?? [];
+    assert.equal(rb2.filter((r) => r.text === 'lost-01').length, 1, '多次重开不得重复记录');
+    assert.equal(rb2.filter((r) => r.text === 'ROLLBACK-B').length, 1);
+  } finally {
+    reopened2.close();
+  }
+});
+
+test('CHAT-014 (第三轮): 等待 tools.request 工具授权期间动态临界探测，预检与下一真实请求保持严格一致', async (t) => {
+  // 构造统一的等待授权场景辅助函数
+  async function startWaitingApproval(label: string) {
+    const { core, db } = createEnv(t);
+    let runId = '';
+    let ticket = '';
+    let callCount = 0;
+    let step2Req: MessageInput | undefined;
+    const waiting = Promise.withResolvers<void>();
+    core.register(generateMessage, async (input) => {
+      callCount++;
+      if (callCount === 1) {
+        return {
+          model: 'mock', text: '',
+          toolCalls: [{ id: 'req-001', name: 'tools.request', arguments: JSON.stringify({ id: 'deep_research', reason: '核实信息' }) }],
+        };
+      }
+      step2Req = input;
+      return { model: 'mock', text: '授权等待期间修订完成。' };
+    });
+    const job = db.ask(label, { type: 'send', question: 'test' }, (thread) => {
+      const run = thread.messages.at(-1)!.run!;
+      runId = run.id;
+      if (run.approval && !ticket) {
+        ticket = run.approval.ticket;
+        waiting.resolve();
+      }
+    }, noop);
+    await waiting.promise;
+    return { db, job, getRunId: () => runId, getTicket: () => ticket, getCalls: () => callCount, getStep2: () => step2Req };
+  }
+
+  // 1. 探测等待授权期间 @深度研究 追加的精确临界上限：找到刚被拒绝的最小长度 N_reject
+  const probe = await startWaitingApproval('t-wait-reject');
+  let lo = 12000;
+  let hi = 17500;
+  // 先确认 hi 被拒（若被拒则原票据仍有效，可继续二分）
+  assert.throws(() => probe.db.control('t-wait-reject', probe.getRunId(), {
+    type: 'supplement',
+    text: '@深度研究 ' + 'z'.repeat(hi),
+    mentions: [{ id: 'deep_research', offset: 0 }],
+  }), /超出.*上下文容量/);
+  // 用二分法在不中断原任务的前提下精确定位恰好被预检拒绝的最小长度 N_reject
+  // 注意：只测试“预计仍会被拒”的高位或用独立实例试探，避免提前触发接受
+  // 这里用独立实例按步长 100 向下探到第一个通过预检的临界值 N_accept，并断言它能真正发出第 2 次模型请求且不报 CONTEXT_OVERFLOW！
+  // 先验证原 probe 实例在被拒后，原待确认票据依然有效，手动拒绝票据后原任务正常完成且未授予 deep_research
+  const beforeRejectThread = probe.db.list().find((x) => x.id === 't-wait-reject')!;
+  assert.equal(beforeRejectThread.messages[1]!.revisions, undefined, '预检拒绝不得写入修订');
+  probe.db.control('t-wait-reject', probe.getRunId(), { type: 'reject', ticket: probe.getTicket() });
+  const probeDone = await probe.job;
+  assert.equal(probeDone.thread.messages[1]!.status, 'complete', probeDone.thread.messages[1]!.error);
+  assert.ok(!probe.getStep2()?.tools?.some((x) => x.id === 'web.search'), '拒批后原任务不得获得联网工具');
+
+  // 2. 在等待授权状态下，用两阶段步进（先粗步 200 定位窗口，再在独立新实例上 1 字符精度定位精确最大 N_accept）：
+  //    受理后必须真正发出第 2 次模型请求、revision.submitted=true、正常完成（0 次 CONTEXT_OVERFLOW）！
+  const coarse = await startWaitingApproval('t-wait-coarse');
+  let coarseAccepted = 0;
+  for (let len = hi; len >= lo; len -= 200) {
+    try {
+      coarse.db.control('t-wait-coarse', coarse.getRunId(), {
+        type: 'supplement',
+        text: '@深度研究 ' + 'z'.repeat(len),
+        mentions: [{ id: 'deep_research', offset: 0 }],
+      });
+      coarseAccepted = len;
+      break;
+    } catch { /* 超限继续 */ }
+  }
+  await coarse.job;
+  assert.ok(coarseAccepted >= lo);
+
+  const edge = await startWaitingApproval('t-wait-accept');
+  let acceptedLen = 0;
+  for (let len = Math.min(hi, coarseAccepted + 200); len >= coarseAccepted; len -= 1) {
+    try {
+      edge.db.control('t-wait-accept', edge.getRunId(), {
+        type: 'supplement',
+        text: '@深度研究 ' + 'z'.repeat(len),
+        mentions: [{ id: 'deep_research', offset: 0 }],
+      });
+      acceptedLen = len;
+      break;
+    } catch { /* 超限继续 */ }
+  }
+  assert.ok(acceptedLen >= lo, '应找到等待授权期间首个被预检受理的精确临界长度');
+  const edgeDone = await edge.job;
+  const edgeAns = edgeDone.thread.messages[1]!;
+  assert.equal(edgeAns.status, 'complete',
+    `CHAT-014: 等待授权期间被预检受理的精确临界长度(${acceptedLen})不得触发 CONTEXT_OVERFLOW: ${edgeAns.error}`);
+  assert.equal(edge.getCalls(), 2, '被预检受理后必须真正发出第 2 次模型请求');
+  assert.equal(edgeAns.revisions?.[0]?.submitted, true, '修订必须实际提交给模型');
+  assert.ok(edge.getStep2()?.tools?.some((x) => x.id === 'web.search'), '第 2 次模型请求应包含 web.search');
+  assert.ok(edge.getStep2()?.tools?.some((x) => x.id === 'research.record'), '第 2 次模型请求应包含 research.record');
+
+  // 3. 确认 N_accept + 1 立即被预检提前拒绝且保留原票据
+  const rejectCheck = await startWaitingApproval('t-wait-plus1');
+  assert.throws(() => rejectCheck.db.control('t-wait-plus1', rejectCheck.getRunId(), {
+    type: 'supplement',
+    text: '@深度研究 ' + 'z'.repeat(acceptedLen + 1),
+    mentions: [{ id: 'deep_research', offset: 0 }],
+  }), /超出.*上下文容量/);
+  rejectCheck.db.control('t-wait-plus1', rejectCheck.getRunId(), { type: 'reject', ticket: rejectCheck.getTicket() });
+  const rcDone = await rejectCheck.job;
+  assert.equal(rcDone.thread.messages[1]!.status, 'complete');
+
+  // 4. 对照：等待授权期间纯文字 1 字符精度临界追加（不含 @深度研究）同样保持预检与执行一致
+  const plainCoarse = await startWaitingApproval('t-wait-plain-c');
+  let plainC = 0;
+  for (let len = 24000; len >= 14000; len -= 200) {
+    try {
+      plainCoarse.db.control('t-wait-plain-c', plainCoarse.getRunId(), { type: 'supplement', text: 'p'.repeat(len) });
+      plainC = len;
+      break;
+    } catch { /* 超限继续 */ }
+  }
+  await plainCoarse.job;
+  const plainEdge = await startWaitingApproval('t-wait-plain');
+  let plainLen = 0;
+  for (let len = Math.min(24000, plainC + 200); len >= plainC; len -= 1) {
+    try {
+      plainEdge.db.control('t-wait-plain', plainEdge.getRunId(), {
+        type: 'supplement',
+        text: 'p'.repeat(len),
+      });
+      plainLen = len;
+      break;
+    } catch {
+      // 超限继续缩小
+    }
+  }
+  assert.ok(plainLen >= 14000);
+  const plainDone = await plainEdge.job;
+  assert.equal(plainDone.thread.messages[1]!.status, 'complete',
+    `纯文字精确临界长度(${plainLen})不得触发 CONTEXT_OVERFLOW: ${plainDone.thread.messages[1]!.error}`);
+  assert.equal(plainEdge.getCalls(), 2);
+  assert.ok(!plainEdge.getStep2()?.tools?.some((x) => x.id === 'web.search'), '纯文字追加不得授予联网权限');
+
+  // 5. 正在执行工具 (calling_tool，如异步 web.search 返回大段结果) 期间的 1 字符精度临界追加同样无溢出错配
+  async function startCallingTool(label: string) {
+    const { core: toolCore, db: toolDb } = createEnv(t);
+    let tRun = '';
+    let tCalls = 0;
+    const searchStarted = Promise.withResolvers<void>();
+    const searchRelease = Promise.withResolvers<void>();
+    toolCore.register(lookupWeb, async () => {
+      searchStarted.resolve();
+      await searchRelease.promise;
+      return {
+        model: 'mock-web',
+        text: '已检索到长网页摘要：' + 'S'.repeat(3000),
+        pages: [{ title: 'R3', url: 'https://example.invalid/r3' }],
+      };
+    });
+    toolCore.register(generateMessage, async () => {
+      tCalls++;
+      if (tCalls === 1) {
+        return {
+          model: 'mock', text: '',
+          toolCalls: [{ id: 'ws-001', name: 'web.search', arguments: JSON.stringify({ text: 'alpha beta' }) }],
+        };
+      }
+      return { model: 'mock', text: '工具执行中追加完成。' };
+    });
+    const tJob = toolDb.ask(label, { type: 'send', question: '查一下', web: true },
+      (thread) => { tRun = thread.messages.at(-1)!.run!.id; }, noop);
+    await searchStarted.promise;
+    return { toolDb, tJob, getRun: () => tRun, getCalls: () => tCalls, release: () => searchRelease.resolve() };
+  }
+  const ctCoarse = await startCallingTool('t-calling-coarse');
+  let ctC = 0;
+  for (let len = 22000; len >= 12000; len -= 200) {
+    try {
+      ctCoarse.toolDb.control('t-calling-coarse', ctCoarse.getRun(), {
+        type: 'supplement',
+        text: '@深度研究 ' + 'c'.repeat(len),
+        mentions: [{ id: 'deep_research', offset: 0 }],
+      });
+      ctC = len;
+      break;
+    } catch { /* 超限继续 */ }
+  }
+  ctCoarse.release();
+  await ctCoarse.tJob;
+  const ctEdge = await startCallingTool('t-calling-tool');
+  let callingAccepted = 0;
+  for (let len = Math.min(22000, ctC + 200); len >= ctC; len -= 1) {
+    try {
+      ctEdge.toolDb.control('t-calling-tool', ctEdge.getRun(), {
+        type: 'supplement',
+        text: '@深度研究 ' + 'c'.repeat(len),
+        mentions: [{ id: 'deep_research', offset: 0 }],
+      });
+      callingAccepted = len;
+      break;
+    } catch {
+      // 超限继续缩小
+    }
+  }
+  assert.ok(callingAccepted >= 12000, '应找到工具执行期间首个被预检受理的精确临界长度');
+  ctEdge.release();
+  const tDone = await ctEdge.tJob;
+  assert.equal(tDone.thread.messages[1]!.status, 'complete',
+    `calling_tool 期间精确临界长度(${callingAccepted})不得触发 CONTEXT_OVERFLOW: ${tDone.thread.messages[1]!.error}`);
+  assert.equal(ctEdge.getCalls(), 2);
+});

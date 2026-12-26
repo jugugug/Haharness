@@ -44,7 +44,7 @@ export function useDrafts() {
   function patch(id: string, change: (draft: Draft) => Draft) {
     set((all) => {
       const next = { ...all }, d = change(all[id] ?? emptyDraft);
-      if (!d.text && !d.parts.length && !d.thinking && !d.once && !d.skipFiles) delete next[id];
+      if (!d.text && !d.parts.length && !d.thinking && !d.once && d.skipFiles === undefined) delete next[id];
       else next[id] = d;
       return next;
     });

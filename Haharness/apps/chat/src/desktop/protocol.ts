@@ -240,3 +240,41 @@ export function revisionsOf(reply?: Pick<Message, 'id' | 'updated' | 'revisions'
     submitted: index < applied,
   }));
 }
+
+/** 返回某轮次最近一次明确的会话资料排除选择：优先采用最后一条带显式 skipFiles 的修订，否则沿用首问设置。 */
+export function effectiveSkipFiles(
+  user?: Pick<Message, 'skipFiles'>,
+  reply?: Pick<Message, 'id' | 'updated' | 'revisions' | 'additions' | 'run'>,
+): boolean {
+  const revs = revisionsOf(reply);
+  for (let i = revs.length - 1; i >= 0; i--) {
+    if (typeof revs[i]!.skipFiles === 'boolean') return revs[i]!.skipFiles!;
+  }
+  return !!user?.skipFiles;
+}
+
+/** 将中断/回滚的重新生成期间新增的修订脱权合并到原完整回答的 rolledBackRevisions，去重并保留真实提交状态。 */
+export function mergeRolledBackRevisions(previous: Message, interrupted: Message): Message {
+  const baseCount = revisionsOf(previous).length;
+  const added = revisionsOf(interrupted).slice(baseCount);
+  if (!added.length) return previous;
+  const existing = previous.rolledBackRevisions ?? [];
+  const seen = new Set(existing.map((r) => r.id));
+  const recovered: Revision[] = [];
+  for (const r of added) {
+    if (seen.has(r.id)) continue;
+    seen.add(r.id);
+    recovered.push({
+      id: r.id,
+      created: r.created,
+      text: r.text,
+      submitted: !!r.submitted,
+      ...(!r.beforeDetached && r.before?.trim() && { before: r.before }),
+      ...(r.materials?.length && {
+        materials: r.materials.map((m) => m.message ? { ...m } : { ...m, reusable: false }),
+      }),
+    });
+  }
+  if (!recovered.length) return previous;
+  return { ...previous, rolledBackRevisions: [...existing, ...recovered] };
+}

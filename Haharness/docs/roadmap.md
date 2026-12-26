@@ -2,9 +2,11 @@
 
 初始范围确认于 2026-12-24 · 状态更新于 2026-12-26 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
-## 运行中追加消息与诊断入口 · 已完成两轮开发验收（未发布）
+## 运行中追加消息与诊断入口 · 已完成三轮开发与复审修复（未发布）
 
-首轮提交 `23b33ca` 独立复审后确认的第二轮修复（[CHAT-009](../../agent/completed.md#chat-009-删除附件后旧稿仍重发文件内容) 至 [CHAT-016](../../agent/completed.md#chat-016-普通追加重复显示消息和内部执行信息)）已于 2026-12-26 完成复现回归、修复与离线/桌面验收（`npm run check` **187/187**、`npm run test:desktop` 通过，详见[第二轮复审修复记录](evaluation.md#第二轮复审修复离线与桌面回归--2026-12-26)），补齐删除附件旧稿外发与自然续写 `localOnly` 隔离、运行中 `skipFiles` 排除、排队手动联网与 `runId` 真实终态绑定、重新生成回滚追加恢复 `rolledBackRevisions`、生效后一致性容量预检、运行中深度思考固定态与队列独立开关，以及无工具纯聊天隐藏零调用执行日志。以下保留第一轮记录。
+第二轮提交 `af470b6` 经独立审查后遗留的 3 项问题（[CHAT-011](../../agent/completed.md#chat-011-追加时取消可用会话资料仍发送旧文件)、[CHAT-013](../../agent/completed.md#chat-013-重新生成回滚时误发队列或丢失追加)、[CHAT-014](../../agent/completed.md#chat-014-新增研究能力时容量预检漏算)）已于 2026-12-26 完成第三轮修复与全量离线/桌面验收（`npm run check` **191/191**、`npm run test:desktop` 通过，详见[第三轮复审修复记录](evaluation.md#第三轮复审修复离线与桌面回归--2026-12-26)）：统一同任务会话资料选择生命周期（`effectiveSkipFiles` 跨连续追加、重做与重开生效，独立新一轮仍遵循原文件复用许可）、补齐回滚恢复卡文件/图片/引用完整移入草稿（默认仅本轮且不恢复授权）及跨再次重生成与 `close()` 重开持久化、通过 `Loop.onSteps` 对齐等待授权与执行中工具步骤的 1 字符临界预检一致性。以下保留前两轮记录。
+
+首轮提交 `23b33ca` 独立复审后确认的第二轮修复（[CHAT-009](../../agent/completed.md#chat-009-删除附件后旧稿仍重发文件内容) 至 [CHAT-016](../../agent/completed.md#chat-016-普通追加重复显示消息和内部执行信息)，提交 `af470b6`）已于 2026-12-26 完成复现回归、修复与离线/桌面验收（`npm run check` **187/187**、`npm run test:desktop` 通过，详见[第二轮复审修复记录](evaluation.md#第二轮复审修复离线与桌面回归--2026-12-26)），补齐删除附件旧稿外发与自然续写 `localOnly` 隔离、运行中 `skipFiles` 排除、排队手动联网与 `runId` 真实终态绑定、重新生成回滚追加恢复 `rolledBackRevisions`、生效后一致性容量预检、运行中深度思考固定态与队列独立开关，以及无工具纯聊天隐藏零调用执行日志。以下保留第一轮记录。
 
 2026-12-26 按[决定 0018](decisions/0018-running-messages.md) 完成开发与联合验收（尚未发布）。[CHAT-006](../../agent/completed.md#chat-006-harness-运行中修订任务) 在 Harness 层实现结构化运行中修订（文字、文件片段、图片、引用与行内 Ability 提及共用 [validate.ts](../apps/chat/src/desktop/validate.ts)，以累计容量和任务总预算替代 2,000 字 / 8 次硬限制，按预算保留并注入已展示旧稿 `before`，支持 `taskGrants.grant` 动态授权、双向文件↔联网冲突拦截与停止后自然续写）；[CHAT-007](../../agent/completed.md#chat-007-chat-统一输入与连续消息) 合并桌面输入为唯一主输入框与右下角单一停止/发送状态机，提供单条显式独立排队卡片与三路隔离、连续气泡时间线并复验 [CHAT-005](../../agent/completed.md#chat-005-切换联网时输入框上移) 零位移；[CHAT-008](../../agent/completed.md#chat-008-chat-回答操作与诊断入口) 统一回答底部操作栏为复制回复、重新生成、更多（`···`）并提供完整 `run_trace` 与脱敏摘要降级复制。离线回归见 [running-revisions.test.ts](../apps/chat/test/running-revisions.test.ts) 与 [agent-desktop.mjs](../apps/chat/test/agent-desktop.mjs)，真实 DeepSeek 实测见[评估说明](evaluation.md#运行中修订任务与连续对话实测--2026-12-26)。下文保留历史交付范围。
 

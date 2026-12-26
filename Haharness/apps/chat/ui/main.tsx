@@ -5,9 +5,9 @@ import { Ellipsis, Moon, PanelLeft, SquarePen, Sun, Trash2, X } from 'lucide-rea
 import { Composer, QueueCard, Transcript, type QueuedItem } from './conversation.js';
 import { ContextInfo } from './context-info.js';
 import { MemoryNavigation, Settings } from './memory.js';
-import { revisionsOf, type Reference, type Revision } from '../src/desktop/protocol.js';
+import { effectiveSkipFiles, revisionsOf, type Material, type Reference, type Revision, type Segment } from '../src/desktop/protocol.js';
 import { Sidebar, useSidebar } from './sidebar.js';
-import { emptyDraft, payload, useDrafts, type Draft, type DraftMention } from './drafts.js';
+import { emptyDraft, payload, useDrafts, type Draft, type DraftMention, type Part } from './drafts.js';
 import { useChat } from './use-chat.js';
 import './style.css';
 import './workspace.css';
@@ -57,12 +57,41 @@ function sameDraft(a: Draft, b: Draft) {
   );
 }
 
+function restoreRecoveredParts(materials: readonly Material[] = []): { parts: Part[]; hasLocalFiles: boolean } {
+  const parts: Part[] = [];
+  const fileGroups = new Map<string, { title: string; segments: Segment[] }>();
+  let hasLocalFiles = false;
+  for (const m of materials) {
+    if (m.message) {
+      parts.push({ ...m, key: crypto.randomUUID() });
+    } else {
+      hasLocalFiles = true;
+      let group = fileGroups.get(m.title);
+      if (!group) {
+        group = { title: m.title, segments: [] };
+        fileGroups.set(m.title, group);
+        parts.push({ key: crypto.randomUUID(), title: m.title, text: '', segments: group.segments });
+      }
+      group.segments.push({
+        location: m.location ?? (m.imageUrl ? '图片' : '已选片段'),
+        text: m.text,
+        ...(m.imageUrl && { imageUrl: m.imageUrl }),
+      });
+    }
+  }
+  for (const part of parts) {
+    if (part.segments) part.selected = part.segments.map((_, idx) => idx);
+  }
+  return { parts, hasLocalFiles };
+}
+
 function App() {
   const chat = useChat();
   const { threads, current, select } = chat;
   const id = chat.active;
   const lastReply = current?.messages.at(-1);
   const busy = lastReply?.status === 'generating';
+  const runningSkipFiles = busy ? effectiveSkipFiles(current?.messages.at(-2), lastReply) : undefined;
   const { visible, drawer, toggle, showSearch, dismiss } = useSidebar();
   const [dark, setDark] = useState(() => localStorage.dark === 'true');
   const { drafts, patch, attach, storageError } = useDrafts();
@@ -199,7 +228,8 @@ function App() {
     const hasFiles = draft.parts.some((p) => !p.message);
     const frozenWeb = web && !hasFiles;
     const frozen = structuredClone(draft);
-    if (frozenWeb || linked) frozen.skipFiles = true;
+    const skipSession = draft.skipFiles ?? !!runningSkipFiles;
+    if (frozenWeb || linked || skipSession) frozen.skipFiles = true;
     setQueue((all) => ({
       ...all,
       [id]: { replyId: lastReply.id, runId: lastReply.run!.id, draft: frozen, web: frozenWeb, state: 'queued' },
@@ -290,13 +320,15 @@ function App() {
     try {
       const mentions = normalizedMentions(snapshot);
       const materials = payload(snapshot).materials;
+      const linked = !!snapshot.mentions?.some((m) => m.choice.network);
+      const effectiveSkip = (snapshotWeb || linked) ? true : (snapshot.skipFiles ?? runningSkipFiles);
       await window.chat.control(destination, targetRun, {
         type: 'supplement',
         text: snapshot.text.trim(),
         ...(materials.length && { materials }),
         ...(mentions.length && { mentions }),
         ...(snapshotWeb && { web: true }),
-        ...(shared.length > 0 ? { skipFiles: !!snapshot.skipFiles } : snapshot.skipFiles ? { skipFiles: true } : {}),
+        ...(shared.length > 0 && effectiveSkip !== undefined ? { skipFiles: effectiveSkip } : effectiveSkip ? { skipFiles: true } : {}),
       });
       // 提交仅清除已确认的那份内容，避免覆盖用户刚写入的新内容。
       patch(destination, (currentDraft) => sameDraft(currentDraft, snapshot) ? emptyDraft : currentDraft);
@@ -369,14 +401,13 @@ function App() {
   const hasDraft = !!draft.text.trim() || draft.parts.length > 0;
   const lastAsked = revisionsOf(lastReply).at(-1)?.text ?? current?.messages.at(-2)?.content ?? '';
 
-  function recoverRollback(replyId: string, rev: Revision) {
+  async function recoverRollback(replyId: string, rev: Revision) {
     if (hasDraft) return;
-    const quoteParts = (rev.materials ?? [])
-      .filter((m) => !!m.message)
-      .map((m) => ({ ...m, key: crypto.randomUUID() }));
+    const { parts, hasLocalFiles } = restoreRecoveredParts(rev.materials);
     clearSubmitError(id);
-    patch(id, () => ({ text: rev.text, parts: quoteParts }));
-    void chat.annotate(replyId, { type: 'clearRollback', revision: rev.id });
+    enableWeb(undefined);
+    patch(id, () => ({ text: rev.text, parts, ...(hasLocalFiles && { once: true }) }));
+    await chat.annotate(replyId, { type: 'clearRollback', revision: rev.id });
     requestAnimationFrame(() => input.current?.focus());
   }
 
@@ -455,7 +486,8 @@ function App() {
             patch(id, (d) => ({ ...d, parts: d.parts.filter((p) => p.key !== key) }));
           }}
           web={web} toggleWeb={() => { clearSubmitError(id); enableWeb(web ? undefined : id); }}
-          generating={busy} runningThinking={busy ? !!lastReply?.thinking : undefined} ready={chat.ready} submit={submit} stop={stopRunning}
+          generating={busy} runningThinking={busy ? !!lastReply?.thinking : undefined}
+          runningSkipFiles={runningSkipFiles} ready={chat.ready} submit={submit} stop={stopRunning}
           submitError={submitErrors[id]} submitting={!!submittingThreads[id]}/>
         {current && <ContextInfo key={lastReply?.id} thread={current}
           jump={(message) => visit({ thread: id, message })}/>}

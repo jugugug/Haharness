@@ -54,6 +54,8 @@ export interface LoopInput {
     Promise<readonly ModelMessage[]>;
   /** 在预算计量前由宿主屏蔽过期数据，保留调用和结果配对。第二参数为本次请求实际提供的工具描述列表（收尾与总结恢复为空）。 */
   projectSteps?: (steps: readonly ModelMessage[], tools: readonly ToolDescription[]) => readonly ModelMessage[];
+  /** 可选：通知宿主当前已记录及执行中的工作步骤快照（含待完成调用的占位回执），供运行中容量预检保持一致。 */
+  onSteps?: (steps: readonly ModelMessage[]) => void;
   onDelta?: (text: string) => void;
   /** 若本步最终请求工具，清除本步的临时文本。 */
   onToolStep?: () => void;
@@ -335,6 +337,17 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
       try { args = JSON.parse(call.arguments); } catch { args = null; }
       return { call, args };
     });
+    const publishSteps = (pendingCalls: readonly typeof batch[number][] = []) => {
+      if (!input.onSteps) return;
+      if (!pendingCalls.length) { input.onSteps([...steps]); return; }
+      const pending = pendingCalls.map(({ call }) => ({
+        role: 'tool' as const,
+        callId: call.id,
+        content: JSON.stringify({ status: 'denied', summary: '用户未确认本次操作，未执行。请勿再次请求' }),
+      }));
+      input.onSteps([...steps, ...pending]);
+    };
+    publishSteps(batch);
     async function invoke({ call, args }: typeof batch[number]) {
       signal.throwIfAborted();
       const emit = (event: ToolEvent) => {
@@ -405,6 +418,7 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
         else if (input.failureMode === 'stop') throw new ModelError(result.summary);
         steps.push({ role: 'tool', callId: batch[i++]!.call.id, content: feedback(result) });
       }
+      publishSteps(batch.slice(i));
     }
   }
 }

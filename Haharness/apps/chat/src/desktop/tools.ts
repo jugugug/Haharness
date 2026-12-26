@@ -371,14 +371,14 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
       const reserve = earlierTools * stubOverhead;
       const available = Math.max(0, remaining - reserve);
       const name = names.get(step.callId)!;
-      if (excludedAttachments.has(step.callId) || (previewExcludeAttachments && attachmentCalls.has(step.callId))) {
+      if (excludedAttachments.has(step.callId) || (previewExcludeAttachments && (attachmentCalls.has(step.callId) || name.startsWith('attachment.')))) {
         const next = { ...step, content: JSON.stringify({ status: 'omitted', reason: '用户已取消本轮使用会话资料，旧资料结果已移除' }) };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
         compressedCount++;
         continue;
       }
-      if (superseded.has(step.callId) || (previewRevise && taskCalls.has(step.callId))) {
+      if (superseded.has(step.callId) || (previewRevise && (taskCalls.has(step.callId) || name === task.tool.id))) {
         const next = { ...step, content: JSON.stringify({status:'superseded', message:'要求已变化，旧清单回执已过期，请以最新清单状态为准'}) };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
@@ -398,6 +398,8 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
       const outdated = stale && /^(memory|history|recall)\.(search|read|list)$/.test(name);
       if (memory.modified.size && (name === 'memory.update' || name === 'memory.forget')) stale = true;
       const size = Buffer.byteLength(JSON.stringify(step));
+      const omittedContent = JSON.stringify({ status: 'omitted',
+        reason: outdated ? '记忆已变化，旧结果已移除' : '旧结果超出预算，必要时按页读取' });
       if (!outdated && size > 6_000 && available > 4_000) {
         const content = JSON.stringify({ status: 'partial', excerpt: step.content.slice(0, 900),
           message: '仅保留开头，请按需缩小范围或分页读取。' });
@@ -405,10 +407,9 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
         compressedCount++;
-      } else if (outdated || size > available) {
+      } else if (outdated || (size > available && Buffer.byteLength(omittedContent) < Buffer.byteLength(step.content))) {
         compressedCount++;
-        const next = { ...step, content: JSON.stringify({ status: 'omitted',
-          reason: outdated ? '记忆已变化，旧结果已移除' : '旧结果超出预算，必要时按页读取' }) };
+        const next = { ...step, content: omittedContent };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
       } else remaining = Math.max(0, remaining - size);

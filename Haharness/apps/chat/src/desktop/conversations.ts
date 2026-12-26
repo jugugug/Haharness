@@ -13,6 +13,7 @@ import { generateReply } from '../chat.js';
 import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
 import { History, message } from './history.js';
 import {
+  mergeRolledBackRevisions,
   revisionsOf,
   type Action,
   type Annotation,
@@ -175,6 +176,9 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
     if (prior.references) answer.references = [...prior.references];
     if (prior.usedNotes) answer.usedNotes = [...prior.usedNotes];
     if (prior.actions) answer.actions = structuredClone(prior.actions);
+  }
+  if (action.type !== 'send' && prior?.rolledBackRevisions?.length) {
+    answer.rolledBackRevisions = structuredClone(prior.rolledBackRevisions);
   }
   if (action.type !== 'send' && action.type !== 'edit' && prior) {
     const rawRevs = revisionsOf(prior);
@@ -530,7 +534,6 @@ export class Conversations {
 
     let tools!: ReturnType<typeof chatTools>;
     let latestSteps: readonly ModelMessage[] = [];
-    const baseRevisionCount = rollback ? revisionsOf(rollback).length : 0;
     interface BgPreview {
       extraMentions: readonly string[];
       extraWeb: boolean;
@@ -580,8 +583,10 @@ export class Conversations {
         throw new Error('任务总步数已用尽，无法继续追加，请等待完成或停止后继续任务。');
       }
 
+      const effectiveSkip = command.skipFiles === true || wantsNetwork ? true : command.skipFiles;
+
       // 5. 核对累计资料容量（原资料 + 仍启用的复用资料 + 历史追加 + 新增资料）
-      if (incomingMaterials.length) shelf.checkAdd(incomingMaterials, command.skipFiles === true);
+      if (incomingMaterials.length) shelf.checkAdd(incomingMaterials, effectiveSkip === true);
 
       // 6. 按候选修订生效后的真实系统提示、工具目录、工作步骤、必要材料与最大降级底线做一致预检，
       //    全部通过才更新权限、提交修订和中断旧推理。
@@ -594,32 +599,42 @@ export class Conversations {
         ...(incomingMaterials.length && { materials: incomingMaterials }),
         ...(mentions.length && { mentions, choices }),
         ...(wantsWeb && { web: true }),
-        ...(command.skipFiles !== undefined && { skipFiles: command.skipFiles }),
+        ...(effectiveSkip !== undefined && { skipFiles: effectiveSkip }),
         ...(beforeDraft && { before: beforeDraft }),
         submitted: false,
       };
-      const baseParts = (command.skipFiles === true || shelf.canFallback()) ? shelf.freshCurrent() : shelf.current();
+      const baseParts = (effectiveSkip === true || shelf.canFallback()) ? shelf.freshCurrent() : shelf.current();
+      const basePartsTier0 = effectiveSkip === true ? shelf.freshCurrent() : shelf.current();
       const previewParts: ActiveMaterial[] = [
         ...baseParts,
         ...incomingMaterials.map((part) => ({ part, origin: `第 ${nextIndex} 次追加` })),
       ];
+      const previewPartsTier0: ActiveMaterial[] = [
+        ...basePartsTier0,
+        ...incomingMaterials.map((part) => ({ part, origin: `第 ${nextIndex} 次追加` })),
+      ];
       const previewRevs = [...revisionsOf(answer), candidate];
       const previewPrompt = formatCurrent(user, previewParts, previewRevs, 3);
+      const previewPromptTier0 = formatCurrent(user, previewPartsTier0, previewRevs, 0);
       const previewImages = previewParts.filter((p) => p.part.imageUrl).length;
+      const previewImagesTier0 = previewPartsTier0.filter((p) => p.part.imageUrl).length;
       const extraPrivate = noRetention(cleanText);
       const previewBg = buildBackground({
         extraMentions: mentionIds,
         extraWeb: wantsWeb,
         newLocalFiles,
-        skipFiles: command.skipFiles,
+        skipFiles: effectiveSkip,
         extraPrivate,
       });
-      const totalCallsSoFar = execution.progress.rounds?.at(-1)?.totalCalls ?? 0;
+      const totalCallsSoFar = Math.max(
+        execution.progress.rounds?.at(-1)?.totalCalls ?? 0,
+        latestSteps.filter((s) => s.role === 'tool').length,
+      );
       const stepsLeft = Math.min(maxRevSteps, maxTotalSteps - execution.progress.step);
       const callsLeft = Math.min(maxRevCalls, maxTotalCalls - totalCallsSoFar);
       const nextHasTools = stepsLeft > 1 && callsLeft > 0;
       const nextTools = nextHasTools
-        ? tools.previewTools(mentionIds, wantsWeb, command.skipFiles, newLocalFiles, extraPrivate)
+        ? tools.previewTools(mentionIds, wantsWeb, effectiveSkip, newLocalFiles, extraPrivate)
         : [];
       const previewSystem = previewBg.system + (
         !nextTools.length && latestSteps.length
@@ -632,16 +647,16 @@ export class Conversations {
       const previewStepBudget = (() => {
         const reservedMaterials = previewBg.materials
           .filter((m) => ['decision', 'task', 'research', 'resume'].includes(m.id))
-          .reduce((n, m) => n + sectionCost([m.id === 'task' && minTask ? JSON.stringify({ 当前任务清单: minTask }) : m.text]), 0);
-        const identityCost = sectionCost([previewSystem, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n']) + Math.ceil(360 * factor);
+          .reduce((n, m) => n + sectionCost([m.text]), 0);
+        const identityCost = sectionCost([previewBg.system, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n']) + Math.ceil(360 * factor);
         const toolsSchemaCost = nextTools.length ? sectionCost(nextTools.map((t) => JSON.stringify(t))) : 0;
-        const currentCost = sectionCost([previewPrompt], previewImages * 2048);
+        const currentCost = sectionCost([previewPromptTier0], previewImagesTier0 * 2048);
         const available = 32768 - 4096;
         const left = available - identityCost - toolsSchemaCost - currentCost - reservedMaterials - 240;
         return Math.max(0, Math.floor(left / factor));
       })();
       const projectedPreviewSteps = latestSteps.length
-        ? tools.projectSteps(latestSteps, previewStepBudget, true, willHaveResearch, command.skipFiles === true, true)
+        ? tools.projectSteps(latestSteps, previewStepBudget, true, willHaveResearch, effectiveSkip === true, true)
         : [];
       const previewWorking = [...nextTools, ...projectedPreviewSteps].map((item) => JSON.stringify(item));
       const requiredSections: Section[] = [
@@ -670,10 +685,10 @@ export class Conversations {
       }
 
       // === 全部校验通过，原子提交修订 ===
-      if (command.skipFiles === true) {
+      if (effectiveSkip === true) {
         shelf.setSkipFiles(true);
         tools.excludeSessionFiles();
-      } else if (command.skipFiles === false) {
+      } else if (effectiveSkip === false) {
         shelf.setSkipFiles(false);
       }
       if (mentionIds.length) tools.access.grant(mentionIds);
@@ -886,6 +901,9 @@ export class Conversations {
           latestSteps = steps;
           return tools.projectSteps(steps, stepBudget(activeTools));
         },
+        onSteps: (steps) => {
+          latestSteps = steps;
+        },
         onToolStep() {
           const pfx = getPrefix();
           pending = pfx ? '' : undefined;
@@ -945,22 +963,10 @@ export class Conversations {
     try { this.history.archive(id, answer); } catch { /* 诊断写入失败不影响回答 */ }
     try {
       if (rollback && previous && answer.status !== 'complete') {
-        const added = revisionsOf(answer).slice(baseRevisionCount);
-        const recovered: Revision[] = added.map((r) => ({
-          id: r.id,
-          created: r.created,
-          text: r.text,
-          submitted: !!r.submitted,
-          ...(!r.beforeDetached && r.before?.trim() && { before: r.before }),
-          ...(r.materials?.length && {
-            materials: r.materials.map((m) => m.message ? { ...m } : { ...m, reusable: false }),
-          }),
-        }));
-        if (recovered.length) {
-          const savedRollback: Message = {
-            ...rollback,
-            rolledBackRevisions: [...(rollback.rolledBackRevisions ?? []), ...recovered],
-          };
+        const savedRollback = mergeRolledBackRevisions(rollback, answer);
+        const addedCount = (savedRollback.rolledBackRevisions?.length ?? 0) - (rollback.rolledBackRevisions?.length ?? 0);
+        if (addedCount > 0) {
+          const recovered = savedRollback.rolledBackRevisions!.slice(-addedCount);
           const savedPrevious: Thread = {
             ...previous,
             messages: previous.messages.map((m) => m.id === rollback.id ? savedRollback : m),

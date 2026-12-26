@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteMemory } from '@haharness/memory';
+import { card } from './fixtures.mjs';
 
 // 固定模型与网络边界，仍通过 Electron、IPC、Chat、Loop、Tools 和真实 SQLite 执行。
 export async function checkAgent(page, app) {
@@ -683,11 +684,12 @@ export async function checkSecondRoundDesktop(page, app) {
   await input.press('Enter');
   await page.locator('article').nth(1).getByText('后续完整回答-R2').waitFor();
   await page.locator('.queue-card.held').getByText('QUEUE-A-ERR-013').waitFor();
+  await page.locator('article').nth(1).locator('.rollback-recovered').getByText('触发429失败').waitFor();
   assert.equal(await app.evaluate(() => globalThis.r2Requests.filter((r) => r.userText.includes('QUEUE-A-ERR-013')).length), 0,
     'CHAT-013A: 重新生成失败回滚时绝对不能自动发送排队 A');
   await page.locator('.queue-card').getByRole('button', { name: '移除', exact: true }).click();
 
-  // Repro A3: 重新生成中排队 A -> 正常完成 -> 恰好自动发送 1 次
+  // Repro A3: 重新生成中排队 A -> 正常完成 -> 恰好自动发送 1 次（且未处理的旧恢复卡「触发429失败」仍保留）
   await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '重新生成成功-R2新'; });
   await page.locator('article').nth(1).getByTitle('重新生成').click();
   await page.locator('article').nth(1).getByText('重新生成成功-R2新').waitFor();
@@ -697,6 +699,9 @@ export async function checkSecondRoundDesktop(page, app) {
   await page.locator('article').nth(2).getByText('自动发出第三轮-R3').waitFor();
   assert.equal(await app.evaluate(() => globalThis.r2Requests.filter((r) => r.userText.includes('QUEUE-A-OK-013')).length), 1,
     'CHAT-013A: 重新生成正常完成应恰好自动发送排队 A 一次');
+  await page.locator('article').nth(1).locator('.rollback-recovered').getByText('触发429失败').waitFor();
+  await page.locator('article').nth(1).locator('.rollback-recovered').getByRole('button', { name: '移除', exact: true }).click();
+  await page.locator('article').nth(1).locator('.rollback-recovered').waitFor({ state: 'detached' });
 
   // Repro B + 联合 A/B/C + 切会话 + 回滚保留后续历史 + 重载持久不误发
   await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '重生成第一轮初稿'; });
@@ -917,4 +922,222 @@ export async function checkSecondRoundDesktop(page, app) {
   } finally {
     await app.evaluate(() => globalThis.undoR2Diag());
   }
+}
+
+// 第三轮修复（CHAT-011 连续追加复选框保持与重做保持、CHAT-013 文件/图片/引用完整恢复与二次重生成保留恢复卡）桌面回归。
+export async function checkThirdRoundDesktop(page, app) {
+  const input = page.getByLabel('消息', { exact: true });
+  const webBtn = page.locator('.composer').getByRole('button', { name: '联网', exact: true });
+
+  await app.evaluate(() => {
+    globalThis.r3Requests = [];
+    globalThis.r3Hold = false;
+    globalThis.r3StreamText = 'FIN';
+    globalThis.r3Finish = null;
+    globalThis.fetch = async (_, { body, signal }) => {
+      const { messages, tools } = JSON.parse(body);
+      const toolNames = (tools || []).map((t) => t.function?.name || t.type);
+      const userParts = messages.filter((m) => m.role === 'user').map((m) => m.content);
+      const userText = userParts.map((c) => typeof c === 'string' ? c : JSON.stringify(c)).join('\n');
+      const hasImage = userParts.some((c) => Array.isArray(c) && c.some((p) => p.type === 'image_url'));
+      globalThis.r3Requests.push({ userText, toolNames, hasImage, allText: JSON.stringify(messages) });
+      if (!globalThis.r3Hold) {
+        return new Response(
+          'data: ' + JSON.stringify({ model: 'mock', choices: [{ delta: { content: globalThis.r3StreamText }, finish_reason: 'stop' }] }) + '\n\ndata: [DONE]\n\n',
+        );
+      }
+      return new Response(new ReadableStream({
+        async start(controller) {
+          const enc = new TextEncoder();
+          const send = (delta, finish_reason = null) => {
+            controller.enqueue(enc.encode('data: ' + JSON.stringify({ model: 'mock', choices: [{ delta, finish_reason }] }) + '\n\n'));
+          };
+          signal.addEventListener('abort', () => { try { controller.error(new Error('aborted')); } catch {} });
+          send({ content: globalThis.r3StreamText });
+          await new Promise((resolve) => { globalThis.r3Finish = resolve; });
+          if (signal.aborted) return;
+          send({ content: '\n\n结束。' }, 'stop');
+          controller.enqueue(enc.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      }));
+    };
+  });
+
+  // === 1. CHAT-011: 同任务内连续追加保持取消状态，显式重勾才恢复；重做不带回旧文件；独立新轮仍可复用 ===
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'fixture-r3.txt', mimeType: 'text/plain', buffer: Buffer.from('FIXTUREFILE-R3-ONLY'),
+  });
+  await page.getByText(/将发送/).waitFor();
+  await app.evaluate(() => { globalThis.r3Hold = false; globalThis.r3StreamText = 'FIN'; });
+  await input.fill('保存首轮资料R3');
+  await input.press('Enter');
+  await page.getByTitle('复制回复').waitFor();
+
+  await app.evaluate(() => { globalThis.r3Requests = []; globalThis.r3Hold = true; globalThis.r3StreamText = 'hello'; });
+  await input.fill('第二轮追问R3');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('hello').waitFor();
+  const reuseBox = page.locator('.file-policy input[type=checkbox]');
+  assert.ok(await reuseBox.isChecked());
+
+  // 取消勾选并发送第一次追加 -> 成功后复选框必须保持取消状态！
+  await reuseBox.uncheck();
+  assert.ok(!await reuseBox.isChecked());
+  await app.evaluate(() => { globalThis.r3StreamText = '第一次取消后回复'; });
+  await input.fill('第一次取消追加');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('第一次取消后回复').waitFor();
+  assert.ok(!await reuseBox.isChecked(), 'CHAT-011: 同任务内取消后首次追加成功，复选框不得自动恢复勾选');
+
+  // 未再操作开关，直接发送第二次追加 -> 依然不含旧文件与 attachment 工具
+  await app.evaluate(() => { globalThis.r3StreamText = '第二次连续追加完成'; });
+  await input.fill('第二次连续追加');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('第二次连续追加完成').waitFor();
+  const req2 = await app.evaluate(() => globalThis.r3Requests.at(-1));
+  assert.doesNotMatch(req2.userText, /FIXTUREFILE-R3-ONLY/, 'CHAT-011: 同任务第二次连续追加不得重新带回旧文件');
+  assert.ok(!req2.toolNames.includes('attachment_read'), 'CHAT-011: 同任务第二次连续追加不得重新开放 attachment_read');
+  assert.ok(!await reuseBox.isChecked(), 'CHAT-011: 第二次连续追加后复选框仍保持未勾选');
+
+  // 用户显式重新勾选「可用会话资料」并第三次追加 -> 恢复开放 attachment_read，且复选框保持勾选
+  await reuseBox.check();
+  assert.ok(await reuseBox.isChecked());
+  await app.evaluate(() => { globalThis.r3StreamText = '第三次重勾后回复'; });
+  await input.fill('第三次显式重勾');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('第三次重勾后回复').waitFor();
+  const req3 = await app.evaluate(() => globalThis.r3Requests.at(-1));
+  assert.ok(req3.toolNames.includes('attachment_read'), 'CHAT-011: 显式重新勾选后应重新开放 attachment_read');
+  assert.ok(await reuseBox.isChecked(), 'CHAT-011: 显式重勾后应保持勾选状态');
+
+  // 再次取消勾选 -> 第四次追加后停止 -> 点击「继续生成」不得带入旧文件，点击「重新生成」也不得带入旧文件
+  await reuseBox.uncheck();
+  await app.evaluate(() => { globalThis.r3StreamText = '第四次取消后半截'; });
+  await input.fill('第四次再次取消');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('第四次取消后半截').waitFor();
+  await page.getByTitle('停止生成').click();
+  await page.locator('article').nth(1).getByText('已停止生成').waitFor();
+
+  await app.evaluate(() => { globalThis.r3Requests = []; globalThis.r3Hold = false; globalThis.r3StreamText = '继续生成仍无旧文件'; });
+  await page.locator('article').nth(1).getByRole('button', { name: '继续生成', exact: true }).click();
+  await page.locator('article').nth(1).getByText('继续生成仍无旧文件').waitFor();
+  const contReq = await app.evaluate(() => globalThis.r3Requests.at(-1));
+  assert.doesNotMatch(contReq.userText, /FIXTUREFILE-R3-ONLY/, 'CHAT-011: 取消复用后点击继续生成不得重新带入旧文件');
+  assert.ok(!contReq.toolNames.includes('attachment_read'), 'CHAT-011: 取消复用后点击继续生成不得重新开放 attachment_read');
+
+  // 对该第二轮点击「重新生成」 -> 不得重新带入旧文件或附件工具
+  await app.evaluate(() => { globalThis.r3Requests = []; globalThis.r3Hold = false; globalThis.r3StreamText = '重新生成仍无旧文件'; });
+  await page.locator('article').nth(1).getByTitle('重新生成').click();
+  await page.locator('article').nth(1).getByText('重新生成仍无旧文件').waitFor();
+  const regenReq = await app.evaluate(() => globalThis.r3Requests.at(-1));
+  assert.doesNotMatch(regenReq.userText, /FIXTUREFILE-R3-ONLY/, 'CHAT-011: 同一问题重新生成不得重新带入旧文件');
+  assert.ok(!regenReq.toolNames.includes('attachment_read'), 'CHAT-011: 同一问题重新生成不得重新开放 attachment_read');
+
+  // 独立的新第三轮：复选框恢复默认勾选（遵循原文件复用许可）
+  assert.ok(await reuseBox.isChecked(), '独立新一轮提问应默认勾选可用会话资料');
+  await app.evaluate(() => { globalThis.r3Requests = []; globalThis.r3StreamText = '独立第三轮完成'; });
+  await input.fill('独立新第三轮');
+  await input.press('Enter');
+  await page.locator('article').nth(2).getByText('独立第三轮完成').waitFor();
+  assert.ok(await app.evaluate(() => globalThis.r3Requests.at(-1).toolNames.includes('attachment_list')),
+    '独立新一轮应遵循原文件复用许可');
+
+  // === 2. CHAT-013 路径1: 恢复卡移入草稿完整保留文件片段、图片与引用，默认仅本轮且不恢复联网授权 ===
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await app.evaluate(() => { globalThis.r3Hold = false; globalThis.r3StreamText = '可被引用和重生成的完整回答R3'; });
+  await input.fill('第三轮回滚基准问题');
+  await input.press('Enter');
+  await page.locator('article').nth(0).getByText('可被引用和重生成的完整回答R3').waitFor();
+
+  // 重新生成并直接追加：文字 + sample.txt + 图片 card() + 引用回答
+  await app.evaluate(() => { globalThis.r3Requests = []; globalThis.r3Hold = true; globalThis.r3StreamText = '重生成初稿'; });
+  await page.locator('article').nth(0).getByTitle('重新生成').click();
+  await page.locator('article').nth(0).getByText('重生成初稿').waitFor();
+
+  // 选中第一轮回答文本创建引用
+  await page.locator('article').nth(0).locator('.markdown p').first().evaluate((node) => {
+    const r = document.createRange();
+    r.selectNodeContents(node);
+    document.getSelection().removeAllRanges();
+    document.getSelection().addRange(r);
+    node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  await page.getByRole('button', { name: '引用选中内容', exact: true }).click();
+  await page.locator('input[type=file]').setInputFiles([
+    { name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('RECOVERY-FILE-CONTENT') },
+    { name: 'snap.png', mimeType: 'image/png', buffer: card() },
+  ]);
+  await page.getByText(/将发送/).waitFor();
+  await app.evaluate(() => { globalThis.r3StreamText = '已收到混合资料追加'; });
+  await input.fill('RECOVERY-INPUT');
+  await input.press('Enter');
+  await page.locator('article').nth(0).getByText('已收到混合资料追加').waitFor();
+  await page.getByTitle('停止生成').click();
+  await page.locator('article').nth(0).getByText('可被引用和重生成的完整回答R3').waitFor();
+
+  // 恢复卡展示资料详情（文件名/图片预览/引用），浅色与深色窄窗截图核查
+  const cardEl = page.locator('.rollback-recovered');
+  await cardEl.getByText('RECOVERY-INPUT').waitFor();
+  await cardEl.getByText(/sample\.txt/).waitFor();
+  await cardEl.getByText(/snap\.png/).waitFor();
+  await page.screenshot({ path: 'build/chat013-r3-card-light.png', scale: 'css' });
+  await page.setViewportSize({ width: 600, height: 480 });
+  await page.getByTitle('深色外观').click();
+  await page.locator('html.dark').waitFor();
+  await page.screenshot({ path: 'build/chat013-r3-card-dark-narrow.png', scale: 'css' });
+  await page.getByTitle('浅色外观').click();
+  await page.setViewportSize({ width: 1220, height: 810 });
+
+  // 有另一份草稿 C 时禁止覆盖；清空后再移入草稿，文件、图片、引用全部恢复且默认为「仅本轮」、联网关闭
+  await input.fill('已有草稿C保护');
+  assert.ok(await cardEl.getByRole('button', { name: '移入草稿', exact: true }).first().isDisabled());
+  await input.fill('');
+  await cardEl.getByRole('button', { name: '移入草稿', exact: true }).first().click();
+  await cardEl.waitFor({ state: 'detached' });
+  assert.equal(await input.textContent(), 'RECOVERY-INPUT');
+  assert.equal(await page.locator('.composer .material').count(), 3, 'CHAT-013 路径1: 移入草稿必须完整保留文件、图片与引用');
+  assert.equal(await page.getByLabel('新文件使用范围').inputValue(), 'once', '恢复文件默认仅本轮，不得自动恢复会话复用授权');
+  assert.equal(await webBtn.getAttribute('aria-pressed'), 'false', '不得自动恢复联网授权');
+
+  // 发送恢复后的草稿，确认真实请求包含 RECOVERY-FILE-CONTENT、图片数据与引用
+  await app.evaluate(() => { globalThis.r3Requests = []; globalThis.r3Hold = false; globalThis.r3StreamText = '已收到完整恢复资料'; });
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('已收到完整恢复资料').waitFor();
+  const recoveredReq = await app.evaluate(() => globalThis.r3Requests.at(-1));
+  assert.match(recoveredReq.userText, /RECOVERY-FILE-CONTENT/, '恢复发送的真实请求必须包含原文件片段');
+  assert.equal(recoveredReq.hasImage, true, '恢复发送的真实请求必须包含原图片数据');
+  assert.match(recoveredReq.userText, /引用回答/, '恢复发送的真实请求必须包含原引用');
+
+  // === 3. CHAT-013 路径2: 尚未处理的恢复卡在再次成功重新生成与重载后仍保留 ===
+  await app.evaluate(() => { globalThis.r3Requests = []; globalThis.r3Hold = true; globalThis.r3StreamText = '等待追加回滚'; });
+  await page.locator('article').nth(1).getByTitle('重新生成').click();
+  await page.locator('article').nth(1).getByText('等待追加回滚').waitFor();
+  await app.evaluate(() => { globalThis.r3StreamText = '收到ROLLBACK-B'; });
+  await input.fill('ROLLBACK-B');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('收到ROLLBACK-B').waitFor();
+  await page.getByTitle('停止生成').click();
+  await page.locator('article').nth(1).getByText('已收到完整恢复资料').waitFor();
+  await page.locator('article').nth(1).locator('.rollback-recovered').getByText('ROLLBACK-B').waitFor();
+
+  // 不处理该恢复卡，直接再次重新生成并正常完成
+  await app.evaluate(() => { globalThis.r3Requests = []; globalThis.r3Hold = false; globalThis.r3StreamText = '再次成功重新生成的新回答'; });
+  await page.locator('article').nth(1).getByTitle('重新生成').click();
+  await page.locator('article').nth(1).getByText('再次成功重新生成的新回答').waitFor();
+  assert.doesNotMatch(await app.evaluate(() => globalThis.r3Requests.at(-1).allText), /ROLLBACK-B/,
+    '旧恢复卡不得自动并入再次重新生成的模型请求');
+  await page.locator('article').nth(1).locator('.rollback-recovered').getByText('ROLLBACK-B').waitFor();
+
+  // 重载页面后依然保留且不自动发送
+  await app.evaluate(() => { globalThis.r3Requests = []; });
+  await page.reload();
+  await page.locator('.prompt').waitFor();
+  await page.getByTitle('第三轮回滚基准问题').click();
+  await page.locator('article').nth(1).locator('.rollback-recovered').getByText('ROLLBACK-B').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.r3Requests.length), 0);
 }

@@ -312,6 +312,12 @@ const Exchange = memo(function Exchange({ user, reply, busy, hasDraft, request, 
           {!!rev.materials?.length && <small>{rev.materials.length} 份资料</small>}
         </div>
         <p className="rollback-text">{rev.text}</p>
+        {!!rev.materials?.length && <div className="rollback-materials">
+          {rev.materials.map((part, idx) => <details key={idx} className="rollback-material">
+            <summary>{part.title}{part.location ? ' · ' + part.location : ''}</summary>
+            {part.imageUrl ? <img alt={part.title} src={part.imageUrl}/> : <pre>{part.text}</pre>}
+          </details>)}
+        </div>}
         <div className="rollback-actions">
           <CopyButton text={rev.text} label="复制追加内容"/>
           <button type="button" disabled={busy || hasDraft}
@@ -507,13 +513,13 @@ export function QueueCard({ item, hasDraft, toggleThinking, withdraw, discard }:
   </div>;
 }
 
-export function Composer({ shared, options, draft, change, submit, stop, generating, runningThinking, ready, input, empty, web, toggleWeb,
+export function Composer({ shared, options, draft, change, submit, stop, generating, runningThinking, runningSkipFiles, ready, input, empty, web, toggleWeb,
   add, remove, select, think, last, hasQueued, enqueue, submitError, submitting }: {
   shared: number; options: (values: Pick<Draft, 'once' | 'skipFiles'>) => void;
   web: boolean; toggleWeb: () => void;
   draft: Draft; change: (text: string, mentions: DraftMention[]) => void;
   submit: () => void; stop: () => void;
-  generating: boolean; runningThinking?: boolean | undefined; ready: boolean; empty: boolean;
+  generating: boolean; runningThinking?: boolean | undefined; runningSkipFiles?: boolean | undefined; ready: boolean; empty: boolean;
   input: React.RefObject<HTMLDivElement | null>;
   select: SelectParts; add: (files: File[]) => void; remove: (key: string) => void;
   think: () => void; last: string; hasQueued: boolean; enqueue: () => void;
@@ -530,6 +536,7 @@ export function Composer({ shared, options, draft, change, submit, stop, generat
   const showStop = generating && !editing;
   const sendDisabled = showStop ? !ready : (invalid || !!submitting);
   const alertText = linked && files ? '请移除文件或联网提及，再发送。' : submitError;
+  const skipSessionFiles = generating ? (draft.skipFiles ?? !!runningSkipFiles) : !!draft.skipFiles;
   const thinkPressed = generating ? !!runningThinking : !!thinking;
   const thinkTitle = generating
     ? (runningThinking
@@ -555,9 +562,9 @@ export function Composer({ shared, options, draft, change, submit, stop, generat
             onChange={(e) => options({ once: e.target.value === 'once' })}>
             <option value="thread">本会话可复用</option><option value="once">仅本轮</option>
           </select></label>}
-          {shared > 0 && <label><input type="checkbox" checked={!draft.skipFiles && !web} disabled={!!submitting || web}
+          {shared > 0 && <label><input type="checkbox" checked={!skipSessionFiles && !web} disabled={!!submitting || web}
             onChange={(e) => options({ skipFiles: !e.target.checked })}/>可用会话资料 · {shared} 段</label>}
-          <small>{web ? '联网时不附带旧文件' : (files && !draft.once || shared && !draft.skipFiles) ?
+          <small>{web ? '联网时不附带旧文件' : (files && !draft.once || shared && !skipSessionFiles) ?
             '追问时可能重发至 DeepSeek，附带文件时关闭联网和记忆写入' : '仅保留原问答文字供后续参考'}</small>
         </div>}
       </div>}

@@ -354,3 +354,49 @@ test('等待确认期间收到修订取消旧审批但不永久加入拒绝集�
   assert.equal(observedBudgets[0], 2);
   assert.equal(observedBudgets[1], 50);
 });
+
+test('onSteps 在等待确认与执行期间实时暴露含占位回执的工作步骤快照，并在完成后同步真实回执', async () => {
+  let step = 0;
+  let approvalResolve: ((yes: boolean) => void) | undefined;
+  const approvalEntered = Promise.withResolvers<void>();
+  const snapshots: { len: number; roles: string[]; content?: string }[] = [];
+  const tool = defineTool({
+    id: 'demo.read', title: '受控读取', description: '需要确认', fields: {},
+    effects: { writes: false, network: false },
+    execute() { return { data: 'ok', summary: '完成' }; },
+  });
+  const catalog = createCatalog([tool], () => 'ask', {
+    approve: async () => {
+      approvalEntered.resolve();
+      return new Promise<boolean>((resolve) => { approvalResolve = resolve; });
+    },
+  });
+  const f = fixture(() => {
+    step++;
+    if (step === 1) return { ...reply, text: '', toolCalls: [call('c-wait')] };
+    return reply;
+  });
+  const job = f.core.run(runLoop, {
+    ...f.input,
+    catalog,
+    onSteps(steps) {
+      const last = steps.at(-1);
+      snapshots.push({
+        len: steps.length,
+        roles: steps.map((s) => s.role),
+        ...(last && last.role === 'tool' ? { content: last.content } : {}),
+      });
+    },
+  });
+  await approvalEntered.promise;
+  // 等待确认期间宿主必须已经拿到 assistant(toolCalls) + 待确认 tool 占位回执
+  assert.equal(snapshots.length, 1);
+  assert.deepEqual(snapshots[0]!.roles, ['assistant', 'tool']);
+  assert.match(snapshots[0]!.content ?? '', /用户未确认本次操作/);
+  approvalResolve?.(true);
+  await job;
+  // 批准执行完成后，快照更新为真实 tool 结果
+  assert.equal(snapshots.length, 2);
+  assert.deepEqual(snapshots[1]!.roles, ['assistant', 'tool']);
+  assert.match(snapshots[1]!.content ?? '', /"status":"success"/);
+});
