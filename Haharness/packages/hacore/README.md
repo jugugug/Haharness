@@ -48,6 +48,25 @@ core.register(failures, {
 
 **组合**时使用传入的 `context`。在组合中直接用外部 `core.run` 会另开一次运行，无法沿用当前的实现映射和调用路径。不要跨运行缓存上下文。映射只固定实现的选择，业务数据和外部资源仍由实现自行管理。
 
+## 跨模块声明与发现
+
+同一个 Capability 在宿主中对应一个当前实现。需要按类型汇集多个来源时，用独立的 `Point<T>`。旧的 `createHacore()`、`RunContext` 及调用代码保持兼容。
+
+```ts
+import { assemble, definePoint } from '@haharness/hacore';
+
+const labels = definePoint<string>('view.labels');
+const runtime = assemble([
+  { id: 'one', install({ offer }) { offer(labels, 'index', '索引'); } },
+  { id: 'two', install({ offer }) { offer(labels, 'notes', '笔记'); } },
+]);
+runtime.all(labels); // 按声明顺序返回只读的 { origin, id, value } 条目
+```
+
+来源必须由宿主显式接入。`install` 只同步调用 `register` 或 `offer`，不返回值，不读私有数据，不做外部操作。装配结束后写入口失效。查询不启动加载器。扩展点由使用方定义一次，按对象身份匹配，重名异契约及同一扩展点内的重复 ID 被拒绝。可传入纯函数 `definePoint(id, capture)` 在装配时复制可变字段。默认按引用保存值，冻结条目不冻结闭包。仅安装可信来源。
+
+在发布前构建并检查整组来源。每次任务固定一份 runtime，同时使用它的 `all` 和只读 `core.has/run`。切换时只替换宿主引用。已有运行继续使用旧实例，权限变化须在执行前复查，外部资源由宿主管理。未使用声明的程序仍可直接通过旧入口独立替换实现。见 [0019](../../docs/decisions/0019-discovery.md)。
+
 ## 错误处理
 
 注册和替换的错误同步抛出。执行错误通过 Promise 拒绝传播。内核错误可用 `instanceof HacoreError` 识别，`path` 按调用顺序给出能力标识。

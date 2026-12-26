@@ -4,6 +4,10 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-001 跨模块声明与发现
+
+**已完成 · 2026-12-27 · 未发布**　同类型对象分布在不同业务模块。[Hacore](../Haharness/packages/hacore/src/directory.ts) 保留原有 Capability，新增可选来源装配与只读类型查询。[装配测试](../Haharness/packages/hacore/test/directory.test.ts)和[类型测试](../Haharness/packages/hacore/test/directory.types.ts)覆盖多类型、身份冲突、隔离、延迟加载、安装期与失败回滚。无模型示例与 `npm run check` 195/195 通过。见 [0019](../Haharness/docs/decisions/0019-discovery.md)。此步未切换 Chat。
+
 ## CHAT-016 普通追加重复显示消息和内部执行信息
 
 **2026-12-26 · 未发布 · 第二轮修复 · 桌面 Chat / 连续消息展示**　关联 [CHAT-007](#chat-007-chat-统一输入与连续消息) 与[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。基线 `23b33ca` 中，无工具普通聊天仅因发生修订就会默认展开 `.run-log`，显示「工具调用 · 0 次」、原始要求、步数、预算提示并重复展示追加气泡全文。

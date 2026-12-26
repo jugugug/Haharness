@@ -2,6 +2,10 @@
 
 初始范围确认于 2026-12-24 · 状态更新于 2026-12-26 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
+## 跨模块发现 · 2026-12-27
+
+按[决定 0019](decisions/0019-discovery.md)依次交付 Hacore 类型目录、Chat 来源迁移、Agent 按需查找。第一步已通过[内核验收](../../agent/completed.md#core-001-跨模块声明与发现)。后两步见[待办](../../agent/backlog.md)。新增 DeepSeek 工具另议。
+
 ## 运行中追加消息与诊断入口 · 已完成三轮开发与复审修复（未发布）
 
 第二轮提交 `af470b6` 经独立审查后遗留的 3 项问题（[CHAT-011](../../agent/completed.md#chat-011-追加时取消可用会话资料仍发送旧文件)、[CHAT-013](../../agent/completed.md#chat-013-重新生成回滚时误发队列或丢失追加)、[CHAT-014](../../agent/completed.md#chat-014-新增研究能力时容量预检漏算)）已于 2026-12-26 完成第三轮修复（提交 `f69d3d8`），并针对 `f69d3d8` 复审发现的 `CHAT-013` 同名附件合并与顺序错乱完成专项修复（引入内部随机 UUID `Material.attachment` 与保序保守恢复），全量离线/桌面验收通过（`npm run check` **192/192**、`npm run test:desktop` 通过，详见[第三轮复审修复记录](evaluation.md#第三轮复审修复离线与桌面回归--2026-12-26)与[专项修复回归](evaluation.md#第三轮复审专项修复回归--2026-12-26)）。以下保留前两轮记录。

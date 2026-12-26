@@ -8,6 +8,10 @@
 
 渲染进程的[顶栏、导航和工作区](../apps/chat/ui/main.tsx)共享明暗主题。侧栏宽度、宽窗收放和主题沿用本地外观偏好。窄窗浮层仅存在于当前窗口状态。[界面约定](decisions/0012-desktop-appearance.md)
 
+## 声明与调用
+
+[Hacore](../packages/hacore/README.md) 的 Capability 连接输入输出与单个实现。可选的 `assemble` 同时收集多来源 `Point<T>` 声明。来源负责定义，使用方持共享契约查询。目录和调用视图按宿主隔离。应用按任务装配，原始目录不进入模型请求。见 [0019](decisions/0019-discovery.md)。
+
 ## 桌面 Agent 如何运行
 
 应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、runLoop 和 buildContext。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
