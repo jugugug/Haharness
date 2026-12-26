@@ -5,7 +5,7 @@ import { Ellipsis, Moon, PanelLeft, SquarePen, Sun, Trash2, X } from 'lucide-rea
 import { Composer, QueueCard, Transcript, type QueuedItem } from './conversation.js';
 import { ContextInfo } from './context-info.js';
 import { MemoryNavigation, Settings } from './memory.js';
-import { revisionsOf, type Reference } from '../src/desktop/protocol.js';
+import { revisionsOf, type Reference, type Revision } from '../src/desktop/protocol.js';
 import { Sidebar, useSidebar } from './sidebar.js';
 import { emptyDraft, payload, useDrafts, type Draft, type DraftMention } from './drafts.js';
 import { useChat } from './use-chat.js';
@@ -163,33 +163,62 @@ function App() {
     if (!ok) patch(destination, (d) => d.text || d.parts.length ? d : data);
   }
 
-  // 自动发送排队消息时绝不覆盖用户正在主框编辑的另一份草稿。
-  async function deliverQueued(destination: string, frozen: Draft) {
+  // 自动发送排队消息时保留冻结的联网、旧文件排除与思考设置，发送前再做冲突校验，绝不覆盖主框另一份草稿。
+  async function deliverQueued(destination: string, item: QueuedItem) {
+    const { draft: frozen, web: frozenWeb } = item;
+    const linked = !!frozen.mentions?.some((m) => m.choice.network);
+    const hasFiles = frozen.parts.some((p) => !p.message);
+    const built = payload(frozen);
+    if (!frozen.text.trim() || built.issue || frozen.parts.some((p) => !!p.issue) || ((frozenWeb || linked) && hasFiles)) {
+      const reason = ((frozenWeb || linked) && hasFiles)
+        ? '联网设置与本地文件冲突，已保留待发内容'
+        : (built.issue || '待发资料无效，已保留待发内容');
+      setQueue((all) => ({ ...all, [destination]: { ...item, replyId: '', runId: '', state: 'held', reason } }));
+      return;
+    }
     const ok = await chat.run({
       type: 'send',
       question: frozen.text.trim(),
       mentions: normalizedMentions(frozen),
-      web: false,
-      skipFiles: !!frozen.skipFiles,
+      web: frozenWeb,
+      skipFiles: !!frozen.skipFiles || frozenWeb || linked,
       thinking: !!frozen.thinking,
-      materials: payload(frozen).materials,
+      materials: built.materials,
     }, destination);
     if (!ok) {
       setQueue((all) => ({
         ...all,
-        [destination]: { replyId: '', draft: frozen, state: 'held', reason: '自动发送失败，已保留待发内容' },
+        [destination]: { ...item, replyId: '', runId: '', state: 'held', reason: '自动发送失败，已保留待发内容' },
       }));
     }
   }
 
   function enqueueCurrent() {
-    if (!busy || !lastReply || queue[id]) return;
+    if (!busy || !lastReply?.run?.id || queue[id]) return;
+    const linked = !!draft.mentions?.some((m) => m.choice.network);
+    const hasFiles = draft.parts.some((p) => !p.message);
+    const frozenWeb = web && !hasFiles;
     const frozen = structuredClone(draft);
-    setQueue((all) => ({ ...all, [id]: { replyId: lastReply.id, draft: frozen, state: 'queued' } }));
+    if (frozenWeb || linked) frozen.skipFiles = true;
+    setQueue((all) => ({
+      ...all,
+      [id]: { replyId: lastReply.id, runId: lastReply.run!.id, draft: frozen, web: frozenWeb, state: 'queued' },
+    }));
     patch(id, () => emptyDraft);
     clearSubmitError(id);
     enableWeb(undefined);
     requestAnimationFrame(() => input.current?.focus());
+  }
+
+  function toggleQueuedThinking(key: string) {
+    setQueue((all) => {
+      const item = all[key];
+      if (!item) return all;
+      return {
+        ...all,
+        [key]: { ...item, draft: { ...item.draft, thinking: !item.draft.thinking } },
+      };
+    });
   }
 
   function withdrawQueue(key: string) {
@@ -201,7 +230,10 @@ function App() {
       setQueue((all) => { const next = { ...all }; delete next[key]; return next; });
       patch(key, () => item.draft);
       clearSubmitError(key);
-      if (key === activeRef.current) requestAnimationFrame(() => input.current?.focus());
+      if (key === activeRef.current) {
+        enableWeb(item.web ? key : undefined);
+        requestAnimationFrame(() => input.current?.focus());
+      }
     } else if (item.state === 'queued') {
       // 撤回时输入框已有另一份草稿：先取消自动发送并保留两边内容，绝不覆盖。
       setQueue((all) => ({
@@ -215,26 +247,32 @@ function App() {
     setQueue((all) => { const next = { ...all }; delete next[key]; return next; });
   }
 
-  // 明确排队后只跟随指定回答，切换会话不改变目标。正常完成才自动发一次；停止或失败保留待发内容且不覆盖草稿。
+  // 明确排队绑定具体 runId 及其真实终态，仅目标运行正常完成（非回滚）才自动发一次；
+  // 重新生成回滚、停止或失败均保留待发内容且不覆盖主草稿。
   useEffect(() => {
     for (const [key, item] of Object.entries(queue)) {
       if (item.state !== 'queued') continue;
+      const outcome = chat.outcomes[item.runId];
       const last = threads.find((t) => t.id === key)?.messages.at(-1);
-      if (last?.id === item.replyId && last.status === 'generating') continue;
-      if (last?.id === item.replyId && last.status === 'complete') {
+      if (!outcome && last?.id === item.replyId && last.run?.id === item.runId && last.status === 'generating') continue;
+      const succeeded = outcome
+        ? (outcome.status === 'complete' && !outcome.rolledBack)
+        : (last?.id === item.replyId && last.run?.id === item.runId && last.status === 'complete');
+      if (succeeded) {
         setQueue((all) => {
           if (all[key] !== item) return all;
           const next = { ...all };
           delete next[key];
           return next;
         });
-        void deliverQueued(key, item.draft);
+        void deliverQueued(key, item);
       } else {
-        const reason = last?.status === 'stopped' ? '原回答已停止，待发内容已保留' : '原回答未完成，待发内容已保留';
+        const status = outcome?.status ?? last?.status;
+        const reason = status === 'stopped' ? '原回答已停止，待发内容已保留' : '原回答未完成，待发内容已保留';
         setQueue((all) => all[key] !== item ? all : ({ ...all, [key]: { ...item, state: 'held', reason } }));
       }
     }
-  }, [threads, queue]);
+  }, [threads, queue, chat.outcomes]);
 
   async function appendToRunning() {
     const destination = id;
@@ -258,7 +296,7 @@ function App() {
         ...(materials.length && { materials }),
         ...(mentions.length && { mentions }),
         ...(snapshotWeb && { web: true }),
-        ...(snapshot.skipFiles && { skipFiles: true }),
+        ...(shared.length > 0 ? { skipFiles: !!snapshot.skipFiles } : snapshot.skipFiles ? { skipFiles: true } : {}),
       });
       // 提交仅清除已确认的那份内容，避免覆盖用户刚写入的新内容。
       patch(destination, (currentDraft) => sameDraft(currentDraft, snapshot) ? emptyDraft : currentDraft);
@@ -331,6 +369,21 @@ function App() {
   const hasDraft = !!draft.text.trim() || draft.parts.length > 0;
   const lastAsked = revisionsOf(lastReply).at(-1)?.text ?? current?.messages.at(-2)?.content ?? '';
 
+  function recoverRollback(replyId: string, rev: Revision) {
+    if (hasDraft) return;
+    const quoteParts = (rev.materials ?? [])
+      .filter((m) => !!m.message)
+      .map((m) => ({ ...m, key: crypto.randomUUID() }));
+    clearSubmitError(id);
+    patch(id, () => ({ text: rev.text, parts: quoteParts }));
+    void chat.annotate(replyId, { type: 'clearRollback', revision: rev.id });
+    requestAnimationFrame(() => input.current?.focus());
+  }
+
+  function dismissRollback(replyId: string, revId: string) {
+    void chat.annotate(replyId, { type: 'clearRollback', revision: revId });
+  }
+
   return <MemoryNavigation.Provider value={{ threads, visit, open }}>
     {settings && <Settings initial={settings} close={() => open(undefined)} dark={dark} toggleTheme={() => setDark(!dark)}/>}
     <header className="bar">
@@ -362,7 +415,8 @@ function App() {
             <strong>当前决定</strong><span>{decision.decision}</span></button>
           <button disabled={busy} onClick={() => void chat.annotate(decision.id, { type: 'decision', text: '' })}>取消固定</button>
         </div>}
-        {current ? <Transcript annotate={chat.annotate} key={id} thread={current} run={chat.run} detach={chat.detach} quote={(material) => {
+        {current ? <Transcript annotate={chat.annotate} key={id} thread={current} run={chat.run} detach={chat.detach}
+            hasDraft={hasDraft} recoverRollback={recoverRollback} dismissRollback={dismissRollback} quote={(material) => {
             if (draft.parts.length >= 6 || material.text.length > 12000)
               return chat.setNotice('请检查引用长度和附件数量。');
             const part = { ...material, key: crypto.randomUUID() };
@@ -373,6 +427,7 @@ function App() {
           <h1 className="intro">Haharness</h1>}
         {current && busy && lastReply?.run?.approval && <ApprovalBar key={lastReply.run.id} thread={id} reply={lastReply}/>}
         {queuedItem && <QueueCard item={queuedItem} hasDraft={hasDraft}
+          toggleThinking={() => toggleQueuedThinking(id)}
           withdraw={() => withdrawQueue(id)} discard={() => discardQueue(id)}/>}
         <Composer key={'composer-' + id} shared={shared.length}
           options={(options) => { clearSubmitError(id); patch(id, (d) => ({ ...d, ...options })); }}
@@ -400,7 +455,7 @@ function App() {
             patch(id, (d) => ({ ...d, parts: d.parts.filter((p) => p.key !== key) }));
           }}
           web={web} toggleWeb={() => { clearSubmitError(id); enableWeb(web ? undefined : id); }}
-          generating={busy} ready={chat.ready} submit={submit} stop={stopRunning}
+          generating={busy} runningThinking={busy ? !!lastReply?.thinking : undefined} ready={chat.ready} submit={submit} stop={stopRunning}
           submitError={submitErrors[id]} submitting={!!submittingThreads[id]}/>
         {current && <ContextInfo key={lastReply?.id} thread={current}
           jump={(message) => visit({ thread: id, message })}/>}

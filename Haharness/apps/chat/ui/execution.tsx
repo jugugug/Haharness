@@ -171,6 +171,7 @@ export function RunLog({ reply }: { reply: Message }) {
     });
   }
   const failed = reply.status === 'error';
+  const showRunLog = actions.length > 0 || !!progress?.excess?.length || !!recovered || failed || !!progress?.resumed;
   const count = reply.evidence?.filter(s => s.found).length ?? 0;
   const completed = actions.filter((a) => a.status === 'success').length;
   return <>
@@ -180,7 +181,7 @@ export function RunLog({ reply }: { reply: Message }) {
       <span title="匹配只说明摘录出现在链接摘要中，不代表事实已证实">发现 {progress.research.records} · 摘录匹配 {progress.research.matched} · 涉及 {progress.research.domains} 个域名</span>
     </div>}
     {tasks.length > 0 && <TaskPanel reply={reply} tasks={tasks}/>}
-    {(actions.length > 0 || !!progress?.excess?.length || revisions || recovered || failed) && <details className="tool-log run-log" open={active}>
+    {showRunLog && <details className="tool-log run-log" open={active}>
       <summary>{failed || recovered || revisions ? '执行过程 · 工具调用' : '工具调用'} · {actions.length} 次
         {revisions && ' · ' + (rounds.length - 1) + ' 次修订'}
         {progress?.resumed && ' · 继续任务'}

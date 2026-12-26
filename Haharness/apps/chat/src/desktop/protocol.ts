@@ -68,6 +68,8 @@ export interface Revision {
   skipFiles?: boolean;
   /** 接受本条追加前已向用户展示的公开回答片段（不含内部推理与工具协议）。 */
   before?: string;
+  /** 关联资料已删除，before 仅保留供本地查看，禁止外发或跨会话检索。 */
+  beforeDetached?: boolean;
   /** 是否已向模型提交。未提交时仅在异常状态提示。 */
   submitted?: boolean;
 }
@@ -122,6 +124,8 @@ export interface Message {
   run?: Progress;
   additions?: string[];
   revisions?: Revision[];
+  /** 重新生成回滚时保留的新增追加记录（仅供查看与找回，不作为已完成回答的历史正文、不自动发送、不恢复授权）。 */
+  rolledBackRevisions?: Revision[];
   evidence?: Evidence[];
   materials?: Material[];
   skipFiles?: boolean;
@@ -179,13 +183,23 @@ export type Action =
   | { type: 'edit'; target: string; question: string }
   | { type: 'regenerate' | 'resume' | 'retry' | 'continue'; target: string };
 
+export interface RunOutcome {
+  runId: string;
+  replyId: string;
+  status: Message['status'];
+  rolledBack?: boolean;
+  recoveredRevisions?: Revision[];
+}
+
 export interface Result {
   thread: Thread;
   notice?: string;
+  outcome?: RunOutcome;
 }
 
 export type Annotation = { type: 'reuse'; index: number; enabled: boolean; revision?: string } |
-  { type: 'decision'; text: string };
+  { type: 'decision'; text: string } |
+  { type: 'clearRollback'; revision?: string };
 
 export interface Desktop {
   choices(query?: string): Promise<Choice[]>;

@@ -199,8 +199,8 @@ const composerMetrics = (page) => page.evaluate(() => {
 // CHAT-005: 切换联网、提及深度研究、可复用资料及排队撤回不应引起输入区或正文位移。
 export async function checkComposerStability(page, app) {
   const input = page.getByLabel('消息', { exact: true });
-  const web = page.getByRole('button', { name: '联网', exact: true });
-  const think = page.getByRole('button', { name: '深度思考', exact: true });
+  const web = page.locator('.composer').getByRole('button', { name: '联网', exact: true });
+  const think = page.locator('.composer').getByRole('button', { name: '深度思考', exact: true });
   const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const setDark = async (dark) => {
     const isDark = await page.locator('html.dark').count() > 0;
@@ -417,9 +417,10 @@ export async function checkComposerStability(page, app) {
     assertStable(emptyBase, await composerMetrics(page), tag + ' 运行中开启联网');
     await web.click();
     assertStable(emptyBase, await composerMetrics(page), tag + ' 运行中关闭联网');
-    await think.click();
-    assertStable(emptyBase, await composerMetrics(page), tag + ' 运行中切换深度思考');
-    await think.click();
+    // CHAT-015: 运行中主框深度思考开关固定反映当前任务状态且禁用，不造成位移
+    assert.ok(await think.isDisabled());
+    assert.equal(await think.getAttribute('aria-pressed'), 'false');
+    assertStable(emptyBase, await composerMetrics(page), tag + ' 运行中深度思考固定态');
     await input.fill('');
     await page.getByTitle('停止生成').waitFor();
     assertStable(emptyBase, await composerMetrics(page), tag + ' 清空恢复停止');

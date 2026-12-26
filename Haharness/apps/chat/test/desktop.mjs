@@ -1,5 +1,5 @@
 import { checkComposerStability, checkLayout, checkPreferences, checkWhileWriting } from './appearance.mjs';
-import { checkAgent, checkDiagnostics } from './agent-desktop.mjs';
+import { checkAgent, checkDiagnostics, checkSecondRoundDesktop } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -97,6 +97,10 @@ async function start() {
 
 try {
   let page = await start();
+  if (process.argv.includes('--round2')) {
+    await checkSecondRoundDesktop(page, app);
+    console.log('Electron round2 desktop test passed');
+  } else {
   assert.equal(await page.locator('.intro').innerText(), 'Haharness');
   assert.equal(await page.locator('.intro svg, .brand svg').count(), 0);
   await page.screenshot({ path: 'build/desktop-home.png', scale: 'css' });
@@ -387,7 +391,9 @@ try {
   await checkMentions(page,app);
   await checkComposerStability(page, app);
   await checkDiagnostics(page, app, profile);
+  await checkSecondRoundDesktop(page, app);
   console.log('Electron offline smoke test passed');
+  }
 } finally {
   if (app?.process().exitCode === null) await app.close();
   await rm(profile, { recursive: true, force: true, maxRetries: 5 });

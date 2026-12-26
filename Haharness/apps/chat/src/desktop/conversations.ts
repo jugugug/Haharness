@@ -6,10 +6,11 @@ import { abilities } from './abilities.js';
 import { runLoop } from '@haharness/loop';
 import { normalizeTasks, resolveMentions, taskInstructions } from '@haharness/ability';
 import { chatTools, markCitations } from './tools.js';
+import { ContextOverflow, createBuilder, type Section } from '@haharness/context';
 import type { RunContext } from '@haharness/hacore';
-import { ModelError, OutputLimitError, type TextMessage, type ToolDescription } from '@haharness/model';
+import { ModelError, OutputLimitError, type ModelMessage, type TextMessage, type ToolDescription } from '@haharness/model';
 import { generateReply } from '../chat.js';
-import { chatBackground, type UnfinishedTurn } from './recall.js';
+import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
 import { History, message } from './history.js';
 import {
   revisionsOf,
@@ -48,7 +49,7 @@ function selectVisibleDrafts(revisions: readonly Revision[], tier: number): Map<
   if (tier >= 3) return chosen;
   const indices: number[] = [];
   for (let i = 0; i < revisions.length; i++) {
-    if (revisions[i]!.before?.trim()) indices.push(i);
+    if (!revisions[i]!.beforeDetached && revisions[i]!.before?.trim()) indices.push(i);
   }
   if (!indices.length) return chosen;
   const latest = indices.at(-1)!;
@@ -119,7 +120,7 @@ function visiblePartialOf(reply: Message): string {
   if (reply.content.trim()) return reply.content.trim();
   const revs = revisionsOf(reply);
   for (let i = revs.length - 1; i >= 0; i--) {
-    if (revs[i]!.before?.trim()) return revs[i]!.before!.trim();
+    if (!revs[i]!.beforeDetached && revs[i]!.before?.trim()) return revs[i]!.before!.trim();
   }
   return '';
 }
@@ -176,10 +177,20 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
     if (prior.actions) answer.actions = structuredClone(prior.actions);
   }
   if (action.type !== 'send' && action.type !== 'edit' && prior) {
-    const carried = revisionsOf(prior).map((r) => structuredClone({ ...r, submitted: true }));
+    const rawRevs = revisionsOf(prior);
+    const legacyDetached = !!prior.detached && !rawRevs.some((r) => r.beforeDetached);
+    const invalidPrior = legacyDetached || !allowed(user, prior) || !reusedStillValid(earlier, prior.reused);
+    const carried = rawRevs.map((r) => {
+      const next = structuredClone({ ...r, submitted: true });
+      if (invalidPrior && next.before?.trim()) next.beforeDetached = true;
+      return next;
+    });
     if (carried.length) {
       answer.revisions = carried;
       answer.additions = carried.map((r) => r.text);
+    }
+    if (prior.localOnly || prior.detached || carried.some((r) => r.beforeDetached)) {
+      answer.localOnly = true;
     }
     if (action.type === 'retry' && prior.actions && !prefix) {
       answer.actions = prior.actions.filter((a) => a.committed)
@@ -210,8 +221,7 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
       }
       continue;
     }
-    if (reply.localOnly || q.materials?.some((m) => !m.message) ||
-        revisionsOf(reply).some((r) => r.materials?.some((m) => !m.message))) answer.localOnly = true;
+    if (hasLocalFileDerivation(q, reply)) answer.localOnly = true;
     const combinedQ = revisionsOf(reply).length
       ? { ...q, content: withRevisions(q.content, reply), updated: reply.updated }
       : q;
@@ -240,6 +250,7 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
         question: excerptDraft(asked, 1200),
         partial: partial ? excerptDraft(partial, 2400) : '',
       };
+      if (hasLocalFileDerivation(prevQ, prevA)) answer.localOnly = true;
     }
   }
 
@@ -399,7 +410,7 @@ export class Conversations {
         part.reusable = change.enabled;
       }
     } else if (change.type === 'decision') {
-      const inRevisions = revisionsOf(target).some((r) => r.text.includes(change.text) || (r.before?.includes(change.text) ?? false));
+      const inRevisions = revisionsOf(target).some((r) => r.text.includes(change.text) || (!r.beforeDetached && (r.before?.includes(change.text) ?? false)));
       if (typeof change.text !== 'string' || change.text.length > 1200 ||
           (!target.content.includes(change.text) && !inRevisions) || target.status !== 'complete' || target.detached)
         throw new Error('请选取原消息中连续的文字');
@@ -408,6 +419,18 @@ export class Conversations {
         if (item !== target) changed.push(item);
       }
       if (change.text.trim()) target.decision = change.text.trim();
+    } else if (change.type === 'clearRollback') {
+      const reply = target.role === 'user' ? thread.messages[idx + 1] : target;
+      if (!reply) throw new Error('消息不可用');
+      if (reply.rolledBackRevisions?.length) {
+        if (change.revision) {
+          reply.rolledBackRevisions = reply.rolledBackRevisions.filter((r) => r.id !== change.revision);
+          if (!reply.rolledBackRevisions.length) delete reply.rolledBackRevisions;
+        } else {
+          delete reply.rolledBackRevisions;
+        }
+        if (!changed.includes(reply)) changed.push(reply);
+      }
     } else throw new Error('无效操作');
     this.history.save(thread, changed);
     return thread;
@@ -419,24 +442,34 @@ export class Conversations {
     const start = thread?.messages.findIndex((m) => m.id === source) ?? -1;
     const user = thread?.messages[start];
     if (!thread || user?.role !== 'user' || !Number.isSafeInteger(index)) throw new Error('资料已不存在');
+    const targetReply = thread.messages[start + 1];
+    let detachedRevIndex = -1;
     if (revision !== undefined) {
-      const reply = thread.messages[start + 1];
-      const rev = reply?.revisions?.find((r) => r.id === revision);
+      const revIdx = targetReply?.revisions?.findIndex((r) => r.id === revision) ?? -1;
+      const rev = revIdx >= 0 ? targetReply?.revisions?.[revIdx] : undefined;
       if (!rev?.materials?.[index]) throw new Error('资料已不存在');
       rev.materials.splice(index, 1);
       if (!rev.materials.length) delete rev.materials;
+      detachedRevIndex = revIdx;
     } else {
       if (!user.materials?.[index]) throw new Error('资料已不存在');
       user.materials.splice(index, 1);
     }
     user.updated = thread.updated = Date.now();
-    // 旧回复可能已复述附件。保留可见记录，但从此不回放该段派生历史。
+    // 旧回复与派生旧稿可能已复述附件。本地保留可见记录供查看，但从此不回放或跨会话检索。
     const changed = thread.messages.slice(start);
     for (const m of changed) delete m.decision;
     for (const m of changed) if (m.role === 'assistant') {
       m.detached = true;
+      m.localOnly = true;
       delete m.context;
       delete m.omitted;
+      if (m.revisions?.length) {
+        const fromIdx = m === targetReply && detachedRevIndex >= 0 ? detachedRevIndex + 1 : 0;
+        for (let j = fromIdx; j < m.revisions.length; j++) {
+          if (m.revisions[j]!.before?.trim()) m.revisions[j]!.beforeDetached = true;
+        }
+      }
     }
     this.history.save(thread, changed);
     this.extracts.clear();
@@ -496,7 +529,16 @@ export class Conversations {
       Math.ceil(parts.reduce((n, part) => n + Buffer.byteLength(part) + 8, 0) * factor) + extra;
 
     let tools!: ReturnType<typeof chatTools>;
-    let background!: () => ReturnType<typeof chatBackground> & { fallback: () => boolean };
+    let latestSteps: readonly ModelMessage[] = [];
+    const baseRevisionCount = rollback ? revisionsOf(rollback).length : 0;
+    interface BgPreview {
+      extraMentions: readonly string[];
+      extraWeb: boolean;
+      newLocalFiles: boolean;
+      skipFiles?: boolean | undefined;
+      extraPrivate: boolean;
+    }
+    let buildBackground!: (preview?: BgPreview) => ReturnType<typeof chatBackground> & { fallback: () => boolean };
 
     const execution = new Execution(answer, publish, (command) => {
       // 1. 复用普通发送的文本、资料、提及校验
@@ -531,14 +573,18 @@ export class Conversations {
       // 4. 核对任务累计总步数预算（若本次选中深度研究则按研究上限判断）
       const willHaveResearch = tools.research.active() || mentionIds.includes('deep_research');
       const maxTotalSteps = willHaveResearch ? 100 : 40;
+      const maxTotalCalls = willHaveResearch ? 200 : 60;
+      const maxRevSteps = willHaveResearch ? 40 : 8;
+      const maxRevCalls = willHaveResearch ? 80 : 12;
       if (execution.progress.step >= maxTotalSteps) {
         throw new Error('任务总步数已用尽，无法继续追加，请等待完成或停止后继续任务。');
       }
 
-      // 5. 核对累计资料容量（原资料 + 已复用资料 + 历史追加 + 新增资料）
-      if (incomingMaterials.length) shelf.checkAdd(incomingMaterials);
+      // 5. 核对累计资料容量（原资料 + 仍启用的复用资料 + 历史追加 + 新增资料）
+      if (incomingMaterials.length) shelf.checkAdd(incomingMaterials, command.skipFiles === true);
 
-      // 6. 生效前预估必要上下文容量，放不下时直接报错，不中断原任务
+      // 6. 按候选修订生效后的真实系统提示、工具目录、工作步骤、必要材料与最大降级底线做一致预检，
+      //    全部通过才更新权限、提交修订和中断旧推理。
       const beforeDraft = answer.content.trim() ? answer.content : undefined;
       const nextIndex = revisionsOf(answer).length + 1;
       const candidate: Revision = {
@@ -548,33 +594,88 @@ export class Conversations {
         ...(incomingMaterials.length && { materials: incomingMaterials }),
         ...(mentions.length && { mentions, choices }),
         ...(wantsWeb && { web: true }),
-        ...(command.skipFiles && { skipFiles: true }),
+        ...(command.skipFiles !== undefined && { skipFiles: command.skipFiles }),
         ...(beforeDraft && { before: beforeDraft }),
         submitted: false,
       };
+      const baseParts = (command.skipFiles === true || shelf.canFallback()) ? shelf.freshCurrent() : shelf.current();
       const previewParts: ActiveMaterial[] = [
-        ...shelf.current(),
+        ...baseParts,
         ...incomingMaterials.map((part) => ({ part, origin: `第 ${nextIndex} 次追加` })),
       ];
       const previewRevs = [...revisionsOf(answer), candidate];
       const previewPrompt = formatCurrent(user, previewParts, previewRevs, 3);
       const previewImages = previewParts.filter((p) => p.part.imageUrl).length;
-      const bgNow = background();
-      const minTask = tools.task.context(true);
-      const minReserved = bgNow.materials
-        .filter((m) => m.id === 'decision' || m.id === 'task')
-        .reduce((n, m) => n + sectionCost([m.id === 'task' && minTask ? JSON.stringify({ 当前任务清单: minTask }) : m.text]), 0);
-      const minIdentity = sectionCost([bgNow.system, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n']);
-      const minCurrent = sectionCost([previewPrompt], previewImages * 2048);
-      const activeSchemas = execution.progress.step + 1 < maxTotalSteps
-        ? tools.catalog.list().map((t) => JSON.stringify(t))
+      const extraPrivate = noRetention(cleanText);
+      const previewBg = buildBackground({
+        extraMentions: mentionIds,
+        extraWeb: wantsWeb,
+        newLocalFiles,
+        skipFiles: command.skipFiles,
+        extraPrivate,
+      });
+      const totalCallsSoFar = execution.progress.rounds?.at(-1)?.totalCalls ?? 0;
+      const stepsLeft = Math.min(maxRevSteps, maxTotalSteps - execution.progress.step);
+      const callsLeft = Math.min(maxRevCalls, maxTotalCalls - totalCallsSoFar);
+      const nextHasTools = stepsLeft > 1 && callsLeft > 0;
+      const nextTools = nextHasTools
+        ? tools.previewTools(mentionIds, wantsWeb, command.skipFiles, newLocalFiles, extraPrivate)
         : [];
-      const minToolsCost = activeSchemas.length ? sectionCost(activeSchemas) : 0;
-      if (minIdentity + minReserved + minCurrent + minToolsCost > 32768 - 4096) {
-        throw new Error('追加内容超出当前任务上下文容量，请缩短内容或减少资料后重试。');
+      const previewSystem = previewBg.system + (
+        !nextTools.length && latestSteps.length
+          ? '\n本轮已经到最后一步。当前没有任何工具，直接用文字给出已有结果和未完成事项，禁止输出调用格式。'
+          : nextTools.length && latestSteps.length
+            ? '\n含本步可使用工具的推理还剩 ' + (stepsLeft - 1) + ' 步，最多再调用 ' + callsLeft + ' 个工具。概览无需遍历全部记录，说明覆盖范围。'
+            : ''
+      );
+      const minTask = tools.previewMinimalTask();
+      const previewStepBudget = (() => {
+        const reservedMaterials = previewBg.materials
+          .filter((m) => ['decision', 'task', 'research', 'resume'].includes(m.id))
+          .reduce((n, m) => n + sectionCost([m.id === 'task' && minTask ? JSON.stringify({ 当前任务清单: minTask }) : m.text]), 0);
+        const identityCost = sectionCost([previewSystem, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n']) + Math.ceil(360 * factor);
+        const toolsSchemaCost = nextTools.length ? sectionCost(nextTools.map((t) => JSON.stringify(t))) : 0;
+        const currentCost = sectionCost([previewPrompt], previewImages * 2048);
+        const available = 32768 - 4096;
+        const left = available - identityCost - toolsSchemaCost - currentCost - reservedMaterials - 240;
+        return Math.max(0, Math.floor(left / factor));
+      })();
+      const projectedPreviewSteps = latestSteps.length
+        ? tools.projectSteps(latestSteps, previewStepBudget, true, willHaveResearch, command.skipFiles === true, true)
+        : [];
+      const previewWorking = [...nextTools, ...projectedPreviewSteps].map((item) => JSON.stringify(item));
+      const requiredSections: Section[] = [
+        { id: 'identity', parts: [previewSystem, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n'], required: true },
+        { id: 'current', parts: [previewPrompt], required: true, extra: previewImages * 2048 },
+      ];
+      if (previewWorking.length) requiredSections.push({ id: 'tools', parts: previewWorking, required: true });
+      for (const m of previewBg.materials) {
+        if (m.id !== 'decision' && m.id !== 'task') continue;
+        const text = m.id === 'task' && minTask ? JSON.stringify({ 当前任务清单: minTask }) : m.text;
+        requiredSections.push({ id: m.id, parts: [text], group: m.group, priority: m.priority, required: true, dedupeKey: text });
+      }
+      try {
+        createBuilder()({
+          capacity: 32768,
+          reserve: 4096,
+          sections: requiredSections,
+          limits: { about: 6800, summary: 2400 },
+          factor,
+        });
+      } catch (err) {
+        if (err instanceof ContextOverflow) {
+          throw new Error('追加内容超出当前任务上下文容量，请缩短内容或减少资料后重试。');
+        }
+        throw err;
       }
 
       // === 全部校验通过，原子提交修订 ===
+      if (command.skipFiles === true) {
+        shelf.setSkipFiles(true);
+        tools.excludeSessionFiles();
+      } else if (command.skipFiles === false) {
+        shelf.setSkipFiles(false);
+      }
       if (mentionIds.length) tools.access.grant(mentionIds);
       if (wantsWeb) tools.enableNetwork();
       if (incomingMaterials.length) {
@@ -582,7 +683,7 @@ export class Conversations {
         if (newLocalFiles) answer.localOnly = true;
       }
       tools.allowUrls(cleanText);
-      if (noRetention(cleanText)) answer.privateTurn = true;
+      if (extraPrivate) answer.privateTurn = true;
       // 保留旧版 additions 同步，同时写入结构化 revisions。
       if (!answer.revisions && answer.additions?.length) {
         answer.revisions = revisionsOf(answer);
@@ -614,14 +715,32 @@ export class Conversations {
     const network = action.type === 'send' && !!action.web && !initialFiles;
     const writable = action.type === 'send' || action.type === 'edit';
     tools = chatTools(this.history, id, user, answer, network, writable && !initialFiles, execution, eligible, shelf.tools,
-      action.type === 'send' ? user.mentions?.map((m) => m.id) : [], unfinishedTurns);
+      action.type === 'send' ? user.mentions?.map((m) => m.id) : [], unfinishedTurns, shelf.hasAvailable, shelf.hadAttachedFiles);
 
     const restored = checkpoint ? tools.restore(answer.evidence ?? []) : [];
-    background = () => {
-      const bg = chatBackground(tools.snapshot(), answer,
-        !!tools.catalog.get('memory.save'), !!tools.catalog.get('memory.forget'), tools.online(), sources,
+    buildBackground = (preview?: BgPreview) => {
+      const simOnline = preview
+        ? tools.online() || preview.extraWeb || preview.extraMentions.some((mid) => !!abilities.resolve(mid)?.network)
+        : tools.online();
+      const simHasFiles = preview ? (tools.hasTaskFiles() || preview.newLocalFiles) : tools.hasTaskFiles();
+      const simHasAvailable = preview
+        ? (preview.skipFiles === true ? false : preview.skipFiles === false ? shelf.hasAnyReusable() : shelf.hasAvailable())
+        : shelf.hasAvailable();
+      const simBlockNet = simHasFiles || (!simOnline && simHasAvailable);
+      const previewAnswer = preview ? { ...answer, ...(preview.extraPrivate && { privateTurn: true }),
+        revisions: [...revisionsOf(answer), { id: 'preview', created: 0, text: '' }] } : answer;
+      const canSaveNow = preview
+        ? tools.previewTools(preview.extraMentions, preview.extraWeb, preview.skipFiles, preview.newLocalFiles, preview.extraPrivate)
+          .some((t) => t.id === 'memory.save')
+        : !!tools.catalog.get('memory.save');
+      const canForgetNow = preview
+        ? tools.previewTools(preview.extraMentions, preview.extraWeb, preview.skipFiles, preview.newLocalFiles, preview.extraPrivate)
+          .some((t) => t.id === 'memory.forget')
+        : !!tools.catalog.get('memory.forget');
+      const bg = chatBackground(tools.snapshot(), previewAnswer,
+        canSaveNow, canForgetNow, simOnline, sources,
         (source) => this.extracts.read(source), factor, eligible, unfinished);
-      const abilityInfo = tools.access.context();
+      const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet) : tools.access.context();
       if (abilityInfo) bg.system += '\n' + abilityInfo;
       if (core.has(runLoop) && tools.catalog.get(tools.task.tool.id)) bg.system += '\n' + taskInstructions;
       let minimalTaskUsed = false;
@@ -630,20 +749,20 @@ export class Conversations {
         bg.materials.push({ id: 'task', group: 'work', priority: 100,
           text: JSON.stringify({ 当前任务清单: currentTask }) });
       }
-      if (tools.online()) bg.system += '\nweb.read 返回网页摘要，不能据此声称读完全文。搜索结果提供 ref 时优先用编号读取，勿改写网址。引用需对应实际来源，承认无法核实的部分。';
+      if (simOnline) bg.system += '\nweb.read 返回网页摘要，不能据此声称读完全文。搜索结果提供 ref 时优先用编号读取，勿改写网址。引用需对应实际来源，承认无法核实的部分。';
       if (execution.progress.research) {
         const notes = tools.research.recent();
         if (notes.已读摘要数) bg.materials.push({ id: 'research', group: 'work', priority: 99,
           text: JSON.stringify({ 本任务最近研究记录仅作资料: notes }) });
       }
-      if (revisionsOf(answer).length) bg.system += '\n已按最新补充要求重新分配预算。旧清单可能已过期，先判断已有结果是否足够，再决定更新步骤或取消重建。区分沿用已有来源和重新查询，按实际行动描述。';
-      if (execution.progress.recovery === 'summary' && answer.evidence?.some((x) => x.found)) {
+      if (revisionsOf(previewAnswer).length) bg.system += '\n已按最新补充要求重新分配预算。旧清单可能已过期，先判断已有结果是否足够，再决定更新步骤或取消重建。区分沿用已有来源和重新查询，按实际行动描述。';
+      if (!preview && execution.progress.recovery === 'summary' && answer.evidence?.some((x) => x.found)) {
         const count = answer.evidence.filter((x) => x.found).length;
         bg.system += '\n执行记录确认共找到 ' + count + ' 条去重候选。总结检索时明确这个数字。候选包含摘录，不能视作全部原文。' +
           (answer.cursor ? '上次检索仍有下一页，明确告知未浏览全部，不推测剩余数量。' : '');
       }
       if (checkpoint && !answer.memoryChanges?.some((m) => m.label === '已删除记忆')) {
-        const revLen = answer.revisions?.length ?? answer.additions?.length ?? 0;
+        const revLen = previewAnswer.revisions?.length ?? previewAnswer.additions?.length ?? 0;
         const cpLen = checkpoint.revisions?.length ?? checkpoint.additions?.length ?? 0;
         bg.materials.push({ id: 'resume', group: 'work', priority: 99, text: JSON.stringify({
           继续任务: '以下为此前进度，资料仅供参考。缺失部分按需重新核实，不得重复已提交操作。',
@@ -661,7 +780,7 @@ export class Conversations {
       // 上下文吃紧时先丢弃自动复用的旧文件，再逐级缩减可见旧稿摘录，再降级 Task 表达；仍放不下时报错。
       const fallback = () => {
         if (shelf.fallback()) return true;
-        if (revisionsOf(answer).some((r) => r.before?.trim()) && getDraftTier() < 3) {
+        if (revisionsOf(answer).some((r) => !r.beforeDetached && r.before?.trim()) && getDraftTier() < 3) {
           setDraftTier(getDraftTier() + 1);
           return true;
         }
@@ -681,6 +800,7 @@ export class Conversations {
       };
       return { fallback, ...bg };
     };
+    const background = () => buildBackground();
 
     this.history.save(thread, [user, answer], rollback ? [] : discarded, rollback);
     this.active.set(id, { execution, controller, flush });
@@ -762,7 +882,10 @@ export class Conversations {
             start(thread);
           }
         },
-        projectSteps: (steps, activeTools) => tools.projectSteps(steps, stepBudget(activeTools)),
+        projectSteps: (steps, activeTools) => {
+          latestSteps = steps;
+          return tools.projectSteps(steps, stepBudget(activeTools));
+        },
         onToolStep() {
           const pfx = getPrefix();
           pending = pfx ? '' : undefined;
@@ -814,20 +937,52 @@ export class Conversations {
       }
     }
     thread.updated = answer.updated = Date.now();
-    if (this.closed) return { thread };
+    const outcome = { runId: execution.progress.id, replyId: answer.id, status: answer.status };
+    if (this.closed) return { thread, outcome };
     if (execution.progress.failure === 'MODEL_PROTOCOL_INVALID' && execution.progress.recovery)
       answer.error = '自动恢复未能生成有效回答。';
     if (!answer.content.trim()) answer.content = '';
     try { this.history.archive(id, answer); } catch { /* 诊断写入失败不影响回答 */ }
     try {
       if (rollback && previous && answer.status !== 'complete') {
+        const added = revisionsOf(answer).slice(baseRevisionCount);
+        const recovered: Revision[] = added.map((r) => ({
+          id: r.id,
+          created: r.created,
+          text: r.text,
+          submitted: !!r.submitted,
+          ...(!r.beforeDetached && r.before?.trim() && { before: r.before }),
+          ...(r.materials?.length && {
+            materials: r.materials.map((m) => m.message ? { ...m } : { ...m, reusable: false }),
+          }),
+        }));
+        if (recovered.length) {
+          const savedRollback: Message = {
+            ...rollback,
+            rolledBackRevisions: [...(rollback.rolledBackRevisions ?? []), ...recovered],
+          };
+          const savedPrevious: Thread = {
+            ...previous,
+            messages: previous.messages.map((m) => m.id === rollback.id ? savedRollback : m),
+          };
+          this.history.save(savedPrevious, [savedRollback]);
+          return {
+            thread: savedPrevious,
+            notice: (answer.error ?? '已停止生成。') + '已保留原回答，本次追加内容可在原回答下方找回。',
+            outcome: { ...outcome, rolledBack: true, recoveredRevisions: recovered },
+          };
+        }
         this.history.save(previous, [rollback]);
-        return { thread: previous, notice: (answer.error ?? '已停止生成。') + '已保留原回答。' };
+        return {
+          thread: previous,
+          notice: (answer.error ?? '已停止生成。') + '已保留原回答。',
+          outcome: { ...outcome, rolledBack: true },
+        };
       }
       this.history.save(thread, [answer], rollback ? discarded : []);
-      return { thread };
+      return { thread, outcome };
     } catch {
-      return { thread, notice: '最新内容未能保存，请先复制回答，再检查本地存储。' };
+      return { thread, notice: '最新内容未能保存，请先复制回答，再检查本地存储。', outcome };
     }
   }
 

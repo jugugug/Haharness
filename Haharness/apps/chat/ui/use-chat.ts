@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Annotation, Action, Desktop, Organization, Thread } from '../src/desktop/protocol.js';
+import type { Annotation, Action, Desktop, Organization, RunOutcome, Thread } from '../src/desktop/protocol.js';
 
 declare global {
   interface Window { chat: Desktop }
@@ -10,6 +10,7 @@ export function useChat() {
   const [active, select] = useState('');
   const [ready, setReady] = useState(false);
   const [notice, setNotice] = useState('');
+  const [outcomes, setOutcomes] = useState<Record<string, RunOutcome>>({});
   const running = useRef(new Map<string, string>());
   const current = threads.find((thread) => thread.id === active);
 
@@ -46,6 +47,10 @@ export function useChat() {
       const result = await window.chat.ask(id, action, token);
       setThreads((all) => [result.thread, ...all.filter((t) => t.id !== id)]
         .sort((a, b) => b.updated - a.updated));
+      if (result.outcome) {
+        const fin = result.outcome;
+        setOutcomes((all) => ({ ...all, [fin.runId]: fin }));
+      }
       if (result.notice) setNotice(result.notice);
       return true;
     } catch {
@@ -82,5 +87,5 @@ export function useChat() {
     } catch { setNotice('暂时无法删除资料，请等当前回复完成后重试。'); }
   }, [active]);
 
-  return { annotate, detach, threads, active, current, ready, select, run, rename, remove, notice, setNotice };
+  return { annotate, detach, threads, outcomes, active, current, ready, select, run, rename, remove, notice, setNotice };
 }

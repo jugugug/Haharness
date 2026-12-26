@@ -711,3 +711,759 @@ test('CHAT-006: 连续快速追加、恢复中追加、总预算耗尽、停止�
     reopened.close();
   }
 });
+
+test('CHAT-009: 删除附件后旧稿不再外发，且重新生成/重开/重试与跨会话隔离均保持生效', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chat009-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'chats.sqlite');
+  const { core, db } = createEnv(t, dbPath);
+
+  // 1. 运行中追加含唯一标记 BLUE-490 的文件 -> 模型复述 -> 再追加「把回答改短」存入 revision.before
+  let step = 0;
+  let runId = '';
+  const seenBeforeDetach: string[] = [];
+  const step1Gate = Promise.withResolvers<void>();
+  const step2Gate = Promise.withResolvers<void>();
+
+  core.register(generateMessage, async (input) => {
+    step++;
+    seenBeforeDetach.push(JSON.stringify(input.messages));
+    if (step === 1) {
+      input.onDelta?.('初始铺垫。');
+      step1Gate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    if (step === 2) {
+      input.onDelta?.('根据附件可知标记为 BLUE-490，详细展开如下。');
+      step2Gate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    return { model: 'mock', text: '简短结论：BLUE-490。' };
+  });
+
+  const job = db.ask('t-rev-detach', { type: 'send', question: '请分析这份材料' },
+    (thread) => { runId = thread.messages.at(-1)!.run!.id; }, noop);
+  await step1Gate.promise;
+  db.control('t-rev-detach', runId, {
+    type: 'supplement',
+    text: '补充关键附件',
+    materials: [{ title: 'blue.txt', location: '第 1 行', text: '唯一标记 BLUE-490', reusable: true }],
+  });
+  await step2Gate.promise;
+  db.control('t-rev-detach', runId, { type: 'supplement', text: '把回答改短' });
+  const done = await job;
+  const userMsg = done.thread.messages[0]!;
+  const replyMsg = done.thread.messages[1]!;
+  assert.equal(replyMsg.status, 'complete');
+  assert.ok(seenBeforeDetach.some((s) => s.includes('BLUE-490')), '删除前请求应包含 BLUE-490');
+  assert.match(replyMsg.revisions?.[1]?.before ?? '', /BLUE-490/, '第二条修订应记录含 BLUE-490 的旧稿');
+
+  // 删除第一条追加的文件片段
+  const detachedThread = db.detach('t-rev-detach', userMsg.id, 0, replyMsg.revisions![0]!.id);
+  const detachedReply = detachedThread.messages[1]!;
+  assert.equal(detachedReply.revisions![0]!.materials, undefined, '附件片段应已删除');
+  assert.equal(detachedReply.detached, true, '删除后原回答应标记 detached');
+  assert.match(detachedReply.revisions![1]!.before ?? '', /BLUE-490/, '本地仍保留旧稿供查看');
+  // 失效来源不可借 continue / resume 重新带入
+  await assert.rejects(() => db.ask('t-rev-detach', { type: 'resume', target: userMsg.id }, noop, noop), /无法继续任务/);
+
+  // 删除后立即重新生成 -> 完整请求不得包含 BLUE-490，且重新生成后仍保持跨会话隔离
+  const regenReqs: string[] = [];
+  core.replace(generateMessage, (input) => {
+    regenReqs.push(JSON.stringify(input.messages));
+    return { model: 'mock', text: '不含已删附件的干净重新生成回答。' };
+  });
+  const regen = await db.ask('t-rev-detach', { type: 'regenerate', target: userMsg.id }, noop, noop);
+  assert.equal(regen.thread.messages[1]!.status, 'complete');
+  assert.doesNotMatch(regenReqs.join('\n'), /BLUE-490/, '删除后立即重新生成不得随旧稿外发 BLUE-490');
+  assert.match(regenReqs[0]!, /把回答改短/, '仍有效的用户追加要求应保留');
+  assert.equal(regen.thread.messages[1]!.localOnly, true, '含本地旧稿的重新生成回答必须保持 localOnly 隔离');
+
+  // 开启历史引用后，其他会话 B 搜索 BLUE-490 或该轮内容均不得命中
+  db.change(db.notebook().revision, { type: 'options', key: 'history', value: true });
+  let bStep = 0;
+  let bToolOutput = '';
+  core.replace(generateMessage, (input) => {
+    bStep++;
+    if (bStep === 1) {
+      return {
+        model: 'mock', text: '',
+        toolCalls: [
+          { id: 'hb-1', name: 'history.search', arguments: JSON.stringify({ query: 'BLUE-490' }) },
+          { id: 'hb-2', name: 'history.search', arguments: JSON.stringify({ query: '干净重新生成回答' }) },
+        ],
+      };
+    }
+    bToolOutput = input.messages.filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
+    return { model: 'mock', text: '未查到。' };
+  });
+  await db.ask('t-other-b', { type: 'send', question: '查一下之前的回答' }, noop, noop);
+  assert.doesNotMatch(bToolOutput, /BLUE-490|干净重新生成回答/, '重新生成成功不得恢复跨会话检索资格');
+
+  // 2. 首次发送文件 + 多次修订 + 独立有效资料仍在的对照组
+  let initStep = 0;
+  let initRun = '';
+  const initGate = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    initStep++;
+    if (initStep === 1) {
+      input.onDelta?.('初稿引用了 INIT-DEL-771 与 KEEP-VALID-229。');
+      initGate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    return { model: 'mock', text: '终稿含 INIT-DEL-771 与 KEEP-VALID-229。' };
+  });
+  const initJob = db.ask('t-init-detach', {
+    type: 'send',
+    question: '对照两份文件',
+    materials: [
+      { title: 'del.txt', location: '第 1 行', text: '待删除 INIT-DEL-771', reusable: true },
+      { title: 'keep.txt', location: '第 1 行', text: '保留有效 KEEP-VALID-229', reusable: true },
+    ],
+  }, (thread) => { initRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await initGate.promise;
+  db.control('t-init-detach', initRun, {
+    type: 'supplement',
+    text: '精简并保留引用',
+    materials: [{ title: '引用提问', text: '独立引用 QUOTE-KEEP-314', message: 'ref-msg-1' }],
+  });
+  const initDone = await initJob;
+  const initUser = initDone.thread.messages[0]!;
+  db.detach('t-init-detach', initUser.id, 0);
+
+  // 关闭重开 SQLite 后重新生成，以及失败后重试均不得外发 INIT-DEL-771，同时保留 KEEP-VALID-229 与 QUOTE-KEEP-314
+  db.close();
+  const reopened = new Conversations(dbPath, () => core);
+  try {
+    const reopenedReqs: string[] = [];
+    core.replace(generateMessage, (input) => {
+      reopenedReqs.push(JSON.stringify(input.messages));
+      return { model: 'mock', text: '重开后重新生成完成。' };
+    });
+    const regen1 = await reopened.ask('t-rev-detach', { type: 'regenerate', target: userMsg.id }, noop, noop);
+    assert.equal(regen1.thread.messages[1]!.localOnly, true);
+    const regen2 = await reopened.ask('t-init-detach', { type: 'regenerate', target: initUser.id }, noop, noop);
+    assert.equal(regen2.thread.messages[1]!.status, 'complete');
+    assert.equal(regen2.thread.messages[1]!.localOnly, true);
+    assert.doesNotMatch(reopenedReqs.join('\n'), /BLUE-490|INIT-DEL-771/, '重开后重新生成不得泄漏已删除标记');
+    assert.match(reopenedReqs[1]!, /KEEP-VALID-229/, '未删除的有效文件应继续送达模型');
+    assert.match(reopenedReqs[1]!, /QUOTE-KEEP-314/, '独立引用资料应继续送达模型');
+    assert.match(reopenedReqs[1]!, /精简并保留引用/, '有效修订要求应保留');
+  } finally {
+    reopened.close();
+  }
+
+  // 失败后重试同样不得带入已删标记
+  const { core: retryCore, db: retryDb } = createEnv(t);
+  let rStep = 0;
+  let rRun = '';
+  const rGate = Promise.withResolvers<void>();
+  retryCore.register(generateMessage, async (input) => {
+    rStep++;
+    if (rStep === 1) {
+      input.onDelta?.('含 BLUE-490 的旧稿。');
+      rGate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    throw new ModelError('服务不可用', 'MODEL_RATE_LIMIT');
+  });
+  const rJob = retryDb.ask('t-retry-detach', {
+    type: 'send',
+    question: '分析并出错',
+    materials: [{ title: 'err.txt', text: '错误轮 BLUE-490', reusable: false }],
+  }, (thread) => { rRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await rGate.promise;
+  retryDb.control('t-retry-detach', rRun, { type: 'supplement', text: '改短一点' });
+  const rErr = await rJob;
+  assert.equal(rErr.thread.messages[1]!.status, 'error');
+  retryDb.detach('t-retry-detach', rErr.thread.messages[0]!.id, 0);
+  const rRetryReqs: string[] = [];
+  retryCore.replace(generateMessage, (input) => {
+    rRetryReqs.push(JSON.stringify(input.messages));
+    return { model: 'mock', text: '干净重试回答。' };
+  });
+  const rRetried = await retryDb.ask('t-retry-detach', { type: 'retry', target: rErr.thread.messages[0]!.id }, noop, noop);
+  assert.equal(rRetried.thread.messages[1]!.status, 'complete');
+  assert.equal(rRetried.thread.messages[1]!.localOnly, true);
+  assert.doesNotMatch(rRetryReqs.join('\n'), /BLUE-490/, '失败后重试不得通过旧稿重发已删文件标记');
+});
+
+test('CHAT-010: 文件回答停止后自然续写与工具读取均保持 localOnly 隔离，且阳性对照正常命中', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chat010-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'chats.sqlite');
+  const { core, db } = createEnv(t, dbPath);
+
+  // 1. 会话 A：运行中追加仅本轮文件（含 ORANGE-CODE-665 及未流出的原件专属 RAW-ONLY-991），流出前者后停止
+  let aStep = 0;
+  let aRun = '';
+  const aGate1 = Promise.withResolvers<void>();
+  const aGate2 = Promise.withResolvers<void>();
+  core.register(generateMessage, async (input) => {
+    aStep++;
+    if (aStep === 1) {
+      input.onDelta?.('先准备。');
+      aGate1.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    input.onDelta?.('已看到要点 ORANGE-CODE-665，接下来');
+    aGate2.resolve();
+    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    return { model: 'mock', text: '' };
+  });
+  const aJob = db.ask('thread-a', { type: 'send', question: '分析文件' },
+    (thread) => { aRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await aGate1.promise;
+  db.control('thread-a', aRun, {
+    type: 'supplement',
+    text: '看这份仅本轮文件',
+    materials: [{ title: 'once.txt', text: 'ORANGE-CODE-665 / RAW-ONLY-991', reusable: false }],
+  });
+  await aGate2.promise;
+  db.stop('thread-a');
+  const aStopped = await aJob;
+  assert.equal(aStopped.thread.messages[1]!.status, 'stopped');
+  assert.equal(aStopped.thread.messages[1]!.localOnly, true);
+
+  // 在 A 输入「继续」：仅在请求包含 ORANGE-CODE-665 时复述它，禁止重放仅本轮文件原件 RAW-ONLY-991
+  const contReqs: string[] = [];
+  core.replace(generateMessage, (input) => {
+    const serialized = JSON.stringify(input.messages);
+    contReqs.push(serialized);
+    return { model: 'mock', text: serialized.includes('ORANGE-CODE-665') ? '继续完成：ORANGE-CODE-665 总结。' : '未看到上文。' };
+  });
+  const aCont = await db.ask('thread-a', { type: 'send', question: '继续' }, noop, noop);
+  assert.doesNotMatch(contReqs[0]!, /RAW-ONLY-991/, '自然续写禁止重放仅本轮文件原件');
+  assert.match(aCont.thread.messages[3]!.content, /ORANGE-CODE-665/, 'A 应能按许可接续可见正文');
+  assert.equal(aCont.thread.messages[3]!.localOnly, true, '自然续写回答必须继承 localOnly 隔离');
+
+  // 在 A 再次引用/追问续写回答，派生轮次也保持 localOnly
+  core.replace(generateMessage, () => ({ model: 'mock', text: '基于续写的派生总结：ORANGE-CODE-665。' }));
+  const aFollow = await db.ask('thread-a', { type: 'send', question: '再概括一下刚才的结论' }, noop, noop);
+  assert.equal(aFollow.thread.messages[5]!.localOnly, true);
+
+  // 2. 会话 A2：首次发送仅本轮文件 -> 停止 -> 非续写问题通过 recall.search(current) + recall.read 读未完成草稿
+  let a2Gate = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    input.onDelta?.('首轮部分输出 MANGO-CODE-442');
+    a2Gate.resolve();
+    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    return { model: 'mock', text: '' };
+  });
+  const a2Job = db.ask('thread-a2', {
+    type: 'send',
+    question: '解读首轮仅本轮文件',
+    materials: [{ title: 'init-once.txt', text: 'MANGO-CODE-442 / RAW-MANGO-883', reusable: false }],
+  }, noop, noop);
+  await a2Gate.promise;
+  db.stop('thread-a2');
+  await a2Job;
+
+  let a2ToolStep = 0;
+  let a2ReadPayload = '';
+  core.replace(generateMessage, (input) => {
+    a2ToolStep++;
+    if (a2ToolStep === 1) {
+      return { model: 'mock', text: '', toolCalls: [{ id: 'rc-u1', name: 'recall.search', arguments: JSON.stringify({ query: 'MANGO-CODE-442', scope: 'current' }) }] };
+    }
+    if (a2ToolStep === 2) {
+      const ref = JSON.parse(input.messages.findLast((m) => m.role === 'tool')!.content).data.items[0].ref;
+      return { model: 'mock', text: '', toolCalls: [{ id: 'rc-u2', name: 'recall.read', arguments: JSON.stringify({ ref }) }] };
+    }
+    a2ReadPayload = input.messages.filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
+    return { model: 'mock', text: '通过工具读到了 MANGO-CODE-442。' };
+  });
+  const a2ToolRes = await db.ask('thread-a2', { type: 'send', question: '帮我查一下刚才停掉的草稿内容' }, noop, noop);
+  assert.match(a2ReadPayload, /MANGO-CODE-442/);
+  assert.doesNotMatch(a2ReadPayload, /RAW-MANGO-883/);
+  assert.equal(a2ToolRes.thread.messages[3]!.localOnly, true, '通过工具读取文件派生未完成记录后也必须标记 localOnly');
+
+  // 3. 阳性对照：普通无文件会话 C
+  core.replace(generateMessage, () => ({ model: 'mock', text: '公开方案 PUBLIC-OK-111 已确认。' }));
+  await db.ask('thread-c-public', { type: 'send', question: '记录公开方案 PUBLIC-OK-111' }, noop, noop);
+
+  // 关闭重开后检查持久化隔离与跨会话检索
+  db.close();
+  const reopened = new Conversations(dbPath, () => core);
+  try {
+    assert.equal(reopened.list().find((x) => x.id === 'thread-a')!.messages[3]!.localOnly, true);
+    assert.equal(reopened.list().find((x) => x.id === 'thread-a')!.messages[5]!.localOnly, true);
+    assert.equal(reopened.list().find((x) => x.id === 'thread-a2')!.messages[3]!.localOnly, true);
+
+    // 对照：关闭历史引用时 B 无任何历史工具
+    let offTools: string[] = [];
+    core.replace(generateMessage, (input) => {
+      offTools = (input.tools ?? []).map((x) => x.id);
+      return { model: 'mock', text: '关闭历史引用。' };
+    });
+    await reopened.ask('thread-b-off', { type: 'send', question: '查一下以前聊过什么' }, noop, noop);
+    assert.ok(!offTools.some((n) => n.startsWith('history.')), '关闭历史引用时不应开放历史工具');
+
+    // 开启历史引用：B 通过 history.search、history.list、recall.search(history|all) 均拿不到 A/A2，但能拿到阳性对照 C
+    reopened.change(reopened.notebook().revision, { type: 'options', key: 'history', value: true });
+    let bStep = 0;
+    let bToolResults = '';
+    core.replace(generateMessage, (input) => {
+      bStep++;
+      if (bStep === 1) {
+        return {
+          model: 'mock', text: '',
+          toolCalls: [
+            { id: 'bh-1', name: 'history.search', arguments: JSON.stringify({ query: 'ORANGE-CODE-665' }) },
+            { id: 'bh-2', name: 'history.search', arguments: JSON.stringify({ query: 'MANGO-CODE-442' }) },
+            { id: 'bh-3', name: 'recall.search', arguments: JSON.stringify({ query: 'ORANGE-CODE-665', scope: 'all' }) },
+            { id: 'bh-4', name: 'history.list', arguments: JSON.stringify({ role: 'turn', limit: 10 }) },
+            { id: 'bh-5', name: 'history.search', arguments: JSON.stringify({ query: 'PUBLIC-OK-111' }) },
+          ],
+        };
+      }
+      bToolResults = input.messages.filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
+      return { model: 'mock', text: '检索完成。' };
+    });
+    await reopened.ask('thread-b-on', { type: 'send', question: '检索所有历史记录' }, noop, noop);
+    assert.doesNotMatch(bToolResults, /ORANGE-CODE-665|MANGO-CODE-442|RAW-ONLY-991|RAW-MANGO-883/, 'B 不得通过任何检索路径拿到隔离标记');
+    assert.match(bToolResults, /PUBLIC-OK-111/, '阳性对照普通问答应可正常被跨会话检索');
+  } finally {
+    reopened.close();
+  }
+});
+
+test('CHAT-011: 运行中取消可用会话资料立即排除自动附带与工具已读旧文件，保留新附资料且不永久关闭原文件复用', async (t) => {
+  const { core, db } = createEnv(t);
+
+  // 首轮发送可复用文本 + 可复用图片 + 仅本轮文件
+  core.register(generateMessage, () => ({ model: 'mock', text: '已记录首轮文件。' }));
+  const turn1 = await db.ask('t-skip', {
+    type: 'send',
+    question: '保存三份材料',
+    materials: [
+      { title: 'reuse.txt', location: '第 1 行', text: 'FIXTUREFILE-TEXT-101', reusable: true },
+      { title: 'reuse.png', location: '首帧', text: '可复用图卡', imageUrl: tinyPng, reusable: true },
+      { title: 'once.txt', location: '第 1 行', text: 'ONCE-ONLY-333', reusable: false },
+    ],
+  }, noop, noop);
+  assert.equal(turn1.thread.messages[1]!.status, 'complete');
+
+  // 1. 自动附带场景：第二轮纯文字自动附带 FIXTUREFILE + 图片；运行中传 skipFiles: true 后立即排除旧文件与附件工具
+  let autoStep = 0;
+  let autoRun = '';
+  const autoGate = Promise.withResolvers<void>();
+  const autoReqs: MessageInput[] = [];
+  core.replace(generateMessage, async (input) => {
+    autoStep++;
+    autoReqs.push(input);
+    if (autoStep === 1) {
+      input.onDelta?.('开始处理');
+      autoGate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    return { model: 'mock', text: '已按纯文字重答。' };
+  });
+  const autoJob = db.ask('t-skip', { type: 'send', question: '继续追问' },
+    (thread) => { autoRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await autoGate.promise;
+  const firstAutoUser = autoReqs[0]!.messages.findLast((m) => m.role === 'user') as TextMessage;
+  assert.match(firstAutoUser.content, /FIXTUREFILE-TEXT-101/);
+  assert.equal(firstAutoUser.images?.length, 1);
+  assert.ok(autoReqs[0]!.tools?.some((x) => x.id === 'attachment.list'));
+
+  db.control('t-skip', autoRun, { type: 'supplement', text: '不要参考旧文件，直接答', skipFiles: true });
+  const autoDone = await autoJob;
+  assert.equal(autoDone.thread.messages.at(-1)!.status, 'complete');
+  const afterSkipUser = autoReqs[1]!.messages.findLast((m) => m.role === 'user') as TextMessage;
+  assert.doesNotMatch(afterSkipUser.content, /FIXTUREFILE-TEXT-101|ONCE-ONLY-333/, 'skipFiles 后不得继续发送旧文件原文');
+  assert.equal(afterSkipUser.images, undefined, 'skipFiles 后不得继续发送旧图片数据');
+  assert.ok(!autoReqs[1]!.tools?.some((x) => x.id.startsWith('attachment.')), 'skipFiles 后不得再提供 attachment 工具');
+
+  // 2. 工具读取场景 + 同时附带新资料：先通过 attachment.read 读取旧文件，再 skipFiles: true 并附新文件 NEW-FRESH-888
+  let readStep = 0;
+  let readRun = '';
+  const readGate = Promise.withResolvers<void>();
+  const readReqs: MessageInput[] = [];
+  core.replace(generateMessage, async (input) => {
+    readStep++;
+    readReqs.push(input);
+    if (readStep === 1) {
+      return { model: 'mock', text: '', toolCalls: [{ id: 'al-1', name: 'attachment.list', arguments: '{}' }] };
+    }
+    if (readStep === 2) {
+      return { model: 'mock', text: '', toolCalls: [{ id: 'ar-1', name: 'attachment.read', arguments: JSON.stringify({ id: 1 }) }] };
+    }
+    if (readStep === 3) {
+      input.onDelta?.('读到了旧文件');
+      readGate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    return { model: 'mock', text: '仅基于新附件完成。' };
+  });
+  const readJob = db.ask('t-skip', {
+    type: 'send',
+    question: '用工具核对',
+    materials: [{ title: '引用提问', text: '普通引用', message: turn1.thread.messages[0]!.id }],
+  }, (thread) => { readRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await readGate.promise;
+  assert.match(readReqs[2]!.messages.findLast((m) => m.role === 'user')!.content, /FIXTUREFILE-TEXT-101/);
+
+  db.control('t-skip', readRun, {
+    type: 'supplement',
+    text: '改为仅看这份新文件',
+    skipFiles: true,
+    materials: [{ title: 'fresh.txt', location: '第 1 行', text: 'NEW-FRESH-888', reusable: false }],
+  });
+  const readDone = await readJob;
+  assert.equal(readDone.thread.messages.at(-1)!.status, 'complete');
+  const afterReadReq = readReqs[3]!;
+  assert.doesNotMatch(JSON.stringify(afterReadReq.messages), /FIXTUREFILE-TEXT-101/, '通过工具读取过的旧文件在 skipFiles 后也不得残留');
+  assert.match(afterReadReq.messages.findLast((m) => m.role === 'user')!.content, /NEW-FRESH-888/, '取消旧文件时本次主动新附资料应正常送达');
+  assert.ok(!afterReadReq.tools?.some((x) => x.id.startsWith('attachment.')));
+  const omittedTools = afterReadReq.messages.filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
+  assert.match(omittedTools, /已取消|omitted/, '旧 attachment 工具回执应标记移除');
+
+  // 3. 后续新轮次重新允许时：原可复用文件仍有效，但已删除或仅本轮文件不得复活
+  db.detach('t-skip', turn1.thread.messages[0]!.id, 1); // 删除 reuse.png（同时仅本轮 once.txt 从未可复用）
+  // 另建新会话测试仅测试不永久修改原 reusable 标记
+  const { core: c2, db: db2 } = createEnv(t);
+  c2.register(generateMessage, () => ({ model: 'mock', text: '首轮完成。' }));
+  await db2.ask('t-reallow', {
+    type: 'send',
+    question: '上传',
+    materials: [
+      { title: 'keep.txt', text: 'STILL-REUSABLE-777', reusable: true },
+      { title: 'once.txt', text: 'NEVER-RESURRECT-999', reusable: false },
+    ],
+  }, noop, noop);
+  let s = 0;
+  let rId = '';
+  const g = Promise.withResolvers<void>();
+  c2.replace(generateMessage, async (input) => {
+    s++;
+    if (s === 1) {
+      g.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    return { model: 'mock', text: '跳过完成。' };
+  });
+  const j = db2.ask('t-reallow', { type: 'send', question: '第二轮' },
+    (thread) => { rId = thread.messages.at(-1)!.run!.id; }, noop);
+  await g.promise;
+  db2.control('t-reallow', rId, { type: 'supplement', text: '本轮跳过旧文件', skipFiles: true });
+  await j;
+
+  let turn3Step = 0;
+  let turn3ListResult = '';
+  let turn3ReadPrompt = '';
+  c2.replace(generateMessage, (input) => {
+    turn3Step++;
+    if (turn3Step === 1) {
+      return { model: 'mock', text: '', toolCalls: [{ id: 't3-list', name: 'attachment.list', arguments: '{}' }] };
+    }
+    if (turn3Step === 2) {
+      turn3ListResult = input.messages.findLast((m) => m.role === 'tool')!.content;
+      return { model: 'mock', text: '', toolCalls: [{ id: 't3-read', name: 'attachment.read', arguments: JSON.stringify({ id: 1 }) }] };
+    }
+    turn3ReadPrompt = JSON.stringify(input.messages);
+    return { model: 'mock', text: '第三轮完成。' };
+  });
+  await db2.ask('t-reallow', { type: 'send', question: '第三轮继续使用有效资料' }, noop, noop);
+  assert.match(turn3ListResult, /keep\.txt/, '前轮 skipFiles 不得永久取消原文件复用许可');
+  assert.doesNotMatch(turn3ListResult, /once\.txt/, '仅本轮文件不得出现在可用列表中');
+  assert.match(turn3ReadPrompt, /STILL-REUSABLE-777/, '后续重新允许时应可按需读取仍有效资料');
+  assert.doesNotMatch(turn3ReadPrompt, /NEVER-RESURRECT-999/, '仅本轮文件不得复活');
+});
+
+test('CHAT-013: 重新生成回滚返回真实运行终态并持久化保留新增追加（含首字前、已提交与异常）且不污染后续历史', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chat013-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, 'chats.sqlite');
+  const { core, db } = createEnv(t, dbPath);
+
+  // 建立 2 轮完整历史
+  let seed = 0;
+  core.register(generateMessage, () => ({ model: 'mock', text: ++seed === 1 ? '原始完整回答一' : '后续第二轮回答' }));
+  const t1 = await db.ask('t-rb', { type: 'send', question: '第一个问题' }, noop, noop);
+  await db.ask('t-rb', { type: 'send', question: '第二个问题' }, noop, noop);
+  const q1 = t1.thread.messages[0]!;
+  const origRunId = t1.thread.messages[1]!.run!.id;
+
+  // B1: 重新生成第一轮 -> 首字前直接追加 B1 -> 立刻停止（未提交给模型）
+  let regenRun1 = '';
+  const b1Gate = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    b1Gate.resolve();
+    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    return { model: 'mock', text: '' };
+  });
+  const job1 = db.ask('t-rb', { type: 'regenerate', target: q1.id },
+    (thread) => { regenRun1 = thread.messages[1]!.run!.id; }, noop);
+  await b1Gate.promise;
+  assert.notEqual(regenRun1, origRunId);
+  db.control('t-rb', regenRun1, { type: 'supplement', text: '首字前追加B1' });
+  db.stop('t-rb');
+  const res1 = await job1;
+  assert.equal(res1.outcome?.runId, regenRun1);
+  assert.equal(res1.outcome?.status, 'stopped');
+  assert.equal(res1.outcome?.rolledBack, true);
+  assert.equal(res1.thread.messages.length, 4, '回滚应保留后续历史');
+  assert.equal(res1.thread.messages[1]!.content, '原始完整回答一');
+  assert.equal(res1.thread.messages[1]!.rolledBackRevisions?.at(-1)?.text, '首字前追加B1');
+
+  // B2: 重新生成第一轮 -> 流出部分正文后追加 B2 -> 模型确实收到 B2 后停止 -> 区分 submitted=true 并持久保存
+  let regenRun2 = '';
+  let b2Step = 0;
+  const b2Partial = Promise.withResolvers<void>();
+  const b2Received = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    b2Step++;
+    if (b2Step === 1) {
+      input.onDelta?.('重生成部分正文');
+      b2Partial.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    assert.match(JSON.stringify(input.messages), /已提交追加B2/);
+    b2Received.resolve();
+    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    return { model: 'mock', text: '' };
+  });
+  const job2 = db.ask('t-rb', { type: 'regenerate', target: q1.id },
+    (thread) => { regenRun2 = thread.messages[1]!.run!.id; }, noop);
+  await b2Partial.promise;
+  db.control('t-rb', regenRun2, { type: 'supplement', text: '已提交追加B2', web: true });
+  await b2Received.promise;
+  db.stop('t-rb');
+  const res2 = await job2;
+  assert.equal(res2.outcome?.rolledBack, true);
+  assert.equal(res2.outcome?.status, 'stopped');
+  const recB2 = res2.thread.messages[1]!.rolledBackRevisions?.find((r) => r.text === '已提交追加B2');
+  assert.ok(recB2, '已提交的追加 B2 回滚后必须可找回');
+  assert.equal(recB2!.submitted, true, '应区分已提交状态');
+  assert.equal(recB2!.web, undefined, '回滚保留记录不得携带持久化联网授权');
+
+  // B3: 重新生成失败（HTTP 429）同样回滚并保留追加 B3
+  let regenRun3 = '';
+  let b3Step = 0;
+  const b3Gate = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    b3Step++;
+    if (b3Step === 1) {
+      b3Gate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    throw new ModelError('限流', 'MODEL_RATE_LIMIT');
+  });
+  const job3 = db.ask('t-rb', { type: 'regenerate', target: q1.id },
+    (thread) => { regenRun3 = thread.messages[1]!.run!.id; }, noop);
+  await b3Gate.promise;
+  db.control('t-rb', regenRun3, { type: 'supplement', text: '失败前追加B3' });
+  const res3 = await job3;
+  assert.equal(res3.outcome?.rolledBack, true);
+  assert.equal(res3.outcome?.status, 'error');
+  assert.ok(res3.thread.messages[1]!.rolledBackRevisions?.some((r) => r.text === '失败前追加B3'));
+
+  // 关闭重开后仍存在于 list()，但不得混入后续普通轮次的模型请求
+  db.close();
+  const reopened = new Conversations(dbPath, () => core);
+  try {
+    const loaded = reopened.list().find((x) => x.id === 't-rb')!;
+    assert.equal(loaded.messages.length, 4);
+    assert.equal(loaded.messages[1]!.content, '原始完整回答一');
+    assert.ok(loaded.messages[1]!.rolledBackRevisions?.some((r) => r.text === '已提交追加B2' && r.submitted === true));
+    let nextPrompt = '';
+    core.replace(generateMessage, (input) => {
+      nextPrompt = JSON.stringify(input.messages);
+      return { model: 'mock', text: '第三轮回答' };
+    });
+    await reopened.ask('t-rb', { type: 'send', question: '第三个问题' }, noop, noop);
+    assert.doesNotMatch(nextPrompt, /首字前追加B1|已提交追加B2|失败前追加B3/, '回滚保留记录不得污染后续请求');
+  } finally {
+    reopened.close();
+  }
+});
+
+test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新工具目录与现有工作步骤，超限时原子拒绝且不中断原推理', async (t) => {
+  const { core, db } = createEnv(t);
+
+  // 1. 构造临界输入：旧工具目录下放得下、计入 @深度研究 新系统说明与工具目录后放不下
+  let runId = '';
+  let callCount = 0;
+  let aborted = false;
+  const streamed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  core.register(generateMessage, async (input) => {
+    callCount++;
+    input.onDelta?.('first paragraph');
+    streamed.resolve();
+    input.signal?.addEventListener('abort', () => { aborted = true; });
+    await release.promise;
+    return { model: 'mock', text: 'first paragraph\nsecond paragraph' };
+  });
+
+  const job = db.ask('t-preflight-reject', { type: 'send', question: 'test' },
+    (thread) => { runId = thread.messages.at(-1)!.run!.id; }, noop);
+  await streamed.promise;
+
+  // 精确复现复审样例长度（@深度研究 + 16250 个 r），必要时上探到旧目录容得下新目录容不下的区间
+  const overflowText = '@深度研究 ' + 'r'.repeat(16250);
+  assert.throws(() => db.control('t-preflight-reject', runId, {
+    type: 'supplement',
+    text: overflowText,
+    mentions: [{ id: 'deep_research', offset: 0 }],
+  }), /超出.*上下文容量/);
+
+  // 拒绝后原推理信号未中断、权限/修订计数未被改写，原回答继续正常完成且总共只调一次模型
+  assert.equal(aborted, false, '预检拒绝不得中断原推理信号');
+  release.resolve();
+  const done = await job;
+  const ans = done.thread.messages[1]!;
+  assert.equal(ans.status, 'complete', ans.error);
+  assert.equal(ans.content, 'first paragraph\nsecond paragraph');
+  assert.equal(ans.revisions, undefined, '失败尝试不得写入修订记录');
+  assert.equal(callCount, 1, '总共只应有一次模型调用');
+
+  // 2. 相邻可容纳输入成功修订一次，下一请求确含研究能力与工具；纯文本粘贴同名不授权
+  let fitStep = 0;
+  let fitRun = '';
+  const fitGate = Promise.withResolvers<void>();
+  const fitReqs: MessageInput[] = [];
+  core.replace(generateMessage, async (input) => {
+    fitStep++;
+    fitReqs.push(input);
+    if (fitStep === 1) {
+      input.onDelta?.('first paragraph');
+      fitGate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    return { model: 'mock', text: '研究修订成功完成。' };
+  });
+  const fitJob = db.ask('t-preflight-fit', { type: 'send', question: 'test' },
+    (thread) => { fitRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await fitGate.promise;
+  db.control('t-preflight-fit', fitRun, {
+    type: 'supplement',
+    text: '@深度研究 ' + 'r'.repeat(11000),
+    mentions: [{ id: 'deep_research', offset: 0 }],
+  });
+  const fitDone = await fitJob;
+  assert.equal(fitDone.thread.messages[1]!.status, 'complete', fitDone.thread.messages[1]!.error);
+  assert.equal(fitDone.thread.messages[1]!.run!.applied, 1);
+  assert.ok(fitReqs[1]!.tools?.some((x) => x.id === 'web.search'), '可容纳修订的下一请求应含 web.search');
+  assert.ok(fitReqs[1]!.tools?.some((x) => x.id === 'research.record'), '可容纳修订的下一请求应含 research.record');
+
+  // 对照：粘贴同名纯文本不授研究权限
+  let pasteStep = 0;
+  let pasteRun = '';
+  const pasteGate = Promise.withResolvers<void>();
+  let pasteTools: string[] = [];
+  core.replace(generateMessage, async (input) => {
+    pasteStep++;
+    if (pasteStep === 1) {
+      pasteGate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    pasteTools = (input.tools ?? []).map((x) => x.id);
+    return { model: 'mock', text: '纯文本完成。' };
+  });
+  const pasteJob = db.ask('t-preflight-paste', { type: 'send', question: 'test' },
+    (thread) => { pasteRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await pasteGate.promise;
+  db.control('t-preflight-paste', pasteRun, { type: 'supplement', text: '@深度研究 粘贴纯文本' });
+  await pasteJob;
+  assert.ok(!pasteTools.includes('web.search'), '粘贴同名文本不得授予联网研究权限');
+
+  // 3. 携带活跃 Task 与既有工具结果时，预检同样须准确拦下超限修订且不中断任务
+  let taskStep = 0;
+  let taskRun = '';
+  let taskAborted = false;
+  const taskGate = Promise.withResolvers<void>();
+  const taskRelease = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    taskStep++;
+    if (taskStep === 1) {
+      return {
+        model: 'mock', text: '',
+        toolCalls: [{ id: 'tm-1', name: 'task.manage', arguments: JSON.stringify({ action: 'create', title: '大任务核对清单', steps: '步骤一|步骤二|步骤三', start: '1' }) }],
+      };
+    }
+    input.onDelta?.('正在执行步骤一');
+    taskGate.resolve();
+    input.signal?.addEventListener('abort', () => { taskAborted = true; });
+    await taskRelease.promise;
+    return { model: 'mock', text: '带 Task 原任务正常完成。' };
+  });
+  const taskJob = db.ask('t-preflight-task', { type: 'send', question: '开始核对' },
+    (thread) => { taskRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await taskGate.promise;
+  assert.throws(() => db.control('t-preflight-task', taskRun, {
+    type: 'supplement',
+    text: '@深度研究 ' + 'z'.repeat(16250),
+    mentions: [{ id: 'deep_research', offset: 0 }],
+  }), /超出.*上下文容量/);
+  assert.equal(taskAborted, false, '带 Task 与工具结果时预检拒绝不得中断原推理');
+  taskRelease.resolve();
+  const taskDone = await taskJob;
+  assert.equal(taskDone.thread.messages[1]!.status, 'complete', taskDone.thread.messages[1]!.error);
+
+  // 4. 边界一致性：带 Task + 既有工具结果时，刚好通过预检的临界修订必须能实际发出下一次请求且不报 CONTEXT_OVERFLOW
+  let edgeStep = 0;
+  let edgeRun = '';
+  const edgeGate = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    edgeStep++;
+    if (edgeStep === 1) {
+      return {
+        model: 'mock', text: '',
+        toolCalls: [{ id: 'tm-edge', name: 'task.manage', arguments: JSON.stringify({ action: 'create', title: '边界验证清单', steps: '步骤一|步骤二|步骤三', start: '1' }) }],
+      };
+    }
+    if (edgeStep === 2) {
+      input.onDelta?.('正在执行步骤一');
+      edgeGate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+      return { model: 'mock', text: '' };
+    }
+    return { model: 'mock', text: '临界可容纳修订顺利完成。' };
+  });
+  const edgeJob = db.ask('t-preflight-edge', { type: 'send', question: '开始核对' },
+    (thread) => { edgeRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await edgeGate.promise;
+  // 二分查找刚好通过预检的最大长度（精度 100 字节），再提交该长度并验证后续不触发 CONTEXT_OVERFLOW
+  let lo = 10000;
+  let hi = 17000;
+  // 先确认 hi 被拒
+  assert.throws(() => db.control('t-preflight-edge', edgeRun, {
+    type: 'supplement',
+    text: '@深度研究 ' + 'z'.repeat(hi),
+    mentions: [{ id: 'deep_research', offset: 0 }],
+  }), /超出.*上下文容量/);
+  // 用刚好能放下的长度（降序步进找到临界点）提交，一旦通过预检就必须真正成功到达下一次推理
+  let acceptedLen = 0;
+  for (let len = 16500; len >= lo; len -= 250) {
+    try {
+      db.control('t-preflight-edge', edgeRun, {
+        type: 'supplement',
+        text: '@深度研究 ' + 'z'.repeat(len),
+        mentions: [{ id: 'deep_research', offset: 0 }],
+      });
+      acceptedLen = len;
+      break;
+    } catch {
+      // 超限继续缩小
+    }
+  }
+  assert.ok(acceptedLen >= lo, '应存在刚好通过预检的临界长度');
+  const edgeDone = await edgeJob;
+  assert.equal(edgeDone.thread.messages[1]!.status, 'complete',
+    `通过预检的临界长度(${acceptedLen})不得在下一步报 CONTEXT_OVERFLOW: ${edgeDone.thread.messages[1]!.error}`);
+  assert.equal(edgeDone.thread.messages[1]!.run!.applied, 1);
+});

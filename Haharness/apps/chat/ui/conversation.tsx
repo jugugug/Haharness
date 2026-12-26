@@ -15,6 +15,7 @@ import {
   type Action,
   type Material,
   type Progress,
+  type Revision,
 } from '../src/desktop/protocol.js';
 
 type Change = Exclude<Action, { type: 'send' }>;
@@ -22,7 +23,9 @@ type Run = (action: Action) => Promise<boolean>;
 
 export interface QueuedItem {
   replyId: string;
+  runId: string;
   draft: Draft;
+  web: boolean;
   state: 'queued' | 'held';
   reason?: string;
 }
@@ -192,11 +195,13 @@ function MaterialList({ materials, idPrefix, target, revision, detached, busy, a
   </details>)}</>;
 }
 
-const Exchange = memo(function Exchange({ user, reply, busy, request, editor, confirm, detach, annotate, locate }: {
+const Exchange = memo(function Exchange({ user, reply, busy, hasDraft, request, editor, confirm, detach, annotate, locate, recoverRollback, dismissRollback }: {
   locate: Locate;
   annotate: Annotate;
   editor: React.ReactNode; confirm: React.ReactNode;
-  detach: Detach; user: Message; reply: Message; busy: boolean; request: (action: Change) => void;
+  detach: Detach; user: Message; reply: Message; busy: boolean; hasDraft: boolean; request: (action: Change) => void;
+  recoverRollback: (replyId: string, rev: Revision) => void;
+  dismissRollback: (replyId: string, revId: string) => void;
 }) {
   const target = user.id;
   const done = reply.status === 'complete';
@@ -296,6 +301,27 @@ const Exchange = memo(function Exchange({ user, reply, busy, request, editor, co
           {answer.toggle}
         </div>}
     </div>
+    {!!reply.rolledBackRevisions?.length && <div className="rollback-recovered" role="region" aria-label="未完成的重新生成追加">
+      <div className="rollback-head">
+        <strong>未完成的重新生成追加</strong>
+        <small>原回答已保留，以下追加内容未并入历史，也不会自动发送</small>
+      </div>
+      {reply.rolledBackRevisions.map((rev) => <div key={rev.id} className="rollback-item">
+        <div className="rollback-meta">
+          <span className="rollback-badge">{rev.submitted ? '已提交给中断的重新生成' : '未提交'}</span>
+          {!!rev.materials?.length && <small>{rev.materials.length} 份资料</small>}
+        </div>
+        <p className="rollback-text">{rev.text}</p>
+        <div className="rollback-actions">
+          <CopyButton text={rev.text} label="复制追加内容"/>
+          <button type="button" disabled={busy || hasDraft}
+            title={hasDraft ? '请先清空或发送当前输入框中的草稿' : '将这条追加移入输入框'}
+            onClick={() => recoverRollback(reply.id, rev)}>移入草稿</button>
+          <button type="button" disabled={busy}
+            onClick={() => dismissRollback(reply.id, rev.id)}>移除</button>
+        </div>
+      </div>)}
+    </div>}
   </article>;
 });
 
@@ -350,7 +376,12 @@ function InlineAction({ action, count, cancel, run }: {
 
 const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 64;
 
-export function Transcript({ thread, run, quote, detach, annotate }: { annotate: Annotate; detach: Detach; thread: Thread; run: Run; quote: (part: Material) => void }) {
+export function Transcript({ thread, run, quote, detach, annotate, hasDraft, recoverRollback, dismissRollback }: {
+  annotate: Annotate; detach: Detach; thread: Thread; run: Run; quote: (part: Material) => void;
+  hasDraft: boolean;
+  recoverRollback: (replyId: string, rev: Revision) => void;
+  dismissRollback: (replyId: string, revId: string) => void;
+}) {
   const [selected, selection] = useState<Material>();
   useEffect(() => {
     const clear = () => { if (document.getSelection()?.isCollapsed) selection(undefined); };
@@ -413,7 +444,8 @@ export function Transcript({ thread, run, quote, detach, annotate }: { annotate:
             <InlineAction action={pending} run={run} cancel={() => setPending(undefined)}
               count={(messages.length - i - 2) / 2}/>;
           return <Exchange annotate={annotate} detach={detach} key={user.id} user={user} reply={messages[i + 1]!}
-            busy={busy || !!pending} request={request} locate={locate}
+            busy={busy || !!pending} hasDraft={hasDraft} request={request} locate={locate}
+            recoverRollback={recoverRollback} dismissRollback={dismissRollback}
             editor={pending?.type === 'edit' ? form : null}
             confirm={pending?.type !== 'edit' ? form : null}/>;
         })}
@@ -432,17 +464,18 @@ export function Transcript({ thread, run, quote, detach, annotate }: { annotate:
   </div>;
 }
 
-export function QueueCard({ item, hasDraft, withdraw, discard }: {
+export function QueueCard({ item, hasDraft, toggleThinking, withdraw, discard }: {
   item: QueuedItem;
   hasDraft: boolean;
+  toggleThinking: () => void;
   withdraw: () => void;
   discard: () => void;
 }) {
-  const { draft, state, reason } = item;
+  const { draft, web, state, reason } = item;
   const partsCount = draft.parts.length;
   const mentions = draft.mentions?.map((m) => '@' + m.choice.title) ?? [];
   const meta = [
-    draft.thinking && '深度思考',
+    web && '联网',
     partsCount > 0 && `${partsCount} 份资料`,
     ...mentions,
   ].filter(Boolean).join(' · ');
@@ -456,6 +489,12 @@ export function QueueCard({ item, hasDraft, withdraw, discard }: {
       <p className="queue-preview" title={draft.text}>{draft.text}</p>
     </div>
     <div className="queue-actions">
+      <button type="button" className="web-option think-option queue-think"
+        aria-pressed={!!draft.thinking}
+        title="仅用于这条排队消息，不影响当前任务"
+        onClick={toggleThinking}>
+        <Lightbulb/>深度思考
+      </button>
       {state === 'queued' ? (
         <button type="button" onClick={withdraw}>撤回到草稿</button>
       ) : <>
@@ -468,13 +507,13 @@ export function QueueCard({ item, hasDraft, withdraw, discard }: {
   </div>;
 }
 
-export function Composer({ shared, options, draft, change, submit, stop, generating, ready, input, empty, web, toggleWeb,
+export function Composer({ shared, options, draft, change, submit, stop, generating, runningThinking, ready, input, empty, web, toggleWeb,
   add, remove, select, think, last, hasQueued, enqueue, submitError, submitting }: {
   shared: number; options: (values: Pick<Draft, 'once' | 'skipFiles'>) => void;
   web: boolean; toggleWeb: () => void;
   draft: Draft; change: (text: string, mentions: DraftMention[]) => void;
   submit: () => void; stop: () => void;
-  generating: boolean; ready: boolean; empty: boolean;
+  generating: boolean; runningThinking?: boolean | undefined; ready: boolean; empty: boolean;
   input: React.RefObject<HTMLDivElement | null>;
   select: SelectParts; add: (files: File[]) => void; remove: (key: string) => void;
   think: () => void; last: string; hasQueued: boolean; enqueue: () => void;
@@ -491,6 +530,12 @@ export function Composer({ shared, options, draft, change, submit, stop, generat
   const showStop = generating && !editing;
   const sendDisabled = showStop ? !ready : (invalid || !!submitting);
   const alertText = linked && files ? '请移除文件或联网提及，再发送。' : submitError;
+  const thinkPressed = generating ? !!runningThinking : !!thinking;
+  const thinkTitle = generating
+    ? (runningThinking
+      ? '本轮已固定开启深度思考，追加将沿用当前设置；排队消息可在排队卡片单独设置'
+      : '本轮已固定关闭深度思考，追加将沿用当前设置；排队消息可在排队卡片单独设置')
+    : '本次发送使用深度思考，可能增加用量和等待时间';
   const [dragging, drag] = useState(false);
 
   return <div className="column write-area">
@@ -525,8 +570,8 @@ export function Composer({ shared, options, draft, change, submit, stop, generat
       <div className="tools">
         <button className="icon attach" disabled={!!submitting} title="添加文件或提及"
           onMouseDown={e => e.preventDefault()} onClick={() => open.current?.()}><Plus/></button>
-        <button className="web-option think-option" disabled={!!submitting} aria-pressed={!!thinking}
-          title="本次发送使用深度思考，可能增加用量和等待时间" onClick={think}><Lightbulb/>深度思考</button>
+        <button className="web-option think-option" disabled={generating || !!submitting} aria-pressed={thinkPressed}
+          title={thinkTitle} onClick={think}><Lightbulb/>深度思考</button>
         <button className="web-option" aria-pressed={web && !files} disabled={!!submitting || linked || files}
           title={files ? '带文件时关闭联网' : linked ? '已由联网提及启用，仅本次发送可搜索和阅读网页，可能额外计费' : '仅本次发送可搜索和阅读网页，可能额外计费'}
           onClick={toggleWeb}><Globe/>联网</button>

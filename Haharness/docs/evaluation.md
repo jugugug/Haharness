@@ -208,3 +208,15 @@ DeepSeek Flash、chat-4.2.0，授权 100 次，实际 84 次。仅临时库、�
 | `midrun-write-dedupe` | 关 | 2 | 运行中已完成记忆写入后追加新要求；新推理复用已提交结果且写入防重拦截重复保存，库中仅保留 1 条记录（`notesCount: 1, changes: 1`） |
 
 复现入口（需另获新一轮付费授权并先构建）：在工程目录运行 `node apps/chat/test/running-revisions-live.mjs --live --cap=50`，可追加单个场景名单独复测。小样本验证机制与真实模型协作行为，不能保证每次多步任务都不出现参数自纠重试。
+
+### 第二轮复审修复离线与桌面回归 · 2026-12-26
+
+针对复审登记的 [CHAT-009](../../agent/completed.md#chat-009-删除附件后旧稿仍重发文件内容) 至 [CHAT-016](../../agent/completed.md#chat-016-普通追加重复显示消息和内部执行信息)（基线 `23b33ca`），本轮全程离线验证（未消耗新的真实模型请求，全部使用内存或临时 SQLite、虚构资料、模拟模型与临时 Electron 用户目录），遵循先补失败复现测试、再修复并复验的流程：
+
+- **Harness 离线回归（`npm run check`：187/187 + 本地示例通过）**：在 [running-revisions.test.ts](../apps/chat/test/running-revisions.test.ts) 新增 5 组独立回归（修复前 5/5 稳定复现原问题，修复后 10/10 全部通过）：
+  - `CHAT-009`：删除运行中追加文件（`BLUE-490`）与首次发送文件（`INIT-DEL-771`）后，验证立即重新生成、重开重新生成、失败重试、`resume` 阻断及跨会话 `history.search` 均无标记泄漏，同时保留本地旧稿查看及未删除有效文件（`KEEP-VALID-229`）与独立引用（`QUOTE-KEEP-314`）。
+  - `CHAT-010`：覆盖追加与首发仅本轮文件（`ORANGE-CODE-665`、`MANGO-CODE-442`）停止后的自然续写与 `recall.search`/`recall.read` 读取，验证不重放仅本轮原件、派生轮次与重开后均保持 `localOnly=true`，跨会话 B 零命中且阳性对照普通会话正常命中。
+  - `CHAT-011`：覆盖自动附带（文本+图片）与 `attachment.read` 读取后传 `skipFiles: true`，验证旧文件、图片、附件工具及旧工具回执立即排除，新附资料正常送达，后续新轮次仍可使用有效资料且不复活已删/仅本轮文件。
+  - `CHAT-013`（Harness 回滚）：覆盖首字前追加、已提交追加、失败前追加回滚均返回准确 `outcome`（`runId`、`status`、`rolledBack`），保留原完整回答与后续历史并将新增追加脱权持久化到 `rolledBackRevisions`，重开不污染后续模型请求。
+  - `CHAT-014`：覆盖 `@深度研究 ` + 16,250 个 `r` 的原子拒绝（不中断原推理信号、总调用数 1、无修订写入与权限污染）、相邻可容纳输入成功带入研究工具、粘贴同名不获权，以及带活跃 Task 与既有工作步骤时降序探测临界长度的一致性检验（0 次 `CONTEXT_OVERFLOW`）。
+- **Electron 桌面回归（`npm run test:desktop` 通过，`Clipboard bridge OK. Native clipboard: true`）**：在 [agent-desktop.mjs](../apps/chat/test/agent-desktop.mjs) 新增 `checkSecondRoundDesktop`（并同步更新 [appearance.mjs](../apps/chat/test/appearance.mjs) 与 [desktop.mjs](../apps/chat/test/desktop.mjs)），保留全部 CHAT-005（`0.0 px` 零位移）、CHAT-007 与 CHAT-008 回归，覆盖 `CHAT-011` 取消复选框后的真实请求、`CHAT-012` 排队冻结手动联网与 `@深度研究`、`CHAT-013` 重新生成停止/429 失败/正常完成队列控制及 A/B/C 三路隔离回滚与重载恢复、`CHAT-015` 运行中深度思考固定禁用态与队列独立开关及重试继承、`CHAT-016` 无工具普通追加零冗余日志与「更多」诊断复制。人工核查 5 张新增截图（`build/chat013-rollback-light.png`、`build/chat015-queue-think-light.png`、`build/chat016-running-light.png`、`build/chat016-done-light.png`、`build/chat016-done-dark-narrow.png`）。150% 系统缩放与原生输入法仍待真机人工抽检。

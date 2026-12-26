@@ -1,8 +1,8 @@
-import { taskAccess } from './abilities.js';
+import { abilities, taskAccess } from './abilities.js';
 import { workspace } from './research.js';
 import { recallTools } from './recall-tools.js';
 import { memoryTools, noRetention, pageFields, unsafe } from './memory-tools.js';
-import { ModelError, lookupWeb, type ModelMessage } from '@haharness/model';
+import { ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
 import { rankRecords } from '@haharness/memory';
 import { createCatalog, createTaskManager, defineTool, normalizeTasks, ToolError, toolset, webTools, type ToolEvent } from '@haharness/ability';
 import type { History } from './history.js';
@@ -53,12 +53,14 @@ function pageUrl(text: string) {
 
 export function chatTools(db: History, thread: string, user: Message, answer: Message, network: boolean, writable: boolean, execution?: Execution,
   earlier: [Message, Message][] = [], files: import('@haharness/ability').Toolset = [], selected: readonly string[] = [],
-  unfinished: [Message, Message][] = []) {
+  unfinished: [Message, Message][] = [],
+  hasAvailableFiles: () => boolean = () => files.length > 0,
+  hadAttachedFiles?: () => boolean) {
   const question = user.content;
   let networkEnabled = network;
-  const hasTaskFiles = () => !!answer.reused?.length || !!user.materials?.some((m) => !m.message) ||
+  const hasTaskFiles = () => !!hadAttachedFiles?.() || !!answer.reused?.length || !!user.materials?.some((m) => !m.message) ||
     revisionsOf(answer).some((r) => r.materials?.some((m) => !m.message));
-  const access = taskAccess(selected, execution, () => hasTaskFiles() || (!online() && !!files.length), hasTaskFiles);
+  const access = taskAccess(selected, execution, () => hasTaskFiles() || (!online() && hasAvailableFiles()), hasTaskFiles);
   const { grants } = access;
   const research = workspace(answer, grants);
   const online = () => networkEnabled || grants.permits('web.search') || grants.permits('web.read');
@@ -95,16 +97,26 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
       summary: '找到 ' + items.length + ' 条历史记录' + (offset ? ' · 从第 ' + (offset + 1) + ' 条起' : ''), sources: items.map(source),
     };
   }
+  let previewRevisionBump = 0;
   const task = createTaskManager({
     initial: normalizeTasks(answer.run?.tasks, answer.run?.plans, answer.run?.planRevision ?? 0),
-    revision: () => answer.revisions?.length ?? answer.additions?.length ?? 0,
+    revision: () => (answer.revisions?.length ?? answer.additions?.length ?? 0) + previewRevisionBump,
     onChange(snapshots) {
       if (answer.run) answer.run.tasks = [...snapshots];
     },
   });
+  function previewMinimalTask() {
+    previewRevisionBump = 1;
+    try { return task.context(true); }
+    finally { previewRevisionBump = 0; }
+  }
   const taskCalls = new Set<string>();
   const superseded = new Set<string>();
-  const unified = recallTools(thread, earlier, memory.current, history, () => db.notebook.excluded(), issue, refs, unfinished);
+  const attachmentCalls = new Set<string>();
+  const excludedAttachments = new Set<string>();
+  const unified = recallTools(thread, earlier, memory.current, history, () => db.notebook.excluded(), issue, refs, unfinished, () => {
+    answer.localOnly = true;
+  });
   const local = toolset(memory.tools, unified.tools, files, task.tool,
     defineTool({
       id: 'history.search', title: '搜索历史对话', description: '按关键词查询其他会话的问答，可限定日期和分页。',
@@ -194,10 +206,11 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     if (kind === 'search') allowPage(url);
     return pageRefs.get(url);
   });
-  const catalog = createCatalog(toolset(local, web, research.tools, access.request), (tool, args) => {
+  const allTools = toolset(local, web, research.tools, access.request);
+  const catalog = createCatalog(allTools, (tool, args) => {
     if (tool.id === access.request.id) return access.policy(args);
     if (tool.id.startsWith('research.')) return grants.permits(tool.id);
-    if (tool.id.startsWith('attachment.')) return !online();
+    if (tool.id.startsWith('attachment.')) return !online() && hasAvailableFiles();
     if (tool.id === 'recall.overview') return db.notebook.read().history;
     if (tool.id.startsWith('recall.')) return !!earlier.length || !!unfinished.length || db.notebook.read().history || db.notebook.read().enabled;
     if (tool.id === task.tool.id) return true;
@@ -220,6 +233,35 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     },
   });
 
+  // 严格按候选修订生效后的状态预览下次请求的真实工具目录，供容量预检使用，不修改实际授权状态。
+  function previewTools(extraIds: readonly string[], extraWeb: boolean, skipFiles?: boolean, newLocalFiles = false, extraPrivate = false): ToolDescription[] {
+    const extraAbilities = extraIds.map((id) => abilities.resolve(id)).filter((a) => !!a?.mentionable);
+    const simPermits = (toolId: string) => grants.permits(toolId) || extraAbilities.some((a) => a!.tools?.includes(toolId));
+    const simOnline = networkEnabled || extraWeb || simPermits('web.search') || simPermits('web.read');
+    const simHasFiles = hasTaskFiles() || newLocalFiles;
+    const simHasAvailable = skipFiles === true ? false : skipFiles === false ? files.length > 0 : hasAvailableFiles();
+    const simBlockNet = simHasFiles || (!simOnline && simHasAvailable);
+    const simAskable = access.previewAskable(extraIds, simBlockNet);
+    const state = db.notebook.read();
+    const simPrivate = !!answer.privateTurn || !!answer.additions?.some(noRetention) || extraPrivate;
+    const visible = (tool: (typeof allTools)[number]) => {
+      if (tool.available === false) return false;
+      if (tool.id === access.request.id) return simAskable.length > 0;
+      if (tool.id.startsWith('research.')) return simPermits(tool.id);
+      if (tool.id.startsWith('attachment.')) return !simOnline && simHasAvailable;
+      if (tool.id === 'recall.overview') return state.history;
+      if (tool.id.startsWith('recall.')) return !!earlier.length || !!unfinished.length || state.history || state.enabled;
+      if (tool.id === task.tool.id) return true;
+      if (tool.effects.writes && (!writable || simHasFiles || simPrivate)) return false;
+      if ((tool.id === 'memory.save' || tool.id === 'memory.update') && !memory.canSave()) return false;
+      if (tool.id.startsWith('memory.')) return state.enabled;
+      if (tool.id.startsWith('history.')) return state.history;
+      if (!networkEnabled && !extraWeb && !simPermits(tool.id)) return false;
+      return tool.id === 'web.read' || tool.id === 'web.search';
+    };
+    return allTools.filter(visible).map(({ id, description, parameters }) => ({ id, description, parameters }));
+  }
+
   function snapshot() {
     try { return memory.current(); }
     catch { throw new ModelError('记忆设置或内容已变化，请重新发送。'); }
@@ -229,6 +271,7 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     snapshot();
     if (phase === 'started') research.started(id);
     if (id === task.tool.id) taskCalls.add(callId);
+    if (id.startsWith('attachment.')) attachmentCalls.add(callId);
     const log = answer.actions ??= [];
     if (phase === 'requested') {
       pending.set(callId, { index: log.length, start: performance.now() });
@@ -285,12 +328,12 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
   }
   // 只替换过期或过长的返回内容，保留每个调用 ID 和工具结果的对应关系。
   // maxBytes 由宿主按剩余上下文预算传入，确保当前任务清单、固定决定与用户输入不被工具历史挤掉。
-  function projectSteps(steps: readonly ModelMessage[], maxBytes?: number) {
+  function projectSteps(steps: readonly ModelMessage[], maxBytes?: number, dryRun = false, previewResearch?: boolean, previewExcludeAttachments?: boolean, previewRevise = false) {
     const stubOverhead = 192;
     const minMessageBytes = (step: ModelMessage) =>
       (step.role === 'tool' ? stubOverhead : Buffer.byteLength(JSON.stringify(step))) + 8;
     let first = 0;
-    if (research.active()) {
+    if (previewResearch ?? research.active()) {
       const cap = maxBytes !== undefined ? Math.min(20_000, maxBytes) : 20_000;
       let bytes = 0;
       for (let i = steps.length - 1; i >= 0; i--) {
@@ -314,7 +357,7 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     const fixedBytes = projected.reduce((n, s) => n + (s.role === 'tool' ? 8 : Buffer.byteLength(JSON.stringify(s)) + 8), 0);
     let remaining = maxBytes !== undefined ? Math.min(14_000, Math.max(0, maxBytes - fixedBytes)) : 14_000;
     let earlierTools = projected.filter((s) => s.role === 'tool').length;
-    answer.compressed = steps.slice(0, first).filter(s => s.role === 'tool').length;
+    let compressedCount = steps.slice(0, first).filter(s => s.role === 'tool').length;
     let stale = false;
     const names = new Map<string, string>();
     for (const step of steps) if ('toolCalls' in step) {
@@ -328,7 +371,14 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
       const reserve = earlierTools * stubOverhead;
       const available = Math.max(0, remaining - reserve);
       const name = names.get(step.callId)!;
-      if (superseded.has(step.callId)) {
+      if (excludedAttachments.has(step.callId) || (previewExcludeAttachments && attachmentCalls.has(step.callId))) {
+        const next = { ...step, content: JSON.stringify({ status: 'omitted', reason: '用户已取消本轮使用会话资料，旧资料结果已移除' }) };
+        projected[i] = next;
+        remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
+        compressedCount++;
+        continue;
+      }
+      if (superseded.has(step.callId) || (previewRevise && taskCalls.has(step.callId))) {
         const next = { ...step, content: JSON.stringify({status:'superseded', message:'要求已变化，旧清单回执已过期，请以最新清单状态为准'}) };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
@@ -340,7 +390,7 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
           const next = { ...step, content: JSON.stringify({ status: 'omitted', reason: '较早的清单快照已折叠，请以当前任务清单为准' }) };
           projected[i] = next;
           remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
-          answer.compressed++;
+          compressedCount++;
           continue;
         }
         seenLatestTask = true;
@@ -354,15 +404,16 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
         const next = { ...step, content };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
-        answer.compressed++;
+        compressedCount++;
       } else if (outdated || size > available) {
-        answer.compressed++;
+        compressedCount++;
         const next = { ...step, content: JSON.stringify({ status: 'omitted',
           reason: outdated ? '记忆已变化，旧结果已移除' : '旧结果超出预算，必要时按页读取' }) };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
       } else remaining = Math.max(0, remaining - size);
     }
+    if (!dryRun) answer.compressed = compressedCount;
     return projected;
   }
   function restore(evidence: Evidence[]) {
@@ -374,8 +425,11 @@ export function chatTools(db: History, thread: string, user: Message, answer: Me
     taskCalls.clear();
     delete answer.cursor;
   }
+  function excludeSessionFiles() {
+    for (const id of attachmentCalls) excludedAttachments.add(id);
+  }
   function enableNetwork() {
     networkEnabled = true;
   }
-  return { access, research, task, online, hasTaskFiles, enableNetwork, allowUrls, revise, restore, catalog, report, snapshot, projectSteps };
+  return { access, research, task, online, hasTaskFiles, enableNetwork, excludeSessionFiles, allowUrls, previewTools, previewMinimalTask, revise, restore, catalog, report, snapshot, projectSteps };
 }

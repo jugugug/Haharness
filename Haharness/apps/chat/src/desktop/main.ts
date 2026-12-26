@@ -103,6 +103,12 @@ function openWindow() {
         type: 'reuse', index: Number(c.index), enabled: Boolean(c.enabled), revision: threadId(c.revision),
       });
     }
+    if (c.type === 'clearRollback') {
+      return chats.annotate(threadId(id), threadId(source), {
+        type: 'clearRollback',
+        ...(c.revision !== undefined && { revision: threadId(c.revision) }),
+      });
+    }
     return chats.annotate(threadId(id), threadId(source), change as Annotation);
   });
   handle('chat:detach', (id, source, index, revision) =>
@@ -150,7 +156,7 @@ function openWindow() {
         ...(materials.length && { materials }),
         ...(mentions && { mentions }),
         ...(rec.web === true && { web: true }),
-        ...(rec.skipFiles === true && { skipFiles: true }),
+        ...(typeof rec.skipFiles === 'boolean' && { skipFiles: rec.skipFiles }),
       });
     }
     throw new Error('无效操作');

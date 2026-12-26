@@ -465,3 +465,456 @@ export async function checkDiagnostics(page, app, profile) {
     await app.evaluate(() => globalThis.restoreDiagClip());
   }
 }
+
+// 第二轮修复（CHAT-011、CHAT-012、CHAT-013、CHAT-015、CHAT-016）的真实 Electron 交互回归。
+export async function checkSecondRoundDesktop(page, app) {
+  const input = page.getByLabel('消息', { exact: true });
+  const webBtn = page.locator('.composer').getByRole('button', { name: '联网', exact: true });
+  const thinkBtn = page.locator('.composer').getByRole('button', { name: '深度思考', exact: true });
+
+  await app.evaluate(() => {
+    globalThis.r2Requests = [];
+    globalThis.r2Hold = false;
+    globalThis.r2HoldBeforeFirst = false;
+    globalThis.r2FailNext = false;
+    globalThis.r2StreamText = '流式初稿片段。';
+    globalThis.r2Finish = null;
+    globalThis.r2ReleaseFirst = null;
+    globalThis.fetch = async (_, { body, signal }) => {
+      const parsed = JSON.parse(body);
+      const { messages, tools, thinking } = parsed;
+      const toolNames = (tools || []).map((t) => t.function?.name || t.type);
+      const userText = messages.filter((m) => m.role === 'user').map((m) =>
+        typeof m.content === 'string' ? m.content : JSON.stringify(m.content)).join('\n');
+      globalThis.r2Requests.push({
+        userText,
+        toolNames,
+        thinking: thinking?.type ?? 'disabled',
+        allText: JSON.stringify(messages),
+      });
+      if (globalThis.r2FailNext) {
+        globalThis.r2FailNext = false;
+        return new Response('', { status: 429 });
+      }
+      if (!globalThis.r2Hold && !globalThis.r2HoldBeforeFirst) {
+        const chunks = [];
+        if (thinking?.type === 'enabled') {
+          chunks.push('data: ' + JSON.stringify({ model: 'mock', choices: [{ delta: { reasoning_content: 'r2-thought' }, finish_reason: null }] }) + '\n\n');
+        }
+        chunks.push('data: ' + JSON.stringify({ model: 'mock', choices: [{ delta: { content: globalThis.r2StreamText }, finish_reason: 'stop' }] }) + '\n\n');
+        chunks.push('data: [DONE]\n\n');
+        return new Response(chunks.join(''));
+      }
+      return new Response(new ReadableStream({
+        async start(controller) {
+          const enc = new TextEncoder();
+          const send = (delta, finish_reason = null) => {
+            controller.enqueue(enc.encode('data: ' + JSON.stringify({ model: 'mock', choices: [{ delta, finish_reason }] }) + '\n\n'));
+          };
+          signal.addEventListener('abort', () => {
+            try { controller.error(new Error('aborted')); } catch {}
+          });
+          if (globalThis.r2HoldBeforeFirst) {
+            await new Promise((resolve) => { globalThis.r2ReleaseFirst = resolve; });
+            if (signal.aborted) return;
+          }
+          if (thinking?.type === 'enabled') send({ reasoning_content: 'r2-thought' });
+          send({ content: globalThis.r2StreamText });
+          await new Promise((resolve) => { globalThis.r2Finish = resolve; });
+          if (signal.aborted) return;
+          send({ content: '\n\n收尾完成。' }, 'stop');
+          controller.enqueue(enc.encode('data: [DONE]\n\n'));
+          controller.close();
+        },
+      }));
+    };
+  });
+
+  // === 1. CHAT-011 (桌面复选框取消「可用会话资料」-> 下一次真实请求不含旧文件与附件工具) ===
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'fixture-r2.txt', mimeType: 'text/plain', buffer: Buffer.from('FIXTUREFILE-DESKTOP-11'),
+  });
+  await page.getByText(/将发送/).waitFor();
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '首轮完成。'; });
+  await input.fill('保存可复用文件');
+  await input.press('Enter');
+  await page.getByTitle('复制回复').waitFor();
+
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '正在分析旧文件。'; });
+  await input.fill('继续纯文字追问');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('正在分析旧文件。').waitFor();
+  const reqBeforeSkip = await app.evaluate(() => globalThis.r2Requests.at(-1));
+  assert.match(reqBeforeSkip.userText, /FIXTUREFILE-DESKTOP-11/);
+  assert.ok(reqBeforeSkip.toolNames.includes('attachment_list'));
+
+  // 取消勾选「可用会话资料」，输入文字追加
+  const reuseCheckbox = page.locator('.file-policy input[type=checkbox]');
+  assert.ok(await reuseCheckbox.isChecked());
+  await reuseCheckbox.uncheck();
+  assert.ok(!await reuseCheckbox.isChecked());
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '已按纯文字重新回答。'; });
+  await input.fill('不看旧文件直接答');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('已按纯文字重新回答。').waitFor();
+  const reqAfterSkip = await app.evaluate(() => globalThis.r2Requests.at(-1));
+  assert.doesNotMatch(reqAfterSkip.userText, /FIXTUREFILE-DESKTOP-11/, 'CHAT-011: 取消可用会话资料后下一请求不得含旧文件原文');
+  assert.ok(!reqAfterSkip.toolNames.includes('attachment_list'), 'CHAT-011: 不得继续提供 attachment_list');
+  assert.ok(!reqAfterSkip.toolNames.includes('attachment_read'), 'CHAT-011: 不得继续提供 attachment_read');
+
+  // === 2. CHAT-012 (排队冻结手动「联网」开关与排除旧文件，互不污染草稿与切换会话) ===
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '带旧文件生成中。'; });
+  await input.fill('开启第三轮任务');
+  await input.press('Enter');
+  await page.locator('article').nth(2).getByText('带旧文件生成中。').waitFor();
+
+  // 手动打开「联网」并排队
+  await webBtn.click();
+  assert.equal(await webBtn.getAttribute('aria-pressed'), 'true');
+  assert.ok(!await reuseCheckbox.isChecked());
+  assert.ok(await reuseCheckbox.isDisabled());
+  await input.fill('排队手动联网查询');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').getByText('排队手动联网查询').waitFor();
+  await page.locator('.queue-card .queue-meta').getByText(/联网/).waitFor();
+  // 排队后修改主框开关、写草稿并切换会话再切回，不得污染队列或草稿
+  assert.equal(await webBtn.getAttribute('aria-pressed'), 'false');
+  await input.fill('独立主草稿C12');
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await page.getByTitle('保存可复用文件').click();
+  await page.locator('.queue-card').getByText('排队手动联网查询').waitFor();
+  assert.equal(await input.textContent(), '独立主草稿C12');
+
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '联网排队已执行。'; globalThis.r2Finish?.(); });
+  await page.locator('article').nth(3).getByText('联网排队已执行。').waitFor();
+  const queuedWebReqs = await app.evaluate(() => globalThis.r2Requests.filter((r) => r.userText.includes('排队手动联网查询')));
+  assert.equal(queuedWebReqs.length, 1, 'CHAT-012: 排队手动联网项应恰好自动发一次');
+  assert.ok(queuedWebReqs[0].toolNames.includes('web_search'), 'CHAT-012: 自动发送请求应包含 web_search 工具');
+  assert.doesNotMatch(queuedWebReqs[0].userText, /FIXTUREFILE-DESKTOP-11/, 'CHAT-012: 联网排队项不得误带旧文件原文');
+  assert.equal(await input.textContent(), '独立主草稿C12');
+  await input.fill('');
+
+  // 对照：关闭联网排队不擅自联网；撤回恢复手动联网状态且不再自动发送
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '第四轮生成中。'; });
+  await input.fill('开启第四轮');
+  await input.press('Enter');
+  await page.locator('article').nth(4).getByText('第四轮生成中。').waitFor();
+  await webBtn.click();
+  await input.fill('待撤回的联网消息');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').getByRole('button', { name: '撤回到草稿', exact: true }).click();
+  assert.equal(await input.textContent(), '待撤回的联网消息');
+  assert.equal(await webBtn.getAttribute('aria-pressed'), 'true');
+  await webBtn.click();
+  await input.fill('离线排队对照');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '离线排队完成。'; globalThis.r2Finish?.(); });
+  await page.locator('article').nth(5).getByText('离线排队完成。').waitFor();
+  const offlineQueued = await app.evaluate(() => globalThis.r2Requests.find((r) => r.userText.includes('离线排队对照')));
+  assert.ok(offlineQueued && !offlineQueued.toolNames.includes('web_search'), '关闭联网排队不得擅自联网');
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.filter((r) => r.userText.includes('待撤回的联网消息')).length), 0);
+
+  // 另测排队明确选择 @深度研究：不改变正在执行的任务，完成后自动发出的请求有联网工具且无旧文件
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '带旧文件生成中-研究排队对照。'; });
+  await input.fill('第五轮测试研究排队');
+  await input.press('Enter');
+  await page.locator('article').nth(6).getByText('带旧文件生成中-研究排队对照。').waitFor();
+  await input.fill('用');
+  await page.keyboard.insertText('@深度');
+  await page.getByRole('option', { name: /深度研究/ }).waitFor();
+  await input.press('Enter');
+  await input.locator('.mention').waitFor();
+  await page.keyboard.insertText('排队研究对照');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card .queue-meta').getByText(/深度研究/).waitFor();
+  // 追加一条给当前正在运行的任务，确认正在执行的任务并未获得 web_search
+  await app.evaluate(() => { globalThis.r2StreamText = '第五轮追加仍离线。'; });
+  await input.fill('继续仅本地分析');
+  await input.press('Enter');
+  await page.locator('article').nth(6).getByText('第五轮追加仍离线。').waitFor();
+  assert.ok(!await app.evaluate(() => globalThis.r2Requests.at(-1).toolNames.includes('web_search')),
+    'CHAT-012: 排队 @深度研究不得改变正在执行的任务权限');
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '排队研究已自动执行。'; globalThis.r2Finish?.(); });
+  await page.locator('article').nth(7).getByText('排队研究已自动执行。').waitFor();
+  const researchQueued = await app.evaluate(() => globalThis.r2Requests.find((r) => r.userText.includes('排队研究对照')));
+  assert.ok(researchQueued && researchQueued.toolNames.includes('web_search'), '排队 @深度研究应拥有联网能力');
+  assert.doesNotMatch(researchQueued.userText, /FIXTUREFILE-DESKTOP-11/, '排队 @深度研究不得误带旧文件原文');
+
+  // === 3. CHAT-013 (Repro A 停止/失败/正常完成 + Repro B & A+B+C 联合回滚 + 切会话 + 重开) ===
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '原始完整回答-R1'; });
+  await input.fill('回滚测试轮一');
+  await input.press('Enter');
+  await page.locator('article').nth(0).getByText('原始完整回答-R1').waitFor();
+  await app.evaluate(() => { globalThis.r2StreamText = '后续完整回答-R2'; });
+  await input.fill('回滚测试轮二');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('后续完整回答-R2').waitFor();
+
+  // Repro A1: 重新生成中排队 A -> 停止 -> 回滚旧回答且 A 发射 0 次并保留在 QueueCard
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '重新生成中-A1'; });
+  await page.locator('article').nth(1).getByTitle('重新生成').click();
+  await page.locator('article').nth(1).getByText('重新生成中-A1').waitFor();
+  await input.fill('QUEUE-A-STOP-013');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').getByText('QUEUE-A-STOP-013').waitFor();
+  await page.getByTitle('停止生成').click();
+  await page.locator('article').nth(1).getByText('后续完整回答-R2').waitFor();
+  await page.locator('.queue-card.held').getByText('QUEUE-A-STOP-013').waitFor();
+  await page.waitForTimeout(120);
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.filter((r) => r.userText.includes('QUEUE-A-STOP-013')).length), 0,
+    'CHAT-013A: 重新生成停止回滚时绝对不能自动发送排队 A');
+  await page.locator('.queue-card').getByRole('button', { name: '移除', exact: true }).click();
+
+  // Repro A2: 重新生成中排队 A -> 模型失败(429) -> 回滚旧回答且 A 发射 0 次并保留在 QueueCard
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2HoldBeforeFirst = true; globalThis.r2Hold = false; });
+  await page.locator('article').nth(1).getByTitle('重新生成').click();
+  await page.getByTitle('停止生成').waitFor();
+  await input.fill('QUEUE-A-ERR-013');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').getByText('QUEUE-A-ERR-013').waitFor();
+  // 触发失败：先追加一条触发下次 429 报错
+  await app.evaluate(() => { globalThis.r2HoldBeforeFirst = false; globalThis.r2FailNext = true; });
+  await input.fill('触发429失败');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByText('后续完整回答-R2').waitFor();
+  await page.locator('.queue-card.held').getByText('QUEUE-A-ERR-013').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.filter((r) => r.userText.includes('QUEUE-A-ERR-013')).length), 0,
+    'CHAT-013A: 重新生成失败回滚时绝对不能自动发送排队 A');
+  await page.locator('.queue-card').getByRole('button', { name: '移除', exact: true }).click();
+
+  // Repro A3: 重新生成中排队 A -> 正常完成 -> 恰好自动发送 1 次
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '重新生成成功-R2新'; });
+  await page.locator('article').nth(1).getByTitle('重新生成').click();
+  await page.locator('article').nth(1).getByText('重新生成成功-R2新').waitFor();
+  await input.fill('QUEUE-A-OK-013');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '自动发出第三轮-R3'; globalThis.r2Finish?.(); });
+  await page.locator('article').nth(2).getByText('自动发出第三轮-R3').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.filter((r) => r.userText.includes('QUEUE-A-OK-013')).length), 1,
+    'CHAT-013A: 重新生成正常完成应恰好自动发送排队 A 一次');
+
+  // Repro B + 联合 A/B/C + 切会话 + 回滚保留后续历史 + 重载持久不误发
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '重生成第一轮初稿'; });
+  await page.locator('article').nth(0).getByTitle('重新生成').click();
+  await page.locator('article').nth(0).getByRole('button', { name: '重新生成', exact: true }).click();
+  await page.locator('article').nth(0).getByText('重生成第一轮初稿').waitFor();
+  // 排队 A（带联网）
+  await webBtn.click();
+  await input.fill('联合排队A-013');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').getByText('联合排队A-013').waitFor();
+  // 直接追加 B，等气泡与模型收到 B
+  await app.evaluate(() => { globalThis.r2StreamText = '收到联合追加B后的流式回复'; });
+  await input.fill('联合追加B-013');
+  await input.press('Enter');
+  await page.locator('.revision-user .question').getByText('联合追加B-013').waitFor();
+  await page.locator('article').nth(0).getByText('收到联合追加B后的流式回复').waitFor();
+  assert.ok(await app.evaluate(() => globalThis.r2Requests.some((r) => r.userText.includes('联合追加B-013'))));
+  // 写草稿 C，切换会话再切回
+  await input.fill('联合草稿C-013');
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await page.getByTitle('回滚测试轮一').click();
+  await page.locator('.queue-card').getByText('联合排队A-013').waitFor();
+  assert.equal(await input.textContent(), '联合草稿C-013');
+  // 停止：清主草稿前先验证通过 IPC 停止（模拟停止回滚）
+  const activeTid = await page.evaluate(async () => (await window.chat.list()).find((t) => t.title === '回滚测试轮一').id);
+  await page.evaluate((tid) => window.chat.stop(tid), activeTid);
+  await page.locator('article').nth(0).getByText('原始完整回答-R1').waitFor();
+  // 保留原回答及后续两轮，A 保留且未发送，B 在界面与 list() 可找回且标明已提交，C 完好无损
+  assert.equal(await page.locator('article').count(), 3, '回滚应保留后续历史轮次');
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.filter((r) => r.userText.includes('联合排队A-013')).length), 0);
+  await page.locator('.queue-card.held').getByText('联合排队A-013').waitFor();
+  await page.locator('.rollback-recovered').getByText('联合追加B-013').waitFor();
+  await page.locator('.rollback-recovered').getByText(/已提交/).waitFor();
+  assert.equal(await input.textContent(), '联合草稿C-013');
+  assert.ok(await page.locator('.rollback-recovered').getByRole('button', { name: '移入草稿', exact: true }).first().isDisabled(),
+    '输入框已有草稿 C 时禁止覆盖草稿');
+  const persistedB = await page.evaluate(async () => {
+    const t = (await window.chat.list()).find((x) => x.title === '回滚测试轮一');
+    return t?.messages[1]?.rolledBackRevisions?.find((r) => r.text === '联合追加B-013');
+  });
+  assert.ok(persistedB && persistedB.submitted === true, 'CHAT-013B: window.chat.list() 必须持久保留追加 B 及其已提交状态');
+
+  // 重载页面验证：B 仍持久可见且不误发，A 不自动发，C 保持文字草稿
+  await app.evaluate(() => { globalThis.r2Requests = []; });
+  await page.reload();
+  await page.locator('.prompt').waitFor();
+  await page.getByTitle('回滚测试轮一').click();
+  await page.locator('.rollback-recovered').getByText('联合追加B-013').waitFor();
+  await page.screenshot({ path: 'build/chat013-rollback-light.png', scale: 'css' });
+  assert.equal(await input.textContent(), '联合草稿C-013');
+  assert.equal(await page.locator('.queue-card').count(), 0);
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.length), 0);
+  // 清空草稿 C 后可将回滚追加 B 移入主草稿，且移除后不再重复显示
+  await input.fill('');
+  await page.locator('.rollback-recovered').getByRole('button', { name: '移入草稿', exact: true }).first().click();
+  assert.equal(await input.textContent(), '联合追加B-013');
+  await page.locator('.rollback-recovered').waitFor({ state: 'detached' });
+  await input.fill('');
+
+  // === 4. CHAT-015 (运行中深度思考开关固定并与实际请求一致，排队项可独立开关深度思考) ===
+  // 4a. 初始关闭深度思考
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'false');
+  assert.ok(!await thinkBtn.isDisabled());
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '普通模式初稿。'; });
+  await input.fill('测试初始关闭思考');
+  await input.press('Enter');
+  await page.getByText('普通模式初稿。').waitFor();
+  // 运行中主框「深度思考」必须禁用且反映本轮实际状态 false
+  assert.ok(await thinkBtn.isDisabled(), 'CHAT-015: 运行中主框深度思考开关必须禁用，不能假装可切换当前追加');
+  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'false');
+  // 排队项独立开启深度思考，不影响当前追加
+  await input.fill('排队开启深度思考');
+  await page.getByTitle('本轮成功后自动发送').click();
+  const qThink = page.locator('.queue-card').getByRole('button', { name: '深度思考', exact: true });
+  assert.equal(await qThink.getAttribute('aria-pressed'), 'false');
+  await qThink.click();
+  assert.equal(await qThink.getAttribute('aria-pressed'), 'true');
+  await page.screenshot({ path: 'build/chat015-queue-think-light.png', scale: 'css' });
+  // 当前任务追加仍为 disabled
+  await app.evaluate(() => { globalThis.r2StreamText = '关闭思考追加回复。'; });
+  await input.fill('在关闭思考任务中追加');
+  await input.press('Enter');
+  await page.getByText('关闭思考追加回复。').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.at(-1).thinking), 'disabled');
+  // 切换到新空闲会话时深度思考按钮应恢复可点击，切回仍禁用
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  assert.ok(!await thinkBtn.isDisabled());
+  await page.getByTitle('测试初始关闭思考').click();
+  assert.ok(await thinkBtn.isDisabled());
+  // 结束当前任务 -> 排队项以 thinking=enabled 发出
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '排队思考回复。'; globalThis.r2Finish?.(); });
+  await page.locator('article').nth(1).getByText('排队思考回复。').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.find((r) => r.userText.includes('排队开启深度思考')).thinking), 'enabled');
+
+  // 4b. 初始开启深度思考 -> 运行中禁用且 aria-pressed="true"，点击追加仍为 enabled，排队项默认关闭并以 disabled 发出
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await thinkBtn.click();
+  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'true');
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '思考模式初稿。'; });
+  await input.fill('测试初始开启思考');
+  await input.press('Enter');
+  await page.getByText('思考模式初稿。').waitFor();
+  assert.ok(await thinkBtn.isDisabled());
+  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'true');
+  await input.fill('排队关闭深度思考');
+  await page.getByTitle('本轮成功后自动发送').click();
+  assert.equal(await page.locator('.queue-card').getByRole('button', { name: '深度思考', exact: true }).getAttribute('aria-pressed'), 'false');
+  await app.evaluate(() => { globalThis.r2StreamText = '开启思考追加回复。'; });
+  await input.fill('在开启思考任务中追加');
+  await page.getByTitle('追加到当前任务 (Enter)').click();
+  await page.getByText('开启思考追加回复。').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.at(-1).thinking), 'enabled');
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '排队关闭思考回复。'; globalThis.r2Finish?.(); });
+  await page.locator('article').nth(1).getByText('排队关闭思考回复。').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.find((r) => r.userText.includes('排队关闭深度思考')).thinking), 'disabled');
+
+  // 结束后验证普通下一轮恢复默认关闭，以及撤回开启思考的排队项后恢复开关归属，再测思考确认与未确认反馈及重试继承
+  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'false');
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '验证撤回思考归属。'; });
+  await input.fill('测试撤回思考');
+  await input.press('Enter');
+  await page.locator('article').nth(2).getByText('验证撤回思考归属。').waitFor();
+  await input.fill('已开思考待撤回');
+  await page.getByTitle('本轮成功后自动发送').click();
+  await page.locator('.queue-card').getByRole('button', { name: '深度思考', exact: true }).click();
+  await page.getByTitle('停止生成').click();
+  await page.locator('article').nth(2).getByText('已停止生成').waitFor();
+  await page.locator('.queue-card').getByRole('button', { name: '移入草稿', exact: true }).click();
+  assert.equal(await input.textContent(), '已开思考待撤回');
+  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'true', 'CHAT-015: 撤回开启思考的排队项应恢复主框思考开关');
+  // 发送并模拟首次失败后重试，验证重试沿用原回答的思考设置
+  await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = false; globalThis.r2FailNext = true; });
+  await input.press('Enter');
+  await page.locator('article').nth(3).getByText(/HTTP 429/).waitFor();
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.at(-1).thinking), 'enabled');
+  await app.evaluate(() => { globalThis.r2StreamText = '重试继承思考回复。'; });
+  await page.locator('article').nth(3).getByRole('button', { name: '重试', exact: true }).click();
+  await page.locator('article').nth(3).getByText('重试继承思考回复。').waitFor();
+  await page.locator('article').nth(3).locator('.thinking').getByText('深度思考').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.r2Requests.at(-1).thinking), 'enabled', 'CHAT-015: 重试应沿用原回答的深度思考设置');
+
+  // === 5. CHAT-016 (无工具普通聊天追加不显示 0 次工具日志、不重复追加文案、明暗窄窗截图 + 诊断仍可用) ===
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await app.evaluate(() => { globalThis.r2HoldBeforeFirst = true; globalThis.r2Hold = true; globalThis.r2StreamText = '阳光洒在安静的小镇青石路上，风铃轻轻作响。'; });
+  await input.fill('写一个轻松的小故事');
+  await input.press('Enter');
+  await page.getByTitle('停止生成').waitFor();
+  // 首字前追加
+  await app.evaluate(() => { globalThis.r2HoldBeforeFirst = false; });
+  await input.fill('先定个清晨开场');
+  await input.press('Enter');
+  await page.getByText('阳光洒在安静的小镇青石路上，风铃轻轻作响。').waitFor();
+  assert.equal(await page.locator('.run-log').count(), 0, 'CHAT-016: 首字前无工具追加不得显示执行日志');
+
+  // 正文中追加「保留开头，改成悬疑风格」
+  await app.evaluate(() => { globalThis.r2StreamText = '阳光洒在安静的小镇青石路上，但所有门窗都在正午紧闭，钟楼指针停在了零点。'; });
+  await input.fill('保留开头，改成悬疑风格');
+  await input.press('Enter');
+  await page.getByText('所有门窗都在正午紧闭').waitFor();
+  const runningArt = await page.locator('article').innerText();
+  assert.equal(await page.locator('.run-log').count(), 0, 'CHAT-016: 生成中无工具追加不得出现 .run-log');
+  assert.doesNotMatch(runningArt, /工具调用|原始要求|已更新执行预算/, 'CHAT-016: 生成中不得显示零调用日志或内部预算文案');
+  assert.equal(runningArt.split('保留开头，改成悬疑风格').length - 1, 1, 'CHAT-016: 每条用户追加在生成中只显示一次');
+  assert.equal(await page.getByTitle('停止生成').count(), 1, '仅右下角一个停止入口');
+  await page.screenshot({ path: 'build/chat016-running-light.png', scale: 'css' });
+
+  // 再次追加长文本并完成
+  const longAppend = '请在结尾加一句悬念伏笔，交代那只一直在暗处观察的怀表来历，并保持简洁紧凑的节奏。';
+  await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '阳光洒在安静的小镇青石路上，但所有门窗都在正午紧闭。石阶尽头躺着一只逆行的怀表。'; });
+  await input.fill(longAppend);
+  await input.press('Enter');
+  await page.getByTitle('复制回复').waitFor();
+  const doneArt = await page.locator('article').innerText();
+  assert.equal(await page.locator('.run-log').count(), 0, 'CHAT-016: 完成后无工具追加仍不得出现 .run-log');
+  assert.doesNotMatch(doneArt, /工具调用|原始要求|已更新执行预算/);
+  assert.equal(doneArt.split('保留开头，改成悬疑风格').length - 1, 1);
+  assert.equal(doneArt.split(longAppend).length - 1, 1);
+  assert.ok(doneArt.indexOf('写一个轻松的小故事') < doneArt.indexOf('先定个清晨开场'));
+  assert.ok(doneArt.indexOf('先定个清晨开场') < doneArt.indexOf('风铃轻轻作响'));
+  assert.ok(doneArt.indexOf('风铃轻轻作响') < doneArt.indexOf('保留开头，改成悬疑风格'));
+  assert.ok(doneArt.indexOf('保留开头，改成悬疑风格') < doneArt.indexOf('逆行的怀表'));
+  await page.screenshot({ path: 'build/chat016-done-light.png', scale: 'css' });
+
+  // 深色 + 600x480 窄窗截图检查
+  await page.setViewportSize({ width: 600, height: 480 });
+  await page.getByTitle('深色外观').click();
+  await page.locator('html.dark').waitFor();
+  await page.screenshot({ path: 'build/chat016-done-dark-narrow.png', scale: 'css' });
+  await page.getByTitle('浅色外观').click();
+  await page.setViewportSize({ width: 1220, height: 810 });
+
+  // 重开后检查历史仍无零调用日志、不重复，且仍可通过「更多」复制诊断
+  await page.reload();
+  await page.locator('.prompt').waitFor();
+  await page.getByTitle('写一个轻松的小故事').click();
+  await page.getByText('逆行的怀表').waitFor();
+  assert.equal(await page.locator('.run-log').count(), 0);
+  const reloadedArt = await page.locator('article').innerText();
+  assert.equal(reloadedArt.split('保留开头，改成悬疑风格').length - 1, 1);
+  await app.evaluate(({ clipboard }) => {
+    const saved = clipboard.writeText;
+    clipboard.writeText = async (s) => { globalThis.r2Diag = s; };
+    globalThis.undoR2Diag = () => { clipboard.writeText = saved; };
+  });
+  try {
+    await page.locator('.reply-actions .more-actions').click();
+    await page.getByRole('menuitem', { name: '复制诊断信息' }).click();
+    await page.getByText('已复制诊断信息', { exact: true }).waitFor();
+    const diag = JSON.parse(await app.evaluate(() => globalThis.r2Diag));
+    assert.ok(diag.id && Array.isArray(diag.rounds) && diag.rounds.at(-1).applied >= 3);
+  } finally {
+    await app.evaluate(() => globalThis.undoR2Diag());
+  }
+}

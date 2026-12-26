@@ -5,13 +5,18 @@ import { categories, revisionsOf } from './protocol.js';
 import type { Background } from '../chat.js';
 import type { Message, NotebookState, Thread } from './protocol.js';
 
+export function hasLocalFileDerivation(q: Message, a: Message): boolean {
+  return !!a.localOnly || !!q.materials?.some((m) => !m.message) ||
+    revisionsOf(a).some((r) => !!r.materials?.some((m) => !m.message) || !!r.beforeDetached);
+}
+
 export function historyCandidates(threads: Thread[], excluded: Set<string>, useNotes: boolean) {
   const candidates = [];
   for (const thread of threads) {
     for (let i = 0; i < thread.messages.length; i += 2) {
       const q = thread.messages[i]!, a = thread.messages[i + 1]!;
       // 后续回答也可能复述文件内容，整段派生历史只留在本会话。
-      if (q.materials?.length || revisionsOf(a).some((r) => r.materials?.length) || a.detached || a.localOnly) continue;
+      if (q.materials?.length || revisionsOf(a).some((r) => r.materials?.length || r.beforeDetached) || a.detached || a.localOnly) continue;
       if (a.status !== 'complete' || a.privateTurn || a.memoryEvent || excluded.has(q.id)) continue;
       // 排除的首条问题可能也出现在自动标题中。
       const title = excluded.has(thread.messages[0]!.id) || thread.messages[1]?.privateTurn || thread.messages[1]?.memoryEvent ? '' : thread.title;

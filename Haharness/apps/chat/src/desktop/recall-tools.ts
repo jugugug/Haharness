@@ -2,10 +2,11 @@ import { rankRecords } from '@haharness/memory';
 import { defineTool, ToolError, toolset } from '@haharness/ability';
 import { categories, revisionsOf, type Message, type NotebookState } from './protocol.js';
 import { pageFields } from './memory-tools.js';
-import type { historyCandidates } from './recall.js';
+import { hasLocalFileDerivation, type historyCandidates } from './recall.js';
 
 type Entry = {
   kind: 'history' | 'note'; id: string; scope: string; title: string; text: string; updated: number;
+  localOnly?: boolean;
 };
 const effects = { writes: false, network: false, independent: true };
 
@@ -13,7 +14,7 @@ const effects = { writes: false, network: false, independent: true };
 export function recallTools(thread: string, earlier: [Message, Message][],
   snapshot: () => NotebookState, history: () => ReturnType<typeof historyCandidates>,
   excluded: () => Set<string>, issue: (key: string) => string, refs: Map<string, string>,
-  unfinished: [Message, Message][] = []) {
+  unfinished: [Message, Message][] = [], onLocalOnly?: () => void) {
   function rows(scope: string) {
     const state = snapshot();
     const entries: Entry[] = [];
@@ -28,15 +29,17 @@ export function recallTools(thread: string, earlier: [Message, Message][],
       for (const [q, a] of earlier) {
         if (blocked.has(q.id) || blocked.has(a.id) || a.privateTurn || a.memoryEvent || a.detached) continue;
         entries.push({ kind: 'history', scope: thread, id: q.id, title: '本会话', updated: q.updated,
-          text: '用户：' + q.content + '\n助手：' + a.content });
+          text: '用户：' + q.content + '\n助手：' + a.content,
+          ...(hasLocalFileDerivation(q, a) && { localOnly: true }) });
       }
       for (const [q, a] of unfinished) {
         if (blocked.has(q.id) || blocked.has(a.id) || a.privateTurn || a.memoryEvent || a.detached) continue;
         const revs = revisionsOf(a);
         const promptText = [q.content, ...revs.map((r) => r.text)].join('\n');
-        const replyText = a.content.trim() || [...revs].reverse().find((r) => r.before?.trim())?.before?.trim() || '';
+        const replyText = a.content.trim() || [...revs].reverse().find((r) => !r.beforeDetached && r.before?.trim())?.before?.trim() || '';
         entries.push({ kind: 'history', scope: thread, id: q.id, title: '本会话（未完成）', updated: a.updated,
-          text: '用户：' + promptText + (replyText ? '\n助手（未完成）：' + replyText : '') });
+          text: '用户：' + promptText + (replyText ? '\n助手（未完成）：' + replyText : ''),
+          ...(hasLocalFileDerivation(q, a) && { localOnly: true }) });
       }
     }
     if ((scope === 'history' || scope === 'all') && state.history)
@@ -56,6 +59,7 @@ export function recallTools(thread: string, earlier: [Message, Message][],
       if (item.kind === 'web') continue;
       const row = current.get((item.kind === 'note' ? 'note:' : 'turn:') + item.id);
       if (!row || row.updated !== item.updated) throw new ToolError('原来源已变化，请重新检索');
+      if (row.localOnly) onLocalOnly?.();
       const ref = issue(key(row));
       issued.set(ref, { scope: area(row), updated: row.updated, text: row.text });
       excerpts.push({ ref, excerpt: row.text.slice(0, 120) });
@@ -73,6 +77,7 @@ export function recallTools(thread: string, earlier: [Message, Message][],
       execute({ query = '', scope = 'all', offset = 0, limit = 5 }) {
         const hits = rankRecords(rows(scope), { text: query, limit: 1000 });
         const page = hits.slice(offset, offset + limit).map((hit) => hit.record);
+        if (page.some((e) => e.localOnly)) onLocalOnly?.();
         const items = page.map((e) => {
           const ref = issue(key(e));
           issued.set(ref, { scope: area(e), updated: e.updated, text: e.text });
@@ -92,6 +97,7 @@ export function recallTools(thread: string, earlier: [Message, Message][],
         const saved = issued.get(ref);
         const row = saved && rows(saved.scope).find((e) => refs.get(key(e)) === ref && e.updated === saved.updated && e.text === saved.text);
         if (!row) throw new ToolError('来源已变化或不可用，请重新检索');
+        if (row.localOnly) onLocalOnly?.();
         const end = offset + limit;
         const nextOffset = end < row.text.length ? end : null;
         return { data: { ref, scope: area(row), content: row.text.slice(offset, end), nextOffset },
