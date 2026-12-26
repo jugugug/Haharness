@@ -304,23 +304,28 @@ export function Composer({ shared, options, draft, change, submit, generating, r
         placeholder={generating ? '继续写下一条，完成后可发送…' : empty ? '给 Haharness 发送消息' : '继续对话…'}
         last={last} submit={()=>{if(!generating && !invalid)submit();}}/>
       <div className="tools">
-        <button className="icon attach" title="添加文件或提及" disabled={queued}
-          onMouseDown={e=>e.preventDefault()} onClick={()=>open.current?.()}><Plus/></button>
-        <button className="web-option think-option" aria-pressed={!!thinking} disabled={queued}
-          title="本次发送使用深度思考，可能增加用量和等待时间" onClick={think}><Lightbulb/>深度思考</button>
-        <button className="web-option" aria-pressed={web && !files} disabled={linked || generating || queued || files}
-          title={files ? "带文件时关闭联网" : "仅本次发送可搜索和阅读网页，可能额外计费"} onClick={toggleWeb}><Globe/>联网</button>
-        <span className="model">DeepSeek Flash</span>
-        {generating && !invalid && !queued && <button className="icon" title="本轮成功后自动发送" onClick={enqueue}><ListPlus/></button>}
+        {queued ? <div className="queued">
+          <span title={'已排队' + (thinking ? ' · 深度思考' : '') + ' · 本轮成功后自动发送'}>
+            <strong>已排队</strong>{thinking && ' · 深度思考'} · 本轮成功后自动发送
+          </span>
+          <button type="button" onClick={withdraw}>撤回到草稿</button>
+        </div> : <>
+          <button className="icon attach" title="添加文件或提及"
+            onMouseDown={e=>e.preventDefault()} onClick={()=>open.current?.()}><Plus/></button>
+          <button className="web-option think-option" aria-pressed={!!thinking}
+            title="本次发送使用深度思考，可能增加用量和等待时间" onClick={think}><Lightbulb/>深度思考</button>
+          <button className="web-option" aria-pressed={web && !files} disabled={linked || generating || files}
+            title={files ? '带文件时关闭联网' : linked ? '已由联网提及启用，仅本次发送可搜索和阅读网页，可能额外计费' : '仅本次发送可搜索和阅读网页，可能额外计费'}
+            onClick={toggleWeb}><Globe/>联网</button>
+          <span className="model">DeepSeek Flash</span>
+          {generating && !invalid && <button className="icon" title="本轮成功后自动发送" onClick={enqueue}><ListPlus/></button>}
+        </>}
         <button className="send" disabled={!ready || (!generating && invalid) || (queued && !generating)}
           title={generating ? '停止生成' : '发送消息 (Enter)'} onClick={submit}>
           {generating ? <Square fill="currentColor" size={12}/> : <ArrowUp size={18}/>}
         </button>
       </div>
     </div>
-    {queued && <div className="queued">已排队 · 本轮成功后自动发送<button onClick={withdraw}>撤回到草稿</button></div>}
-    {linked && files && <small className="error">请移除文件或联网提及，再发送。</small>}
-    {linked && !files && <small className="web-hint">本次提及允许按需联网，不附带旧文件。使用时可能增加耗时和 API 费用。</small>}
-    {!linked && web && !files && <small className="web-hint">仅本次发送允许 DeepSeek 搜索和阅读链接。查询词可能来自上下文，会额外产生 API 用量。</small>}
+    {linked && files && <small className="error" role="alert">请移除文件或联网提及，再发送。</small>}
   </div>;
 }

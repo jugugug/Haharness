@@ -1,4 +1,4 @@
-import { checkLayout, checkPreferences, checkWhileWriting } from './appearance.mjs';
+import { checkComposerStability, checkLayout, checkPreferences, checkWhileWriting } from './appearance.mjs';
 import { checkAgent } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -258,8 +258,10 @@ try {
   await page.getByText('暂无历史对话').waitFor();
   const web = page.getByRole('button', { name: '联网', exact: true });
   assert.equal(await web.getAttribute('aria-pressed'), 'false');
+  assert.match(await web.getAttribute('title') ?? '', /仅本次发送.*计费/);
   await web.click();
-  await page.getByText(/额外产生 API 用量/).waitFor();
+  assert.equal(await web.getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.web-hint').count(), 0);
   await page.getByLabel('消息', { exact: true }).fill('联网查询工具设计');
   await page.getByTitle('发送消息 (Enter)').click();
   await page.getByText('获得 1 个网页来源').waitFor();
@@ -365,6 +367,7 @@ try {
   await page.getByText('已提交给模型').waitFor();
   await checkWhileWriting(page, app);
   await checkMentions(page,app);
+  await checkComposerStability(page, app);
   console.log('Electron offline smoke test passed');
 } finally {
   if (app?.process().exitCode === null) await app.close();

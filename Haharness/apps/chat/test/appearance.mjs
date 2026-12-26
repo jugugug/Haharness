@@ -157,3 +157,250 @@ export async function checkWhileWriting(page, app) {
   await firstHeadingVisible();
   assert.equal(await input.textContent(), draft + '\n加一个例子');
 }
+
+const composerMetrics = (page) => page.evaluate(() => {
+  const rect = (sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { x: +b.x.toFixed(1), y: +b.y.toFixed(1), bottom: +b.bottom.toFixed(1), width: +b.width.toFixed(1), height: +b.height.toFixed(1) };
+  };
+  const vp = document.querySelector('.viewport');
+  const firstH = document.querySelector('.markdown h2');
+  const lastP = document.querySelector('.markdown p:last-of-type');
+  return {
+    intro: rect('.intro'),
+    composer: rect('.composer'),
+    writeArea: rect('.write-area'),
+    filePolicy: rect('.file-policy'),
+    viewport: rect('.viewport'),
+    footer: rect('footer'),
+    scrollTop: vp ? +vp.scrollTop.toFixed(1) : null,
+    firstH: firstH ? +firstH.getBoundingClientRect().y.toFixed(1) : null,
+    lastP: lastP ? +lastP.getBoundingClientRect().y.toFixed(1) : null,
+    children: document.querySelectorAll('.write-area > *').length,
+    webHints: document.querySelectorAll('.web-hint').length,
+  };
+});
+
+// CHAT-005: 切换联网、提及深度研究、可复用资料及排队撤回不应引起输入区或正文位移。
+export async function checkComposerStability(page, app) {
+  const input = page.getByLabel('消息', { exact: true });
+  const web = page.getByRole('button', { name: '联网', exact: true });
+  const think = page.getByRole('button', { name: '深度思考', exact: true });
+  const setDark = async (dark) => {
+    const isDark = await page.locator('html.dark').count() > 0;
+    if (isDark !== dark) {
+      await page.getByTitle(dark ? '深色外观' : '浅色外观').click();
+      await page.locator('html.dark').waitFor({ state: dark ? 'attached' : 'detached' });
+    }
+  };
+  const assertStable = (before, after, label) => {
+    assert.equal(after.webHints, 0, label + ' 不应出现 .web-hint');
+    assert.equal(after.children, 1, label + ' 不应新增框下占位');
+    assert.deepEqual(after.intro, before.intro, label + ' 首页字标位移');
+    assert.deepEqual(after.composer, before.composer, label + ' 输入框位移或高度变化');
+    assert.deepEqual(after.writeArea, before.writeArea, label + ' write-area 尺寸变化');
+    assert.deepEqual(after.filePolicy, before.filePolicy, label + ' file-policy 高度变化');
+    assert.deepEqual(after.viewport, before.viewport, label + ' 消息可视区变化');
+    assert.deepEqual(after.footer, before.footer, label + ' 上下文用量位置变化');
+    assert.equal(after.scrollTop, before.scrollTop, label + ' 滚动位置变化');
+    assert.equal(after.firstH, before.firstH, label + ' 顶部标题位移');
+    assert.equal(after.lastP, before.lastP, label + ' 底部正文位移');
+  };
+
+  // 1. 新对话首页：明暗主题 × 常规与 600x480 窄窗
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  for (const dark of [false, true]) {
+    await setDark(dark);
+    for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
+      const tag = `首页 ${dark ? '暗色' : '浅色'} ${size.width}x${size.height}`;
+      await page.setViewportSize(size);
+      await input.click();
+      await input.fill('固定草稿，检查联网开关位置');
+      const base = await composerMetrics(page);
+      assert.equal(base.webHints, 0);
+      assert.equal(base.children, 1);
+      assert.match(await web.getAttribute('title') ?? '', /仅本次发送.*计费/);
+      for (let i = 0; i < 2; i++) {
+        await web.click();
+        assert.equal(await web.getAttribute('aria-pressed'), 'true');
+        assertStable(base, await composerMetrics(page), tag + ' 开启联网');
+        await web.click();
+        assert.equal(await web.getAttribute('aria-pressed'), 'false');
+        assertStable(base, await composerMetrics(page), tag + ' 关闭联网');
+      }
+      // 对照：深度思考、加号菜单、@Task
+      await think.click();
+      assertStable(base, await composerMetrics(page), tag + ' 深度思考');
+      await think.click();
+      await page.getByTitle('添加文件或提及').click();
+      await page.getByRole('option', { name: /深度研究/ }).waitFor();
+      assertStable(base, await composerMetrics(page), tag + ' 加号菜单');
+      await page.keyboard.press('Escape');
+      await page.locator('.mention-menu').waitFor({ state: 'detached' });
+
+      await input.click();
+      await input.fill('请介绍');
+      await page.keyboard.insertText('@Ta');
+      await page.getByRole('option', { name: /Task/ }).waitFor();
+      const beforeTask = await composerMetrics(page);
+      await input.press('Enter');
+      await input.locator('.mention').waitFor();
+      assertStable(beforeTask, await composerMetrics(page), tag + ' @Task');
+
+      // 独立验证 @深度研究：菜单保留联网与费用说明，选择/删除/撤销无位移
+      await input.click();
+      await input.fill('请用');
+      await page.keyboard.insertText('@深度');
+      const researchOption = page.getByRole('option', { name: /深度研究/ });
+      await researchOption.waitFor();
+      assert.match(await researchOption.innerText(), /联网[\s\S]*费用/);
+      const beforeResearch = await composerMetrics(page);
+      await input.press('Enter');
+      await input.locator('.mention').waitFor();
+      assert.equal(await web.getAttribute('aria-pressed'), 'true');
+      assert.ok(await web.isDisabled());
+      assertStable(beforeResearch, await composerMetrics(page), tag + ' 选择 @深度研究');
+      await input.press('Backspace');
+      assert.equal(await web.getAttribute('aria-pressed'), 'false');
+      assertStable(beforeResearch, await composerMetrics(page), tag + ' 删除 @深度研究');
+      await input.press('Control+z');
+      await input.locator('.mention').waitFor();
+      assertStable(beforeResearch, await composerMetrics(page), tag + ' 撤销 @深度研究');
+
+      // 冲突边界：@深度研究 + 新文件阻止发送，移除文件后清晰恢复且无残留提示
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'conflict.txt', mimeType: 'text/plain', buffer: Buffer.from('冲突测试内容'),
+      });
+      await page.getByRole('alert').filter({ hasText: '请移除文件或联网提及，再发送。' }).waitFor();
+      assert.ok(await page.getByTitle('发送消息 (Enter)').isDisabled());
+      await page.getByTitle('移除 conflict.txt').click();
+      await page.locator('.write-area > .error').waitFor({ state: 'detached' });
+      assert.ok(!await page.getByTitle('发送消息 (Enter)').isDisabled());
+      assertStable(beforeResearch, await composerMetrics(page), tag + ' 移除冲突文件后');
+      await input.fill('');
+    }
+  }
+
+  // 2. 已有长回答对话：底部跟随 + 上翻阅读，明暗主题 × 常规与窄窗，上下文用量可展开
+  await setDark(false);
+  await page.setViewportSize({ width: 1220, height: 810 });
+  const longReply = '## 长文稳定性测试\n\n' +
+    Array.from({ length: 32 }, (_, i) => `第 ${i + 1} 段用于检查切换联网时正文是否跳动。`).join('\n\n');
+  await app.evaluate((_, text) => { globalThis.rich = text; }, longReply);
+  await input.click();
+  await input.fill('生成长文检查切换联网');
+  await input.press('Enter');
+  await page.getByRole('heading', { name: '长文稳定性测试' }).waitFor();
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+
+  for (const dark of [false, true]) {
+    await setDark(dark);
+    for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
+      const tag = `已有对话 ${dark ? '暗色' : '浅色'} ${size.width}x${size.height}`;
+      await page.setViewportSize(size);
+      await input.click();
+      await input.fill('追问固定草稿');
+      // 底部状态
+      await page.evaluate(() => { const vp = document.querySelector('.viewport'); vp.scrollTop = vp.scrollHeight; });
+      const atBottom = await composerMetrics(page);
+      await web.click();
+      assertStable(atBottom, await composerMetrics(page), tag + ' 底部开启联网');
+      const usage = page.getByTitle('查看上下文用量');
+      await usage.click();
+      await page.locator('#context-report:popover-open').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('#context-report').waitFor({ state: 'hidden' });
+      await web.click();
+      assertStable(atBottom, await composerMetrics(page), tag + ' 底部关闭联网');
+
+      // 上翻阅读状态
+      await page.evaluate(() => { const vp = document.querySelector('.viewport'); vp.scrollTop = 100; });
+      const scrolledUp = await composerMetrics(page);
+      await web.click();
+      assertStable(scrolledUp, await composerMetrics(page), tag + ' 上翻开启联网');
+      if (dark && size.width === 600) await page.screenshot({ path: 'build/desktop-web-toggle-dark.png', scale: 'css' });
+      await web.click();
+      assertStable(scrolledUp, await composerMetrics(page), tag + ' 上翻关闭联网');
+    }
+  }
+
+  // 3. 会话已有可复用资料：常规、窄主栏（761x480 + 侧栏）与 600x480 切换联网高度不变且保持跳过旧文件
+  await setDark(false);
+  await page.setViewportSize({ width: 1220, height: 810 });
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'reusable.txt', mimeType: 'text/plain', buffer: Buffer.from('可复用资料片段'),
+  });
+  await page.getByText(/将发送/).waitFor();
+  await app.evaluate((_, text) => { globalThis.rich = text; }, longReply);
+  await input.click();
+  await input.fill('保存可复用资料');
+  await input.press('Enter');
+  await page.getByRole('heading', { name: '长文稳定性测试' }).waitFor();
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+
+  for (const size of [{ width: 1220, height: 810 }, { width: 761, height: 480 }, { width: 600, height: 480 }]) {
+    const tag = `可复用资料 ${size.width}x${size.height}`;
+    await page.setViewportSize(size);
+    const reuseBox = page.locator('.file-policy input[type=checkbox]');
+    assert.ok(await reuseBox.isChecked());
+    assert.ok(!await reuseBox.isDisabled());
+    const base = await composerMetrics(page);
+    await web.click();
+    assert.ok(!await reuseBox.isChecked());
+    assert.ok(await reuseBox.isDisabled());
+    assert.match(await page.locator('.file-policy small').innerText(), /联网时不附带旧文件/);
+    assertStable(base, await composerMetrics(page), tag + ' 开启联网');
+    await web.click();
+    assert.ok(await reuseBox.isChecked());
+    assert.ok(!await reuseBox.isDisabled());
+    assertStable(base, await composerMetrics(page), tag + ' 关闭联网');
+  }
+
+  // 4. 生成中排队下一条与撤回（含 @深度研究）：不增高且不叠加提示
+  await page.setViewportSize({ width: 1220, height: 810 });
+  await app.evaluate((_, text) => { globalThis.rich = text; }, longReply);
+  await input.click();
+  await input.fill('开启生成检查排队');
+  await input.press('Enter');
+  await page.locator('article').nth(1).getByRole('heading', { name: '长文稳定性测试' }).waitFor();
+
+  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
+    const tag = `排队 ${size.width}x${size.height}`;
+    await page.setViewportSize(size);
+    await input.click();
+    await input.fill('排队草稿');
+    const beforeQueue = await composerMetrics(page);
+    await page.getByTitle('本轮成功后自动发送').click();
+    await page.locator('.composer .tools .queued').waitFor();
+    assertStable(beforeQueue, await composerMetrics(page), tag + ' 普通排队');
+    await page.getByRole('button', { name: '撤回到草稿', exact: true }).click();
+    assert.equal(await input.textContent(), '排队草稿');
+    assertStable(beforeQueue, await composerMetrics(page), tag + ' 普通撤回');
+
+    await input.click();
+    await input.fill('请用');
+    await page.keyboard.insertText('@深度');
+    await page.getByRole('option', { name: /深度研究/ }).waitFor();
+    await input.press('Enter');
+    await input.locator('.mention').waitFor();
+    await page.keyboard.insertText('核对');
+    const beforeResearchQueue = await composerMetrics(page);
+    await page.getByTitle('本轮成功后自动发送').click();
+    await page.locator('.composer .tools .queued').waitFor();
+    assertStable(beforeResearchQueue, await composerMetrics(page), tag + ' 研究提及排队');
+    await page.getByRole('button', { name: '撤回到草稿', exact: true }).click();
+    assert.equal(await input.locator('.mention').count(), 1);
+    assertStable(beforeResearchQueue, await composerMetrics(page), tag + ' 研究提及撤回');
+  }
+
+  await page.getByTitle('停止生成').click();
+  await page.getByText('已停止生成').waitFor();
+  await page.setViewportSize({ width: 1220, height: 810 });
+}

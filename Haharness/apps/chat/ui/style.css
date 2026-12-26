@@ -191,7 +191,7 @@ footer { margin: 5px auto 9px; min-height: 22px; font-size: 11.5px; line-height:
   white-space: pre-wrap; width: fit-content; max-width: 86%; overflow-wrap: anywhere;
 }
 article + article { margin-top: clamp(23px, 3.7vh, 41px); }
-.web-hint, .tool-log { display: block; font-size: 13px; color: var(--secondary); margin: 8px 0; line-height: 1.65; }
+.tool-log { display: block; font-size: 13px; color: var(--secondary); margin: 8px 0; line-height: 1.65; }
 .tool-log summary { cursor: pointer; width: fit-content; }
 .tool-step, .tool-source { display: flex; align-items: center; gap: 9px; margin: 8px 0 8px 12px; overflow-wrap: anywhere; }
 .tool-step { padding: 4px 10px; margin-left: 4px; border-left: 1px solid var(--border); }
