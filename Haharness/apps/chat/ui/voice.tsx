@@ -51,6 +51,18 @@ export function encodeMonoPcmWav(chunks: readonly Float32Array[], inputRate: num
   return new Uint8Array(buffer);
 }
 
+interface RecorderSession {
+  readonly id: number;
+  stream: MediaStream | null;
+  ctx: AudioContext | null;
+  source: MediaStreamAudioSourceNode | null;
+  proc: ScriptProcessorNode | null;
+  chunks: Float32Array[];
+  sampleRate: number;
+  timer: ReturnType<typeof setInterval> | null;
+  disposed: boolean;
+}
+
 export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }: {
   disabled: boolean;
   sendSeq?: number | undefined;
@@ -70,31 +82,45 @@ export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }
   const sendSeqRef = useRef(sendSeq);
   sendSeqRef.current = sendSeq;
   const opRef = useRef<string | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const procRef = useRef<ScriptProcessorNode | null>(null);
-  const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const chunksRef = useRef<Float32Array[]>([]);
-  const sampleRateRef = useRef(16000);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const activeRecorderRef = useRef<RecorderSession | null>(null);
+  const micArmOwnerRef = useRef(0);
 
-  function releaseRecorder() {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
+  function disarmMicFor(ownerId?: number) {
+    if (ownerId === undefined) {
+      if (micArmOwnerRef.current !== 0) {
+        micArmOwnerRef.current = 0;
+        void window.chat.setMicArmed(false).catch(() => {});
+      }
+      return;
     }
-    try { procRef.current?.disconnect(); } catch { /* ignore */ }
-    try { sourceRef.current?.disconnect(); } catch { /* ignore */ }
-    procRef.current = null;
-    sourceRef.current = null;
-    stopStreamTracks(streamRef.current);
-    streamRef.current = null;
-    if (audioCtxRef.current) {
-      void audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
+    if (micArmOwnerRef.current === ownerId) {
+      micArmOwnerRef.current = 0;
+      void window.chat.setMicArmed(false).catch(() => {});
     }
-    chunksRef.current = [];
-    void window.chat.setMicArmed(false).catch(() => {});
+  }
+
+  function disposeSession(rec: RecorderSession | null) {
+    if (!rec) return;
+    if (rec.timer) {
+      clearInterval(rec.timer);
+      rec.timer = null;
+    }
+    try { rec.proc?.disconnect(); } catch { /* ignore */ }
+    try { rec.source?.disconnect(); } catch { /* ignore */ }
+    rec.proc = null;
+    rec.source = null;
+    stopStreamTracks(rec.stream);
+    rec.stream = null;
+    if (rec.ctx) {
+      void rec.ctx.close().catch(() => {});
+      rec.ctx = null;
+    }
+    rec.chunks = [];
+    rec.disposed = true;
+    if (activeRecorderRef.current === rec) {
+      activeRecorderRef.current = null;
+    }
+    disarmMicFor(rec.id);
   }
 
   useEffect(() => {
@@ -102,7 +128,8 @@ export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }
     return () => {
       mountedRef.current = false;
       sessionRef.current++;
-      releaseRecorder();
+      disposeSession(activeRecorderRef.current);
+      disarmMicFor();
       if (opRef.current) {
         const activeOp = opRef.current;
         opRef.current = null;
@@ -150,13 +177,25 @@ export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }
 
   async function startRecording() {
     if (disabled || phase !== 'idle') return;
+    disposeSession(activeRecorderRef.current);
     const session = ++sessionRef.current;
+    const rec: RecorderSession = {
+      id: session,
+      stream: null,
+      ctx: null,
+      source: null,
+      proc: null,
+      chunks: [],
+      sampleRate: 16000,
+      timer: null,
+      disposed: false,
+    };
+    activeRecorderRef.current = rec;
     setPhase('authorizing');
     setDeferredTranscript('');
     setError('');
     setNotice('');
     setPickedFile(null);
-    chunksRef.current = [];
     setSeconds(0);
 
     let stream: MediaStream | null = null;
@@ -164,43 +203,45 @@ export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('当前环境不支持麦克风录音，请改选本地 WAV/Ogg 音频文件。');
       }
+      micArmOwnerRef.current = session;
       await window.chat.setMicArmed(true);
-      if (!mountedRef.current || sessionRef.current !== session) {
-        void window.chat.setMicArmed(false).catch(() => {});
+      if (!mountedRef.current || sessionRef.current !== session || rec.disposed) {
+        disposeSession(rec);
         return;
       }
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       } finally {
-        await window.chat.setMicArmed(false).catch(() => {});
+        disarmMicFor(session);
       }
-      // 关键竞态保护：若等待授权期间已取消、关闭或组件卸载，立即释放麦克风并中止，绝不启动采集或外发。
-      if (!mountedRef.current || sessionRef.current !== session) {
+      // 关键竞态保护：若等待授权期间已取消、关闭、卸载或被新录音替代，仅释放自身音轨，绝不干扰后续录音。
+      if (!mountedRef.current || sessionRef.current !== session || rec.disposed) {
         stopStreamTracks(stream);
+        disposeSession(rec);
         return;
       }
+      rec.stream = stream;
       const AudioCtor = window.AudioContext;
       const ctx = new AudioCtor();
-      audioCtxRef.current = ctx;
-      streamRef.current = stream;
+      rec.ctx = ctx;
       const src = ctx.createMediaStreamSource(stream);
+      rec.source = src;
       const proc = ctx.createScriptProcessor(4096, 1, 1);
-      sampleRateRef.current = ctx.sampleRate || 16000;
+      rec.proc = proc;
+      rec.sampleRate = ctx.sampleRate || 16000;
       proc.onaudioprocess = (event) => {
-        if (!mountedRef.current || sessionRef.current !== session) return;
+        if (!mountedRef.current || sessionRef.current !== session || rec.disposed) return;
         const input = event.inputBuffer.getChannelData(0);
-        if (input.length) chunksRef.current.push(new Float32Array(input));
+        if (input.length) rec.chunks.push(new Float32Array(input));
       };
       src.connect(proc);
       proc.connect(ctx.destination);
-      sourceRef.current = src;
-      procRef.current = proc;
 
       setPhase('recording');
       const startedAt = Date.now();
-      timerRef.current = setInterval(() => {
-        if (!mountedRef.current || sessionRef.current !== session) {
-          releaseRecorder();
+      rec.timer = setInterval(() => {
+        if (!mountedRef.current || sessionRef.current !== session || rec.disposed) {
+          disposeSession(rec);
           return;
         }
         const elapsed = Math.floor((Date.now() - startedAt) / 1000);
@@ -210,8 +251,9 @@ export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }
         }
       }, 250);
     } catch (err) {
+      // 仅清理当前会话自身持有的资源；绝不能触碰已启动的新录音会话。
       stopStreamTracks(stream);
-      releaseRecorder();
+      disposeSession(rec);
       if (!mountedRef.current || sessionRef.current !== session) return;
       setPhase('idle');
       const msg = err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')
@@ -223,11 +265,13 @@ export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }
 
   async function finishRecording(expectedSession?: number) {
     if (!mountedRef.current) return;
-    if (expectedSession !== undefined && sessionRef.current !== expectedSession) return;
+    const rec = activeRecorderRef.current;
+    if (!rec || rec.disposed) return;
+    if (expectedSession !== undefined && (sessionRef.current !== expectedSession || rec.id !== expectedSession)) return;
     sessionRef.current++;
-    const captured = chunksRef.current.slice();
-    const rate = sampleRateRef.current;
-    releaseRecorder();
+    const captured = rec.chunks.slice();
+    const rate = rec.sampleRate;
+    disposeSession(rec);
     if (!captured.length) {
       setPhase('idle');
       setError('未采集到有效音频，请重试。');
@@ -240,7 +284,8 @@ export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }
   function cancelOperation() {
     if (phase === 'authorizing' || phase === 'recording') {
       sessionRef.current++;
-      releaseRecorder();
+      disposeSession(activeRecorderRef.current);
+      disarmMicFor();
       setPhase('idle');
       setNotice('已取消录音并释放麦克风。');
       return;
@@ -254,7 +299,8 @@ export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }
       return;
     }
     sessionRef.current++;
-    releaseRecorder();
+    disposeSession(activeRecorderRef.current);
+    disarmMicFor();
     setPickedFile(null);
     setDeferredTranscript('');
     if (fileRef.current) fileRef.current.value = '';

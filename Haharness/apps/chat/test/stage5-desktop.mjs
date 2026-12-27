@@ -251,6 +251,120 @@ export async function checkStage5Desktop(page, app) {
         { stopped: 2, audioCtxCreated: 0 },
       );
       assert.equal((await app.evaluate(() => globalThis.s5Calls)).length, 0);
+
+      // 5c. 连续两次录音竞态（Codex 复现）：启动 A -> 取消 A -> 启动 B 进入录音 -> A 授权迟到失败 -> B 的流/AudioContext/音频数据不受影响且正常转写；
+      // 另测启动 C -> 取消 C -> 启动 D 等待授权 -> C 授权迟到失败/成功时不得提前撤掉 D 的麦克风放行
+      await app.evaluate(() => {
+        globalThis.s5Calls = [];
+        globalThis.s5HoldAsr = false;
+        globalThis.s5AsrText = '录音B完整转写结果';
+      });
+      await page.evaluate(() => {
+        const pending = [];
+        const bState = { trackStopped: 0, ctxClosed: 0, procDisconnected: 0, emitAudio: null };
+        globalThis.__raceTest = { pending, bState };
+        window.AudioContext = class RaceAudioContext {
+          constructor() { this.sampleRate = 16000; }
+          createMediaStreamSource() {
+            return { connect() {}, disconnect() {} };
+          }
+          createScriptProcessor() {
+            const node = {
+              onaudioprocess: null,
+              connect() {},
+              disconnect() { bState.procDisconnected++; },
+            };
+            bState.emitAudio = () => {
+              node.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(320).fill(0.25) } });
+            };
+            return node;
+          }
+          close() { bState.ctxClosed++; return Promise.resolve(); }
+        };
+        Object.defineProperty(navigator, 'mediaDevices', {
+          configurable: true,
+          value: {
+            getUserMedia: () => new Promise((resolve, reject) => {
+              pending.push({ resolve, reject });
+            }),
+          },
+        });
+      });
+      await page.getByTitle('语音输入').click();
+      // 步骤 1-2: 启动 A 并取消 A
+      await page.getByRole('button', { name: '开始录音' }).click();
+      await page.getByText('正在请求麦克风权限…').waitFor();
+      await page.getByRole('button', { name: '取消录音' }).click();
+      await page.getByText('已取消录音并释放麦克风。').waitFor();
+      // 步骤 3: 启动 B 并正常进入录音
+      await page.getByRole('button', { name: '开始录音' }).click();
+      await page.getByText('正在请求麦克风权限…').waitFor();
+      await page.evaluate(() => {
+        const { pending, bState } = globalThis.__raceTest;
+        pending[1].resolve({ getTracks: () => [{ stop: () => { bState.trackStopped++; } }] });
+      });
+      await page.getByText(/正在录音 ·/).waitFor();
+      // 步骤 4: A 的授权请求迟到并返回失败 -> B 不得被释放或报错
+      await page.evaluate(() => {
+        const err = new Error('Late permission denied');
+        err.name = 'NotAllowedError';
+        globalThis.__raceTest.pending[0].reject(err);
+      });
+      await page.waitForTimeout(50);
+      assert.deepEqual(
+        await page.evaluate(() => ({
+          trackStopped: globalThis.__raceTest.bState.trackStopped,
+          ctxClosed: globalThis.__raceTest.bState.ctxClosed,
+          procDisconnected: globalThis.__raceTest.bState.procDisconnected,
+        })),
+        { trackStopped: 0, ctxClosed: 0, procDisconnected: 0 },
+        '旧录音 A 的迟到失败绝不能释放正在进行的录音 B 资源',
+      );
+      assert.equal(await page.locator('.voice-panel .error').count(), 0);
+      // B 继续采集音频并点击停止转写 -> 正常提交 ASR 并写入草稿，此时才释放 B 的音轨与 AudioContext
+      await page.evaluate(() => globalThis.__raceTest.bState.emitAudio?.());
+      await page.getByRole('button', { name: '停止并转写' }).click();
+      await page.getByText(/已转写并合并到当前草稿/).waitFor();
+      assert.equal(await input.textContent(), '录音B完整转写结果');
+      assert.deepEqual(
+        await page.evaluate(() => ({
+          trackStopped: globalThis.__raceTest.bState.trackStopped,
+          ctxClosed: globalThis.__raceTest.bState.ctxClosed,
+        })),
+        { trackStopped: 1, ctxClosed: 1 },
+      );
+
+      // 步骤 5d: 启动 C -> 取消 C -> 启动 D（等待授权中）-> C 迟到成功 -> C 仅释放自身音轨，D 仍正常完成录音与转写
+      await app.evaluate(() => { globalThis.s5AsrText = '录音D完整转写结果'; });
+      await input.fill('');
+      await page.evaluate(() => {
+        globalThis.__raceTest.cStopped = 0;
+        globalThis.__raceTest.dStopped = 0;
+      });
+      await page.getByRole('button', { name: '开始录音' }).click();
+      await page.getByText('正在请求麦克风权限…').waitFor();
+      await page.getByRole('button', { name: '取消录音' }).click();
+      await page.getByRole('button', { name: '开始录音' }).click();
+      await page.getByText('正在请求麦克风权限…').waitFor();
+      await page.evaluate(() => {
+        const { pending } = globalThis.__raceTest;
+        pending[2].resolve({ getTracks: () => [{ stop: () => { globalThis.__raceTest.cStopped++; } }] });
+      });
+      await page.waitForTimeout(50);
+      assert.equal(await page.evaluate(() => globalThis.__raceTest.cStopped), 1, '迟到成功的 C 必须立即释放自身音轨');
+      await page.getByText('正在请求麦克风权限…').waitFor();
+      await page.evaluate(() => {
+        const { pending } = globalThis.__raceTest;
+        pending[3].resolve({ getTracks: () => [{ stop: () => { globalThis.__raceTest.dStopped++; } }] });
+      });
+      await page.getByText(/正在录音 ·/).waitFor();
+      await page.evaluate(() => globalThis.__raceTest.bState.emitAudio?.());
+      await page.getByRole('button', { name: '停止并转写' }).click();
+      await page.getByText(/已转写并合并到当前草稿/).waitFor();
+      assert.equal(await input.textContent(), '录音D完整转写结果');
+      assert.equal(await page.evaluate(() => globalThis.__raceTest.dStopped), 1);
+      await page.getByTitle('语音输入').click();
+      await page.locator('.voice-panel').waitFor({ state: 'detached' });
     } finally {
       await page.evaluate(() => {
         if (globalThis.__origAudioContext) window.AudioContext = globalThis.__origAudioContext;
