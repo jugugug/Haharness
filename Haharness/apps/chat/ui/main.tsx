@@ -328,18 +328,6 @@ function App() {
     });
   }
 
-  function toggleQueuedThinking(key: string) {
-    setQueue((all) => {
-      const item = all[key];
-      if (!item) return all;
-      const next: ReasoningEffort = draftEffort(item.draft) === 'off' ? 'high' : 'off';
-      return {
-        ...all,
-        [key]: { ...item, draft: { ...item.draft, thinkingEffort: next, thinking: next !== 'off' } },
-      };
-    });
-  }
-
   function withdrawQueue(key: string) {
     const item = queue[key];
     if (!item) return;
@@ -554,7 +542,6 @@ function App() {
           modelOptions={modelOptions}
           changeModel={(model) => setQueuedModel(id, model)}
           changeEffort={(effort) => setQueuedEffort(id, effort)}
-          toggleThinking={() => toggleQueuedThinking(id)}
           withdraw={() => withdrawQueue(id)} discard={() => discardQueue(id)}/>}
         <Composer key={'composer-' + id} shared={shared.length} sharedImages={sharedImages}
           sendSeq={sendSeqs[id] ?? 0}
@@ -573,11 +560,7 @@ function App() {
           input={input} empty={!current} draft={draft} change={change}
           modelOptions={modelOptions}
           changeModel={(model) => { clearSubmitError(id); patch(id, (d) => ({ ...d, model })); }}
-          changeEffort={(effort) => patch(id, (d) => ({ ...d, thinkingEffort: effort, thinking: effort !== 'off' }))}
-          think={() => patch(id, (d) => {
-            const next: ReasoningEffort = draftEffort(d) === 'off' ? 'high' : 'off';
-            return { ...d, thinkingEffort: next, thinking: next !== 'off' };
-          })}
+          changeEffort={(effort) => { clearSubmitError(id); patch(id, (d) => ({ ...d, thinkingEffort: effort, thinking: effort !== 'off' })); }}
           last={lastAsked} hasQueued={!!queuedItem}
           enqueue={enqueueCurrent}
           add={(files) => {

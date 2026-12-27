@@ -61,13 +61,22 @@ export async function checkVisionDesktop(page, app) {
 
   try {
     const input = page.getByLabel('消息', { exact: true });
-    const modelSelect = page.getByLabel('主模型', { exact: true });
-    const card = blueCard();
+    const picker = page.locator('.composer .model-picker-trigger');
+    const selectModel = async (trigger, labelRe) => {
+      await trigger.click();
+      const pop = page.locator('.model-popover');
+      await pop.waitFor();
+      await pop.getByRole('button', { name: '切换模型' }).click();
+      await pop.getByRole('option', { name: labelRe }).click();
+      await page.keyboard.press('Escape');
+      await pop.waitFor({ state: 'detached' });
+    };
 
     // 1. Flash 原生看图路径
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
-    await modelSelect.selectOption('deepseek-flash');
+    await selectModel(picker, /DeepSeek Flash/);
+    const card = blueCard();
     await page.locator('input[type=file]').setInputFiles({ name: 'kite.png', mimeType: 'image/png', buffer: card });
     await page.getByText(/1 张图/).waitFor();
     assert.equal(await page.getByLabel('允许 Flash 辅助识图').count(), 0);
@@ -85,7 +94,7 @@ export async function checkVisionDesktop(page, app) {
     await app.evaluate(() => { globalThis.v3Requests = []; });
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
-    await modelSelect.selectOption('deepseek-v4-pro');
+    await selectModel(picker, /DeepSeek Pro/);
     await page.locator('input[type=file]').setInputFiles({ name: 'kite.png', mimeType: 'image/png', buffer: card });
     await page.getByLabel('允许 Flash 辅助识图').waitFor();
     await page.getByText(/当前模型不支持直接读图/).waitFor();

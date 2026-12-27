@@ -16,14 +16,14 @@ export async function checkLayout(page) {
   assert.match(await page.locator('aside').evaluate((el) => getComputedStyle(el).fontFamily), /^"?Noto Sans SC/);
   const tools = await page.locator('.tools').evaluate((el) =>
     [...el.querySelectorAll('button, select')].map((b) => ({
-      name: b.tagName === 'SELECT'
-        ? (b.getAttribute('aria-label') === '主模型' ? b.options[b.selectedIndex]?.textContent : b.getAttribute('aria-label'))
+      name: b.classList.contains('model-picker-trigger')
+        ? b.getAttribute('aria-label')
         : (b.textContent || b.title),
       x: b.getBoundingClientRect().left,
     })));
-  assert.deepEqual(tools.map((b) => b.name), ['添加文件或提及', '语音输入', '深度思考', '思考强度', '联网', 'DeepSeek Flash', '发送消息 (Enter)']);
+  assert.deepEqual(tools.map((b) => b.name), ['添加文件或提及', '语音输入', '联网', '模型与思考设置', '发送消息 (Enter)']);
   assert.ok(tools.every((b, i) => !i || b.x > tools[i - 1].x));
-  assert.ok(tools[2].x - tools[1].x > 120);
+  assert.ok(tools[2].x - tools[1].x > 160);
 
   const divider = page.getByRole('separator');
   await page.bringToFront();
@@ -50,7 +50,7 @@ export async function checkLayout(page) {
   const text = '窄窗草稿，换行不应挡住工具栏。'.repeat(20);
   await draft.fill(text);
   await page.setViewportSize({ width: 761, height: 480 });
-  await page.locator('.tools .model').waitFor({ state: 'visible' });
+  await page.locator('.tools .model-picker-trigger').waitFor({ state: 'visible' });
   assert.ok(await draft.evaluate((e) => e.clientHeight > 40));
   assert.ok(await page.locator('.tools').evaluate((el) =>
     el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight));
@@ -203,7 +203,7 @@ const composerMetrics = (page) => page.evaluate(() => {
 export async function checkComposerStability(page, app) {
   const input = page.getByLabel('消息', { exact: true });
   const web = page.locator('.composer').getByRole('button', { name: '联网', exact: true });
-  const think = page.locator('.composer').getByRole('button', { name: '深度思考', exact: true });
+  const picker = page.locator('.composer .model-picker-trigger');
   const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const setDark = async (dark) => {
     const isDark = await page.locator('html.dark').count() > 0;
@@ -252,10 +252,16 @@ export async function checkComposerStability(page, app) {
         assert.equal(await web.getAttribute('aria-pressed'), 'false');
         assertStable(base, await composerMetrics(page), tag + ' 关闭联网');
       }
-      // 对照：深度思考、加号菜单、@Task
-      await think.click();
-      assertStable(base, await composerMetrics(page), tag + ' 深度思考');
-      await think.click();
+      // 对照：模型与思考设置弹层（开启、切档位、关闭）、加号菜单、@Task 均零位移
+      await picker.click();
+      await page.locator('.model-popover').waitFor();
+      assertStable(base, await composerMetrics(page), tag + ' 打开模型与思考面板');
+      await page.locator('.model-popover').getByRole('radio', { name: '高', exact: true }).click();
+      assertStable(base, await composerMetrics(page), tag + ' 切换思考强度为高');
+      await page.locator('.model-popover').getByRole('radio', { name: '关闭', exact: true }).click();
+      await page.keyboard.press('Escape');
+      await page.locator('.model-popover').waitFor({ state: 'detached' });
+      assertStable(base, await composerMetrics(page), tag + ' 关闭模型与思考面板');
       await page.getByTitle('添加文件或提及').click();
       await page.getByRole('option', { name: /深度研究/ }).waitFor();
       assertStable(base, await composerMetrics(page), tag + ' 加号菜单');
@@ -420,10 +426,10 @@ export async function checkComposerStability(page, app) {
     assertStable(emptyBase, await composerMetrics(page), tag + ' 运行中开启联网');
     await web.click();
     assertStable(emptyBase, await composerMetrics(page), tag + ' 运行中关闭联网');
-    // CHAT-015: 运行中主框深度思考开关固定反映当前任务状态且禁用，不造成位移
-    assert.ok(await think.isDisabled());
-    assert.equal(await think.getAttribute('aria-pressed'), 'false');
-    assertStable(emptyBase, await composerMetrics(page), tag + ' 运行中深度思考固定态');
+    // CHAT-015: 运行中主框统一模型与思考控件固定反映当前任务状态且禁用，不造成位移
+    assert.ok(await picker.isDisabled());
+    assert.equal(await picker.getAttribute('data-effort'), 'off');
+    assertStable(emptyBase, await composerMetrics(page), tag + ' 运行中模型与思考固定态');
     await input.fill('');
     await page.getByTitle('停止生成').waitFor();
     assertStable(emptyBase, await composerMetrics(page), tag + ' 清空恢复停止');

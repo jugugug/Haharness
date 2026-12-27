@@ -374,7 +374,9 @@ export async function checkDiagnostics(page, app, profile) {
 
     // 3. 深度思考正常完成
     await app.evaluate(() => { globalThis.diagMode = 'normal'; });
-    await page.getByRole('button', { name: '深度思考', exact: true }).click();
+    await page.locator('.composer .model-picker-trigger').click();
+    await page.locator('.model-popover').getByRole('radio', { name: '高', exact: true }).click();
+    await page.keyboard.press('Escape');
     await input.fill('深度思考测试');
     await input.press('Enter');
     const a3 = page.locator('article').nth(2);
@@ -471,7 +473,13 @@ export async function checkDiagnostics(page, app, profile) {
 export async function checkSecondRoundDesktop(page, app) {
   const input = page.getByLabel('消息', { exact: true });
   const webBtn = page.locator('.composer').getByRole('button', { name: '联网', exact: true });
-  const thinkBtn = page.locator('.composer').getByRole('button', { name: '深度思考', exact: true });
+  const pickerBtn = page.locator('.composer .model-picker-trigger');
+  const setEffortOn = async (trigger, label) => {
+    await trigger.click();
+    await page.locator('.model-popover').getByRole('radio', { name: label, exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.locator('.model-popover').waitFor({ state: 'detached' });
+  };
 
   await app.evaluate(() => {
     globalThis.r2Requests = [];
@@ -763,26 +771,26 @@ export async function checkSecondRoundDesktop(page, app) {
   await page.locator('.rollback-recovered').waitFor({ state: 'detached' });
   await input.fill('');
 
-  // === 4. CHAT-015 (运行中深度思考开关固定并与实际请求一致，排队项可独立开关深度思考) ===
+  // === 4. CHAT-015 (运行中统一模型与思考控件固定并与实际请求一致，排队项可独立设置思考强度) ===
   // 4a. 初始关闭深度思考
   await page.keyboard.press('Control+n');
   await page.locator('.intro').waitFor();
-  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'false');
-  assert.ok(!await thinkBtn.isDisabled());
+  assert.equal(await pickerBtn.getAttribute('data-effort'), 'off');
+  assert.ok(!await pickerBtn.isDisabled());
   await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '普通模式初稿。'; });
   await input.fill('测试初始关闭思考');
   await input.press('Enter');
   await page.getByText('普通模式初稿。').waitFor();
-  // 运行中主框「深度思考」必须禁用且反映本轮实际状态 false
-  assert.ok(await thinkBtn.isDisabled(), 'CHAT-015: 运行中主框深度思考开关必须禁用，不能假装可切换当前追加');
-  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'false');
+  // 运行中主框控件必须禁用且反映本轮实际状态 off
+  assert.ok(await pickerBtn.isDisabled(), 'CHAT-015: 运行中主框模型与思考控件必须禁用，不能假装可切换当前追加');
+  assert.equal(await pickerBtn.getAttribute('data-effort'), 'off');
   // 排队项独立开启深度思考，不影响当前追加
   await input.fill('排队开启深度思考');
   await page.getByTitle('本轮成功后自动发送').click();
-  const qThink = page.locator('.queue-card').getByRole('button', { name: '深度思考', exact: true });
-  assert.equal(await qThink.getAttribute('aria-pressed'), 'false');
-  await qThink.click();
-  assert.equal(await qThink.getAttribute('aria-pressed'), 'true');
+  const qPicker = page.locator('.queue-card .model-picker-trigger');
+  assert.equal(await qPicker.getAttribute('data-effort'), 'off');
+  await setEffortOn(qPicker, '高');
+  assert.equal(await qPicker.getAttribute('data-effort'), 'high');
   await page.screenshot({ path: 'build/chat015-queue-think-light.png', scale: 'css' });
   // 当前任务追加仍为 disabled
   await app.evaluate(() => { globalThis.r2StreamText = '关闭思考追加回复。'; });
@@ -790,31 +798,31 @@ export async function checkSecondRoundDesktop(page, app) {
   await input.press('Enter');
   await page.getByText('关闭思考追加回复。').waitFor();
   assert.equal(await app.evaluate(() => globalThis.r2Requests.at(-1).thinking), 'disabled');
-  // 切换到新空闲会话时深度思考按钮应恢复可点击，切回仍禁用
+  // 切换到新空闲会话时控件应恢复可点击，切回仍禁用
   await page.keyboard.press('Control+n');
   await page.locator('.intro').waitFor();
-  assert.ok(!await thinkBtn.isDisabled());
+  assert.ok(!await pickerBtn.isDisabled());
   await page.getByTitle('测试初始关闭思考').click();
-  assert.ok(await thinkBtn.isDisabled());
+  assert.ok(await pickerBtn.isDisabled());
   // 结束当前任务 -> 排队项以 thinking=enabled 发出
   await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '排队思考回复。'; globalThis.r2Finish?.(); });
   await page.locator('article').nth(1).getByText('排队思考回复。').waitFor();
   assert.equal(await app.evaluate(() => globalThis.r2Requests.find((r) => r.userText.includes('排队开启深度思考')).thinking), 'enabled');
 
-  // 4b. 初始开启深度思考 -> 运行中禁用且 aria-pressed="true"，点击追加仍为 enabled，排队项默认关闭并以 disabled 发出
+  // 4b. 初始开启深度思考 -> 运行中禁用且 data-effort="high"，点击追加仍为 enabled，排队项默认关闭并以 disabled 发出
   await page.keyboard.press('Control+n');
   await page.locator('.intro').waitFor();
-  await thinkBtn.click();
-  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'true');
+  await setEffortOn(pickerBtn, '高');
+  assert.equal(await pickerBtn.getAttribute('data-effort'), 'high');
   await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '思考模式初稿。'; });
   await input.fill('测试初始开启思考');
   await input.press('Enter');
   await page.getByText('思考模式初稿。').waitFor();
-  assert.ok(await thinkBtn.isDisabled());
-  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'true');
+  assert.ok(await pickerBtn.isDisabled());
+  assert.equal(await pickerBtn.getAttribute('data-effort'), 'high');
   await input.fill('排队关闭深度思考');
   await page.getByTitle('本轮成功后自动发送').click();
-  assert.equal(await page.locator('.queue-card').getByRole('button', { name: '深度思考', exact: true }).getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('.queue-card .model-picker-trigger').getAttribute('data-effort'), 'off');
   await app.evaluate(() => { globalThis.r2StreamText = '开启思考追加回复。'; });
   await input.fill('在开启思考任务中追加');
   await page.getByTitle('追加到当前任务 (Enter)').click();
@@ -824,20 +832,20 @@ export async function checkSecondRoundDesktop(page, app) {
   await page.locator('article').nth(1).getByText('排队关闭思考回复。').waitFor();
   assert.equal(await app.evaluate(() => globalThis.r2Requests.find((r) => r.userText.includes('排队关闭深度思考')).thinking), 'disabled');
 
-  // 结束后验证普通下一轮恢复默认关闭，以及撤回开启思考的排队项后恢复开关归属，再测思考确认与未确认反馈及重试继承
-  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'false');
+  // 结束后验证普通下一轮恢复默认关闭，以及撤回开启思考的排队项后恢复设置归属，再测重试继承
+  assert.equal(await pickerBtn.getAttribute('data-effort'), 'off');
   await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = true; globalThis.r2StreamText = '验证撤回思考归属。'; });
   await input.fill('测试撤回思考');
   await input.press('Enter');
   await page.locator('article').nth(2).getByText('验证撤回思考归属。').waitFor();
   await input.fill('已开思考待撤回');
   await page.getByTitle('本轮成功后自动发送').click();
-  await page.locator('.queue-card').getByRole('button', { name: '深度思考', exact: true }).click();
+  await setEffortOn(page.locator('.queue-card .model-picker-trigger'), '高');
   await page.getByTitle('停止生成').click();
   await page.locator('article').nth(2).getByText('已停止生成').waitFor();
   await page.locator('.queue-card').getByRole('button', { name: '移入草稿', exact: true }).click();
   assert.equal(await input.textContent(), '已开思考待撤回');
-  assert.equal(await thinkBtn.getAttribute('aria-pressed'), 'true', 'CHAT-015: 撤回开启思考的排队项应恢复主框思考开关');
+  assert.equal(await pickerBtn.getAttribute('data-effort'), 'high', 'CHAT-015: 撤回开启思考的排队项应恢复主框思考强度');
   // 发送并模拟首次失败后重试，验证重试沿用原回答的思考设置
   await app.evaluate(() => { globalThis.r2Requests = []; globalThis.r2Hold = false; globalThis.r2FailNext = true; });
   await input.press('Enter');

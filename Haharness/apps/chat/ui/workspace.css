@@ -81,12 +81,11 @@
 .safe-link .lucide { margin-left:3px; vertical-align:middle; }
 @container (max-width:540px) {
   .column,.start .column { width:calc(100% - 24px); }
-  .tools { gap:2px; }
-  .tools .icon { width:24px; }
-  .tools .web-option { padding:0 4px; gap:3px; font-size:11.5px; }
-  .tools .model-select { max-width:86px; padding:0 2px 0 5px; font-size:11.5px; margin:0; }
-  .tools .effort-select { max-width:44px; padding:0 1px; font-size:11.5px; }
-  .tools .send { width:27px; height:27px; }
+  .tools { gap:3px; }
+  .tools .icon { width:26px; }
+  .tools .web-option { padding:0 6px; gap:4px; font-size:11.5px; }
+  .tools .model-picker-trigger { padding:0 7px; gap:4px; font-size:11.5px; }
+  .tools .send { width:28px; height:28px; }
 }
 .reply, .reference { scroll-margin-block:16px; }
 .materials + .file-hint { font-size:12px; }

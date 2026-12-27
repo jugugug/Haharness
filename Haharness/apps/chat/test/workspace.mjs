@@ -26,7 +26,9 @@ export async function checkWorkspace(page, app, profile) {
   await page.getByTitle('移除 pasted.png').click();
   await page.getByTitle('brief.md', { exact: true }).click();
   await page.getByText('展示测试资料', { exact: true }).waitFor();
-  await tool('深度思考').click();
+  await page.locator('.composer .model-picker-trigger').click();
+  await page.locator('.model-popover').getByRole('radio', { name: '高', exact: true }).click();
+  await page.keyboard.press('Escape');
   assert.equal(await tool('联网').getAttribute('aria-pressed'), 'false');
   await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
   assert.equal(await input.textContent(), '给我一份阅读示例');
@@ -293,7 +295,9 @@ export async function checkUnifiedComposerAndQueue(page, app) {
   // 1. 输出中连续追加：验证右下角状态机（空闲发送→运行空停止→空格换行不停止→输入发送→清空停止）、中文输入法、Shift+Enter、连续气泡顺序与重启持久
   await page.keyboard.press('Control+n');
   await page.locator('h1').waitFor();
-  await page.getByRole('button', { name: '深度思考', exact: true }).click();
+  await page.locator('.composer .model-picker-trigger').click();
+  await page.locator('.model-popover').getByRole('radio', { name: '高', exact: true }).click();
+  await page.keyboard.press('Escape');
   await input.fill('先写故事');
   await input.press('Enter');
   await page.locator('.markdown strong').waitFor();

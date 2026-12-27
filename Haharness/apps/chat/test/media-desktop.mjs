@@ -96,13 +96,17 @@ export async function checkMediaDesktop(page, app) {
 
   try {
     const input = page.getByLabel('消息', { exact: true });
-    const modelSelect = page.getByLabel('主模型', { exact: true });
+    const picker = page.locator('.composer .model-picker-trigger');
     const card = blueCard();
 
     // 1. Pro 主模型走独立 Search + Fetch（无额外 Flash 推理）
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
-    await modelSelect.selectOption('deepseek-v4-pro');
+    await picker.click();
+    await page.locator('.model-popover').getByRole('button', { name: '切换模型' }).click();
+    await page.locator('.model-popover').getByRole('option', { name: /DeepSeek Pro/ }).click();
+    await page.keyboard.press('Escape');
+    await page.locator('.model-popover').waitFor({ state: 'detached' });
     await page.getByRole('button', { name: '联网', exact: true }).click();
     await input.fill('阶段四独立检索测试');
     await input.press('Enter');

@@ -1,11 +1,41 @@
 import assert from 'node:assert/strict';
 
+const effortLabels = { off: '关闭', low: '低', high: '高', max: '最高' };
+
+async function configurePicker(page, trigger, { model, effort, screenshotPopover, screenshotModels } = {}) {
+  await trigger.click();
+  const pop = page.locator('.model-popover');
+  await pop.waitFor();
+  if (model) {
+    await pop.getByRole('button', { name: '切换模型' }).click();
+    if (screenshotModels) await page.screenshot({ path: screenshotModels, scale: 'css' });
+    const labelRe = model === 'deepseek-v4-pro' ? /DeepSeek Pro/ : /DeepSeek Flash/;
+    await pop.getByRole('option', { name: labelRe }).click();
+  }
+  if (effort) {
+    await pop.getByRole('radio', { name: effortLabels[effort], exact: true }).click();
+  }
+  if (screenshotPopover) await page.screenshot({ path: screenshotPopover, scale: 'css' });
+  await page.keyboard.press('Escape');
+  await pop.waitFor({ state: 'detached' });
+}
+
 export async function checkModelSelectionDesktop(page, app) {
   await app.evaluate(() => {
     globalThis.m2Requests = [];
     globalThis.m2Models = [
-      { id: 'deepseek-flash', name: 'DeepSeek Flash', input_modalities: ['text', 'image'] },
-      { id: 'deepseek-v4-pro', name: 'DeepSeek Pro', input_modalities: ['text'] },
+      {
+        id: 'deepseek-flash',
+        name: 'DeepSeek Flash',
+        input_modalities: ['text', 'image'],
+        effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' },
+      },
+      {
+        id: 'deepseek-v4-pro',
+        name: 'DeepSeek Pro',
+        input_modalities: ['text'],
+        effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' },
+      },
     ];
     globalThis.m2Hold = false;
     globalThis.m2Finish = undefined;
@@ -58,22 +88,76 @@ export async function checkModelSelectionDesktop(page, app) {
 
   try {
     const input = page.getByLabel('消息', { exact: true });
-    const modelSelect = page.getByLabel('主模型', { exact: true });
-    const effortSelect = page.getByLabel('思考强度', { exact: true });
+    const picker = page.locator('.composer .model-picker-trigger');
 
-    // 1. 新对话默认 Flash + 关闭思考，切换 Pro + 最高思考并在同一会话发送
+    // 先刷新一次模型列表以加载完整 effort 元数据
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    const settingsInit = page.getByRole('dialog', { name: '设置' });
+    await settingsInit.getByRole('button', { name: '模型', exact: true }).click();
+    await settingsInit.getByRole('button', { name: '刷新余额', exact: true }).click();
+    await settingsInit.getByText('已刷新 DeepSeek 模型与余额状态。').waitFor();
+    await page.getByTitle('关闭设置').click();
+
+    // 1. 新对话默认 Flash + 关闭思考；收起状态清晰显示模型与思考状态，无重复独立深度思考开关
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
-    assert.equal(await modelSelect.inputValue(), 'deepseek-flash');
-    assert.equal(await effortSelect.inputValue(), 'off');
+    assert.equal(await page.locator('.composer .think-option').count(), 0, '应移除重复的独立深度思考按钮');
+    assert.equal(await picker.getAttribute('data-model'), 'deepseek-flash');
+    assert.equal(await picker.getAttribute('data-effort'), 'off');
+    assert.match(await picker.innerText(), /DeepSeek Flash.*思考关/s);
+
+    // 测试键盘操作滑块（ArrowRight × 3 依次到 低/高/最高，Home 回到 关闭，End 到 最高）并截取明暗与窄窗界面
+    await picker.click();
+    const pop = page.locator('.model-popover');
+    await pop.waitFor();
+    await pop.locator('.mp-stop.selected').waitFor();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await picker.getAttribute('data-effort'), 'low');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await picker.getAttribute('data-effort'), 'high');
+    await page.screenshot({ path: 'build/model-popover-light.png', scale: 'css' });
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await picker.getAttribute('data-effort'), 'max');
+    await page.keyboard.press('Home');
+    assert.equal(await picker.getAttribute('data-effort'), 'off');
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'detached' });
 
     await input.fill('会话A第一问');
     await input.press('Enter');
     await page.getByText('模型回复(deepseek-flash/disabled)。').waitFor();
 
-    // 同会话切到 Pro + 最高强度思考，不清空历史且不授予联网
-    await modelSelect.selectOption('deepseek-v4-pro');
-    await effortSelect.selectOption('max');
+    // 同会话切到 Pro + 最高强度思考（展开模型列表截图），不清空历史且不授予联网
+    await configurePicker(page, picker, {
+      model: 'deepseek-v4-pro',
+      effort: 'max',
+      screenshotModels: 'build/model-popover-models-light.png',
+    });
+    assert.match(await picker.innerText(), /DeepSeek Pro.*思考最高/s);
+
+    // 暗色主题与 600x480 窄窗下分别打开统一弹层截图
+    const wasDark = await page.locator('html.dark').count() > 0;
+    if (!wasDark) await page.getByTitle('深色外观').click();
+    await page.locator('html.dark').waitFor();
+    await picker.click();
+    await pop.waitFor();
+    await page.waitForTimeout(180);
+    await page.screenshot({ path: 'build/model-popover-dark.png', scale: 'css' });
+    await page.setViewportSize({ width: 600, height: 480 });
+    await page.waitForTimeout(80);
+    await picker.click();
+    await pop.waitFor();
+    const popBox = await pop.boundingBox();
+    assert.ok(popBox && popBox.x >= 0 && popBox.x + popBox.width <= 600, '窄窗下模型面板不得溢出视口');
+    await page.screenshot({ path: 'build/model-popover-narrow.png', scale: 'css' });
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'detached' });
+    await page.setViewportSize({ width: 1220, height: 810 });
+    if (!wasDark) {
+      await page.getByTitle('浅色外观').click();
+      await page.locator('html.dark').waitFor({ state: 'detached' });
+    }
+
     await input.fill('会话A第二问Pro');
     await input.press('Enter');
     await page.getByText('模型回复(deepseek-v4-pro/max)。').waitFor();
@@ -97,38 +181,37 @@ export async function checkModelSelectionDesktop(page, app) {
     await report.getByText(/思考 · 请求 最高 · 已确认思考流/).waitFor();
     await page.keyboard.press('Escape');
 
-    // 会话 A 记住了模型 Pro；新建会话 B 默认回到 Flash + off
-    assert.equal(await modelSelect.inputValue(), 'deepseek-v4-pro');
-    assert.equal(await effortSelect.inputValue(), 'off');
+    // 会话 A 记住了模型 Pro；思考强度发送后复位为关闭
+    assert.equal(await picker.getAttribute('data-model'), 'deepseek-v4-pro');
+    assert.equal(await picker.getAttribute('data-effort'), 'off');
 
     // 2. A 会话运行中（Flash + low）切换 B 会话发送 Pro + high，验证请求隔离与排队独立选模
-    await modelSelect.selectOption('deepseek-flash');
-    await effortSelect.selectOption('low');
+    await configurePicker(page, picker, { model: 'deepseek-flash', effort: 'low' });
     await app.evaluate(() => { globalThis.m2Requests = []; globalThis.m2Hold = true; });
     await input.fill('会话A运行中任务');
     await input.press('Enter');
     await page.getByText('模型回复(deepseek-flash/low)').waitFor();
 
-    // 运行中主框模型与强度均禁用并显示本轮固定值
-    assert.ok(await modelSelect.isDisabled());
-    assert.ok(await effortSelect.isDisabled());
-    assert.equal(await modelSelect.inputValue(), 'deepseek-flash');
-    assert.equal(await effortSelect.inputValue(), 'low');
+    // 运行中主框统一控件禁用并如实显示本轮固定值
+    assert.ok(await picker.isDisabled());
+    assert.equal(await picker.getAttribute('data-model'), 'deepseek-flash');
+    assert.equal(await picker.getAttribute('data-effort'), 'low');
 
-    // 排队消息单独选择 Pro + max
+    // 排队消息通过同一统一控件单独选择 Pro + max
     await input.fill('会话A排队Pro消息');
     await page.getByTitle('本轮成功后自动发送').click();
     const qCard = page.locator('.queue-card');
     await qCard.waitFor();
-    await qCard.getByLabel('排队消息模型').selectOption('deepseek-v4-pro');
-    await qCard.getByLabel('排队消息思考强度').selectOption('max');
+    const qPicker = qCard.locator('.model-picker-trigger');
+    await configurePicker(page, qPicker, { model: 'deepseek-v4-pro', effort: 'max' });
+    assert.equal(await qPicker.getAttribute('data-model'), 'deepseek-v4-pro');
+    assert.equal(await qPicker.getAttribute('data-effort'), 'max');
 
     // 切到新会话 B 选择 Pro + high 发送（不阻塞且不污染会话 A）
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
-    assert.equal(await modelSelect.inputValue(), 'deepseek-flash');
-    await modelSelect.selectOption('deepseek-v4-pro');
-    await effortSelect.selectOption('high');
+    assert.equal(await picker.getAttribute('data-model'), 'deepseek-flash');
+    await configurePicker(page, picker, { model: 'deepseek-v4-pro', effort: 'high' });
     await app.evaluate(() => { globalThis.m2Hold = false; });
     await input.fill('会话B并行Pro');
     await input.press('Enter');
@@ -147,9 +230,71 @@ export async function checkModelSelectionDesktop(page, app) {
     assert.equal(reqs2.find((r) => r.userText.includes('会话A排队Pro消息')).model, 'deepseek-v4-pro');
     assert.equal(reqs2.find((r) => r.userText.includes('会话A排队Pro消息')).effort, 'max');
 
-    // 3. 模型不可用时不静默替换：刷新账户只返回 Flash -> 选 Pro 提示不可用且保留输入
+    // 3. Issue #6: 根据 /models effort.supported_levels 动态限制滑块档位，不静默替换用户选择；排队消息在发送前同样校验
     await app.evaluate(() => {
-      globalThis.m2Models = [{ id: 'deepseek-flash', name: 'DeepSeek Flash', input_modalities: ['text', 'image'] }];
+      globalThis.m2Requests = [];
+      globalThis.m2Hold = true;
+      globalThis.m2Finish = undefined;
+    });
+    await page.keyboard.press('Control+n');
+    await page.locator('.intro').waitFor();
+    await configurePicker(page, picker, { model: 'deepseek-flash', effort: 'low' });
+    await input.fill('队列校验前置任务');
+    await input.press('Enter');
+    await page.getByText('模型回复(deepseek-flash/low)').waitFor();
+
+    // 排队一条 Flash + max 消息，随后在运行期间 /models 刷新为 Flash 仅支持 low/high
+    await input.fill('队列不支持档位消息');
+    await page.getByTitle('本轮成功后自动发送').click();
+    const qEffCard = page.locator('.queue-card');
+    await qEffCard.waitFor();
+    await configurePicker(page, qEffCard.locator('.model-picker-trigger'), { model: 'deepseek-flash', effort: 'max' });
+
+    await app.evaluate(() => {
+      globalThis.m2Models = [
+        { id: 'deepseek-flash', name: 'DeepSeek Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high'] } },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek Pro', input_modalities: ['text'], effort: { supported_levels: ['low', 'high', 'max'] } },
+      ];
+    });
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    const settingsEff = page.getByRole('dialog', { name: '设置' });
+    await settingsEff.getByRole('button', { name: '模型', exact: true }).click();
+    await settingsEff.getByRole('button', { name: '刷新余额', exact: true }).click();
+    await settingsEff.getByText('已刷新 DeepSeek 模型与余额状态。').waitFor();
+    await page.getByTitle('关闭设置').click();
+
+    // 结束前置任务：排队消息应转为「已保留待发」并明确提示不支持「最高」思考强度，不得自动外发或静默降级
+    await app.evaluate(() => { globalThis.m2Hold = false; globalThis.m2Finish?.(); });
+    await page.getByText('模型回复(deepseek-flash/low)。').waitFor();
+    await qEffCard.getByText('已保留待发').waitFor();
+    await qEffCard.getByText(/DeepSeek Flash 当前不支持「最高」思考强度/).waitFor();
+    assert.equal(await qEffCard.locator('.model-picker-trigger').getAttribute('data-effort'), 'max', '排队消息转为保留态时不得静默改动用户思考强度');
+    const queuedReqs = await app.evaluate(() => globalThis.m2Requests);
+    assert.equal(queuedReqs.some((r) => r.userText.includes('队列不支持档位消息')), false, '不支持档位的排队消息不得发出');
+    await qEffCard.getByRole('button', { name: '移除' }).click();
+
+    await page.keyboard.press('Control+n');
+    await page.locator('.intro').waitFor();
+    // 在 Pro 上选中「最高」，再切回只支持 low/high 的 Flash -> 保留用户选择「最高」并明确提示不支持、禁止发送
+    await configurePicker(page, picker, { model: 'deepseek-v4-pro', effort: 'max' });
+    await configurePicker(page, picker, { model: 'deepseek-flash' });
+    assert.equal(await picker.getAttribute('data-effort'), 'max', '切换模型时不得静默降级用户的思考强度选择');
+    await input.fill('不支持的档位测试');
+    await page.getByRole('alert').filter({ hasText: /DeepSeek Flash 当前不支持「最高」思考强度/ }).waitFor();
+    assert.ok(await page.getByTitle('发送消息 (Enter)').isDisabled());
+    // 打开面板可见「最高」档位已禁用且标明不支持，手动改选「高」后立即恢复可发送
+    await picker.click();
+    await pop.waitFor();
+    assert.ok(await pop.getByRole('radio', { name: '最高', exact: true }).isDisabled());
+    await pop.getByRole('radio', { name: '高', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'detached' });
+    assert.ok(!await page.getByTitle('发送消息 (Enter)').isDisabled());
+    await input.fill('');
+
+    // 4. 模型不可用时不静默替换：刷新账户只返回 Flash -> 选 Pro 提示不可用且保留输入
+    await app.evaluate(() => {
+      globalThis.m2Models = [{ id: 'deepseek-flash', name: 'DeepSeek Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'] } }];
     });
     await page.getByRole('button', { name: '设置', exact: true }).click();
     const settings = page.getByRole('dialog', { name: '设置' });
@@ -160,7 +305,7 @@ export async function checkModelSelectionDesktop(page, app) {
 
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
-    await modelSelect.selectOption('deepseek-v4-pro');
+    await configurePicker(page, picker, { model: 'deepseek-v4-pro' });
     await input.fill('不可用模型保留草稿');
     await page.getByRole('alert').filter({ hasText: /DeepSeek Pro 当前不可用/ }).waitFor();
     assert.ok(await page.getByTitle('发送消息 (Enter)').isDisabled());
@@ -169,8 +314,8 @@ export async function checkModelSelectionDesktop(page, app) {
     // 恢复可用模型，避免影响后续测试
     await app.evaluate(() => {
       globalThis.m2Models = [
-        { id: 'deepseek-flash', name: 'DeepSeek Flash', input_modalities: ['text', 'image'] },
-        { id: 'deepseek-v4-pro', name: 'DeepSeek Pro', input_modalities: ['text'] },
+        { id: 'deepseek-flash', name: 'DeepSeek Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'] } },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek Pro', input_modalities: ['text'], effort: { supported_levels: ['low', 'high', 'max'] } },
       ];
     });
     await page.getByRole('button', { name: '设置', exact: true }).click();
