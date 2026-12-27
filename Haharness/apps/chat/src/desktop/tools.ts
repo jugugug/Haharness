@@ -1,7 +1,7 @@
 import { projectResults } from '@haharness/context';
 import type { ChatModules } from './sources.js';
 import { recallTools, type RecallEntry } from '@haharness/memory';
-import { inspectImage, validateToolNames, ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
+import { inspectImage, searchImages, validateToolNames, ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
 import { memoryIds, memoryInvalidates, memoryTools, noRetention, pageFields, unsafe, rankRecords } from '@haharness/memory';
 import { type AccessHost, taskAccess, agentAccess, research as researchAbility, createCatalog, defineTool, normalizeTasks, ToolError, toolset, type Choice, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
 import type { VerifiedImageRef } from './attachments.js';
@@ -323,8 +323,57 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     if (kind === 'search') allowPage(url);
     return pageRefs.get(url);
   }];
+  const imageSearch = !modules.hasImageSearch ? [] : toolset(defineTool({
+    id: 'web.image_search',
+    title: '以文搜图',
+    description: '用公开文字关键词搜索互联网图片及其来源网页（仅返回文字元数据和来源链接，不自动加载第三方图片）。禁止包含私人信息，也不接受本机图片。',
+    effects: { network: true, writes: false },
+    fields: {
+      query: { type: 'string', maxLength: 160, description: '公开的图片搜索关键词' },
+      count: { type: 'integer', minimum: 1, maximum: 10, optional: true, description: '返回结果数量（默认 6）' },
+    },
+    async execute({ query, count = 6 }, { core, signal }) {
+      const clean = query.trim();
+      if (!clean) throw new ToolError('请输入非空的图片搜索关键词');
+      if (!unsafe.test(clean)) {
+        const action = answer.actions?.findLast((a) => a.status === 'pending' && a.title === '以文搜图');
+        if (action) {
+          action.query = clean;
+          execution?.refresh();
+        }
+      }
+      const res = await core.run(searchImages, { kind: 'text_to_image', query: clean, count, signal });
+      const hits = res.results.slice(0, 6).map((hit) => {
+        const safeUrl = pageUrl(hit.pageUrl);
+        if (safeUrl) allowPage(safeUrl);
+        let ref: string | undefined;
+        if (safeUrl) {
+          if (!pageRefs.has(safeUrl)) {
+            const nextRef = 'w' + (pages.size + 1);
+            pageRefs.set(safeUrl, nextRef);
+            pages.set(nextRef, safeUrl);
+          }
+          ref = pageRefs.get(safeUrl);
+        }
+        return {
+          title: hit.title,
+          url: hit.pageUrl,
+          ...(ref && { ref }),
+          ...(hit.siteName && { siteName: hit.siteName }),
+          ...(hit.alt && { alt: hit.alt }),
+          ...(hit.width !== undefined && hit.height !== undefined && { size: `${hit.width}x${hit.height}` }),
+          ...(hit.snippet && { snippet: hit.snippet }),
+        };
+      });
+      return {
+        data: { mode: 'text_to_image', results: hits, note: '仅提供来源链接与图片描述，未自动加载第三方图片资源。' },
+        summary: hits.length ? `找到 ${hits.length} 条图片来源` : '未找到匹配的图片来源',
+        sources: hits.map(({ url, title }) => ({ kind: 'web', id: url, title })),
+      };
+    },
+  }));
   const groups = modules.bind({
-    memory: memory.tools, recall: unified.tools, files, vision, task, searchHistory, overview: unified.overview, history: historyTools, web, research, request: access.request,
+    memory: memory.tools, recall: unified.tools, files, vision, task, searchHistory, overview: unified.overview, history: historyTools, web, imageSearch, research, request: access.request,
   });
   // 只有绑定了申请工具，授权说明、预检与查找才共享申请通道。用户显式提及仍有效。
   if (execution && groups.tools.includes(access.request)) host.request = execution.requestTools.bind(execution);
@@ -352,6 +401,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       attachments: !onlineNow && available,
       vision: !visionHost.nativeVision && !onlineNow && modules.hasVision && !assistVisionRefused &&
         (p ? (p.attached || visionHost.allowedImages().some((img) => !img.fromSession || p.available)) : visionHost.allowedImages().length > 0),
+      imageSearch: !attached && onlineNow && modules.hasImageSearch,
       history: () => state().history,
       recall: () => !!earlier.length || !!unfinished.length || state().history || state().enabled,
       personal: (id: string) => state().enabled && memory.available(id, writable && !attached && !privateTurn &&
@@ -376,6 +426,9 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     if (tool.id === 'web.read' && args) return urls.has(pages.get(String(args.text)) ?? pageUrl(String(args.text)));
     if (tool.id === 'web.search' && args) {
       return !/https?:\/\/|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
+    }
+    if (tool.id === 'web.image_search' && args) {
+      return !/https?:\/\/|data:image\/|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.query));
     }
     return true;
   }, {
@@ -425,7 +478,13 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     }
     const log = answer.actions ??= [];
     if (phase === 'requested') {
-      const auxiliary = id === 'vision.inspect' || id === 'web.search' || id === 'web.read' ? 'DeepSeek Flash' : undefined;
+      const auxiliary = id === 'vision.inspect'
+        ? 'DeepSeek Flash'
+        : id === 'web.search' || id === 'web.image_search'
+          ? 'DeepSeek Search'
+          : id === 'web.read'
+            ? 'DeepSeek Fetch'
+            : undefined;
       pending.set(callId, { index: log.length, start: performance.now() });
       log.push({ title, summary: '执行中', status: 'pending', ...(auxiliary && { auxiliary }) });
     }
@@ -464,6 +523,13 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
         const list = answer.evidence ??= [];
         const ref = refs.get((item.kind === 'history' ? 'turn:' : 'note:') + item.id);
         let source: Evidence | undefined = list.find((s) => s.kind === item.kind && s.id === item.id);
+        if (!source && item.kind === 'web' && id.endsWith('.read')) {
+          const base = pageUrl(item.id).split('#')[0];
+          if (base) {
+            const sameBase = list.filter((s) => s.kind === 'web' && pageUrl(s.id).split('#')[0] === base);
+            if (sameBase.length === 1) source = sameBase[0];
+          }
+        }
         if (!source) {
           source = { kind: item.kind, id: item.id, ...(ref && { ref }),
             ...(item.updated !== undefined && { updated: item.updated }) };

@@ -19,6 +19,7 @@ import {
   type Progress,
   type ReasoningEffort,
   type Revision,
+  type Segment,
 } from '../src/desktop/protocol.js';
 
 const effortLabels: Record<ReasoningEffort, string> = {
@@ -558,7 +559,7 @@ export function QueueCard({ item, hasDraft, modelOptions, changeModel, changeEff
 }
 
 export function Composer({ shared, sharedImages = 0, options, draft, change, submit, stop, generating, runningModel, runningThinking, runningEffort, runningSkipFiles, ready, input, empty, web, toggleWeb,
-  add, remove, select, modelOptions, changeModel, changeEffort, think, last, hasQueued, enqueue, submitError, submitting }: {
+  add, remove, select, applyOcr, addQuote, modelOptions, changeModel, changeEffort, think, last, hasQueued, enqueue, submitError, submitting }: {
   shared: number; sharedImages?: number | undefined; options: (values: Pick<Draft, 'once' | 'skipFiles' | 'assistVision'>) => void;
   web: boolean; toggleWeb: () => void;
   draft: Draft; change: (text: string, mentions: DraftMention[]) => void;
@@ -566,6 +567,8 @@ export function Composer({ shared, sharedImages = 0, options, draft, change, sub
   generating: boolean; runningModel?: DeepSeekModelId | undefined; runningThinking?: boolean | undefined; runningEffort?: ReasoningEffort | undefined; runningSkipFiles?: boolean | undefined; ready: boolean; empty: boolean;
   input: React.RefObject<HTMLDivElement | null>;
   select: SelectParts; add: (files: File[]) => void; remove: (key: string) => void;
+  applyOcr?: ((key: string, segments: Segment[]) => void) | undefined;
+  addQuote?: ((material: Material) => void) | undefined;
   modelOptions: readonly ModelOption[];
   changeModel: (model: DeepSeekModelId) => void;
   changeEffort: (effort: ReasoningEffort) => void;
@@ -614,7 +617,8 @@ export function Composer({ shared, sharedImages = 0, options, draft, change, sub
       onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) drag(false); }}
       onDrop={(e) => { e.preventDefault(); drag(false); add(Array.from(e.dataTransfer.files)); }}>
       {(parts.length > 0 || shared > 0) && <div className="draft-info">
-        {!!parts.length && <Materials parts={parts} selected={selected} select={select} remove={remove} disabled={!!submitting}/>}
+        {!!parts.length && <Materials parts={parts} selected={selected} select={select} remove={remove} disabled={!!submitting}
+          onOcrApply={applyOcr} onAddQuote={addQuote}/>}
         {!!parts.length && <small className={issue ? 'error' : 'file-hint'}>
           {issue || (parts.some((p) => p.issue) ? '本地预览，未发送。' :
             '将发送 ' + size.toLocaleString() + ' 字' + (images ? '及 ' + images + ' 张图' : '') +

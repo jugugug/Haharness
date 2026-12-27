@@ -43,25 +43,41 @@ test('整段调用解析、未声明工具、冲突和未配对拒绝', async (t
   await assert.rejects(core.run(generateMessage, { ...base, messages: [{ role: 'tool', callId: '1', content: 'a' }] }), /配对/);
 });
 
-test('联网只接受成功的服务端来源，纯文本回答不算联网成功', async (t) => {
+test('独立搜索与抓取只走 /v1/tools 端点，不走对话推理且校验响应结构', async (t) => {
   const core = createHacore();
   core.register(lookupWeb, createDeepSeekWeb(options));
-  let success = true;
+  let broken = false;
   const page = { url: 'https://example.org/', title: '示例' };
-  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
-    const { tools, messages } = JSON.parse(String(init.body));
-    assert.equal(messages.length, 1);
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: unknown, init: RequestInit) => {
+    const target = String(url);
+    calls.push(target);
     assert.equal(new Headers(init.headers).get('authorization'), 'Bearer offline');
-    return Response.json({ model: 'test', choices: [{ finish_reason: 'stop',
-      message: { role: 'assistant', content: '摘要', server_tool_calls: [{ calls: [
-        { type: tools[0].type, page, sources: [page], status: success ? 'completed' : 'failed' }] }] } }] });
+    if (broken) return Response.json({ invalid: true });
+    if (target.endsWith('/v1/tools/search')) {
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.type, 'text');
+      return Response.json({ results: [{ url: page.url, title: page.title, snippet: '摘要' }] });
+    }
+    if (target.endsWith('/v1/tools/fetch')) {
+      const body = JSON.parse(String(init.body));
+      assert.equal(body.url, page.url);
+      return Response.json({ title: page.title, content: '# 示例正文' });
+    }
+    throw new Error('unexpected endpoint: ' + target);
   });
   const request = { text: page.url, signal: new AbortController().signal };
-  for (const kind of ['search', 'read'] as const) {
-    assert.deepEqual((await core.run(lookupWeb, { ...request, kind })).pages, [page]);
-  }
-  success = false;
-  await assert.rejects(core.run(lookupWeb, { ...request, kind: 'read' }), /联网结果/);
+  const searched = await core.run(lookupWeb, { ...request, kind: 'search' });
+  assert.equal(searched.mode, 'search');
+  assert.equal(searched.pages[0]?.url, page.url);
+  assert.equal(searched.pages[0]?.title, page.title);
+  const fetched = await core.run(lookupWeb, { ...request, kind: 'read' });
+  assert.equal(fetched.mode, 'fetch');
+  assert.equal(fetched.text, '# 示例正文');
+  assert.deepEqual(fetched.pages, [page]);
+  assert.ok(calls.every((c) => !c.includes('/chat/completions')));
+  broken = true;
+  await assert.rejects(core.run(lookupWeb, { ...request, kind: 'read' }), /网页抓取/);
 });
 
 test('思考按请求开启，工具链仅在本轮回传协议片段，不混入可见消息', async (t) => {

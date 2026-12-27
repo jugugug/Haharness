@@ -32,6 +32,7 @@ import { maxQuestionLength, requireText, validateEffortField, validateMaterials,
 export { restoreRecoveredParts, validateMaterials };
 export { chatSources } from './sources.js';
 export { DeepSeekAccountManager, maskApiKey, type SafeCipher } from './account.js';
+export { runHostImageSearch, runHostOcr, type HostImageSearchInput, type HostImageSearchOutput, type HostOcrInput, type HostOcrOutput } from './media-services.js';
 
 const titleOf = (question: string) => question.trim().split(/\r?\n/).map((line) =>
   line.replace(/^[#>*\s]+/, '').trim()).find(Boolean)?.slice(0, 60) || '新对话';

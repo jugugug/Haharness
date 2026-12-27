@@ -20,10 +20,10 @@
 
 Chat 在 [sources.ts](../apps/chat/src/desktop/sources.ts) 选择受信任来源。每组操作同时声明顺序、绑定方法和宿主开放条件。绑定时按实际工具建立可见性判断，缺少规则默认关闭。只读扩展仍经专用入口。工具目录、发现和修订预览复用同一判断。移除工具声明不会替用户关闭记忆设置。Task、研究工作区可缺省，失效的提及仍会拒绝。
 
-应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、inspectImage、runLoop 和 buildContext。Flash 与 Pro 共用同一套来源装配、工具注册表与 Loop；若所选主模型不支持原生图片输入，宿主通过声明式 `chat.vision` 来源按授权提供 `vision.inspect`，仅凭宿主校验后的图片引用（`img1` 等）调用有边界的 `inspectImage`（DeepSeek Flash），不传历史对话或本机路径，停止与撤权后拦截迟到结果并将用量与辅助服务标记并入任务记录。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
+应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、searchImages、recognizeOcr、inspectImage、runLoop 和 buildContext。Flash 与 Pro 共用同一套来源装配、工具注册表与 Loop；联网检索与抓取通过独立 `POST /v1/tools/search` 与 `POST /v1/tools/fetch` 服务承接（不经过额外 Flash 搜索推理），声明式 `chat.imageSearch` 来源仅在无本地文件的联网任务按需开放 `web.image_search`（以文搜图，拦截私人信息与图片数据 URL）；以图搜图与 OCR 走宿主侧显式操作入口（[media-services.ts](../apps/chat/src/desktop/media-services.ts)），强制外发确认、仅外发用户勾选的单张图片或已隔离单页图片、绝不上传未勾选页面或自动加载第三方图片。若所选主模型不支持原生图片输入，宿主通过声明式 `chat.vision` 来源按授权提供 `vision.inspect`，仅凭宿主校验后的图片引用（`img1` 等）调用有边界的 `inspectImage`（DeepSeek Flash），不传历史对话或本机路径，停止与撤权后拦截迟到结果并将用量与辅助服务标记并入任务记录。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
 
 1. [Chat](../apps/chat/src/desktop/tools.ts) 绑定本轮权限与数据来源。[Memory 工具](../packages/memory/src/memory-tools.ts) 管理个人记忆。memory.search 和 memory.read 可读取关于你和已保存记忆，memory.save、memory.update、memory.forget 执行单条变更。history.list、history.search 和 history.read 只访问其他会话可引用的问答。阅读引用只在本轮有效。
-2. [Ability](../packages/ability/README.md) 在每次执行前检查参数和权限。web.search 和 web.read 通过可替换查询函数使用 lookupWeb，单独按需请求 DeepSeek。本次发送选择联网或明确授予深度研究后才允许联网。
+2. [Ability](../packages/ability/README.md) 在每次执行前检查参数和权限。web.search 和 web.read 通过可替换查询函数使用独立 `lookupWeb`（Search / Fetch），本次发送选择联网或明确授予深度研究后才允许联网；`web.image_search` 同样受无本地文件与联网授权约束。
 3. [Loop](../packages/loop/README.md) 经 Hacore 调用模型，将同一运行上下文交给工具目录执行获准操作。每步由 Chat 重新构建上下文，将工具描述和完整调用、结果序列计入必要预算。只传回工具结果的公开数据。工具请求前的临时输出会清除，最终回答仍占单个位置。
 4. 本地回答元数据保存执行摘要、相关记忆标识、历史引用和网页来源。原始工具参数和工具响应不会单独写入时间线。退出时取消，启动不会恢复执行。
 

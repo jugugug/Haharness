@@ -2,7 +2,7 @@ import { contextCounter } from '@haharness/context';
 import { assemble, definePoint, type Directory, type RunContext, type Runtime, type Source } from '@haharness/hacore';
 import { abilityDirectory, abilityPoint, createTaskManager, guidePoint, localOperationPoint, taskAbility, taskInstructions,
   toolset, webOperations, webTools, type TaskManager, type Tool, type Toolset } from '@haharness/ability';
-import { inspectImage, lookupWeb } from '@haharness/model';
+import { inspectImage, lookupWeb, searchImages } from '@haharness/model';
 import { research, researchWorkspace as workspace } from '@haharness/ability';
 
 // 每个任务绑定自己的工具与状态。目录只持有工厂，不持有会话、缓存或授权。
@@ -16,6 +16,7 @@ interface Bindings {
   searchHistory: Tool;
   overview: Tool;
   web: Parameters<typeof webTools>;
+  imageSearch: Toolset;
   research: ReturnType<typeof workspace> | undefined;
   request: Tool;
 }
@@ -28,6 +29,7 @@ interface Exposure {
   recall(): boolean;
   attachments: boolean;
   vision: boolean;
+  imageSearch: boolean;
   web(id: string): boolean;
 }
 interface Group {
@@ -35,6 +37,7 @@ interface Group {
   readonly order: number;
   readonly bind: (input: Bindings) => Toolset;
   readonly needsWeb?: boolean;
+  readonly needsImageSearch?: boolean;
 }
 export const operations = definePoint<Group>('chat.operations', group => Object.freeze({ ...group }));
 const planning = definePoint<{ create: typeof createTaskManager; instructions: string }>('chat.planning');
@@ -48,6 +51,9 @@ const taskSource: Source = { id: 'ability.manage', install({ offer }) {
 const webSource: Source = { id: 'ability.web', install({ offer }) {
   for (const item of webOperations) offer(abilityPoint, item.id, item);
   offer(operations, 'web', { order: 60, needsWeb: true, visible: (scope, id) => scope.web(id), bind: ({ web }) => webTools(...web) });
+} };
+const imageSearchSource: Source = { id: 'chat.imageSearch', install({ offer }) {
+  offer(operations, 'imageSearch', { order: 65, needsImageSearch: true, visible: scope => scope.imageSearch, bind: ({ imageSearch }) => imageSearch });
 } };
 const studySource: Source = { id: 'ability.research', install({ offer }) {
   offer(abilityPoint, research.id, research);
@@ -81,7 +87,7 @@ const requestSource: Source = { id: 'ability.permissions', install({ offer }) {
   offer(operations, 'permissions', { order: 80, visible: scope => scope.canAsk(), bind: input => [input.request] });
 } };
 export const chatSources: readonly Source[] = Object.freeze([
-  memorySource, localSource, visionSource, historySource, webSource, studySource, taskSource, requestSource,
+  memorySource, localSource, visionSource, historySource, webSource, imageSearchSource, studySource, taskSource, requestSource,
 ]);
 
 // 兼容只注入调用视图的程序。装配目录也按 Conversations 实例隔离。
@@ -90,6 +96,7 @@ export type DiscoveryMode = 'search' | 'direct' | 'off';
 export function chatModules(directory: Directory, core: RunContext, discovery: DiscoveryMode) {
   const groups = [...directory.all(operations)].sort((a, b) => a.value.order - b.value.order || a.id.localeCompare(b.id));
   const hasWeb = core.has(lookupWeb) && groups.some(group => group.id === 'web');
+  const hasImageSearch = core.has(searchImages) && groups.some(group => group.id === 'imageSearch');
   const hasVision = core.has(inspectImage) && groups.some(group => group.id === 'vision');
   const webIds = new Set(webOperations.map(item => item.id));
   const planner = directory.all(planning);
@@ -100,9 +107,9 @@ export function chatModules(directory: Directory, core: RunContext, discovery: D
     if (item.id === research.id && !study.length) return false;
     return hasWeb || !item.tools?.some(id => webIds.has(id));
   });
-  const enabled = groups.filter(group => hasWeb || !group.value.needsWeb);
+  const enabled = groups.filter(group => (hasWeb || !group.value.needsWeb) && (hasImageSearch || !group.value.needsImageSearch));
   return {
-    counter: contextCounter(directory), abilities, hasWeb, hasVision, planner: planner[0]?.value, workspace: hasWeb ? study[0]?.value : undefined,
+    counter: contextCounter(directory), abilities, hasWeb, hasImageSearch, hasVision, planner: planner[0]?.value, workspace: hasWeb ? study[0]?.value : undefined,
     discovery, guides: directory.all(guidePoint), local: directory.all(localOperationPoint),
     bind(input: Bindings) {
       const policies = new Map<string, Group['visible']>();

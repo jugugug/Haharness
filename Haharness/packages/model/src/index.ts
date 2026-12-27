@@ -1,7 +1,9 @@
 export { validateToolNames } from './functions.js';
 export {
   createDeepSeek,
+  createDeepSeekImageSearch,
   createDeepSeekMessages,
+  createDeepSeekOcr,
   createDeepSeekVision,
   createDeepSeekWeb,
   deepSeekCatalog,

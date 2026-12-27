@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
-import { FileText, Quote, X } from 'lucide-react';
-import type { DeepSeekModelId, Material, Segment, Choice, Mention, ReasoningEffort } from '../src/desktop/protocol.js';
+import { useEffect, useRef, useState } from 'react';
+import { FileText, Quote, ScanText, Search, X } from 'lucide-react';
+import { Link } from './answers.js';
+import type { DeepSeekModelId, ImageSearchHit, Material, OcrPurpose, Segment, Choice, Mention, ReasoningEffort } from '../src/desktop/protocol.js';
 
 export interface Part extends Material {
   key: string;
@@ -125,8 +126,211 @@ export function payload(draft: Draft) {
 }
 
 export type SelectParts = (key: string, indices: number[] | undefined) => void;
-export function Materials({ parts, selected, select, remove, disabled = false }: {
+
+function cleanError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const msg = err.message.split('Error: ').at(-1)?.trim();
+  return msg || fallback;
+}
+
+function MaterialMediaTools({ part, chosen, disabled, onOcrApply, onAddQuote }: {
+  part: Part;
+  chosen: number[];
+  disabled: boolean;
+  onOcrApply?: ((key: string, segments: Segment[]) => void) | undefined;
+  onAddQuote?: ((material: Material) => void) | undefined;
+}) {
+  const list = part.segments ?? [];
+  const imageIndices = chosen.filter((n) => !!list[n]?.imageUrl);
+  const nonImageCount = chosen.length - imageIndices.length;
+  const [panel, setPanel] = useState<'none' | 'ocr' | 'imageSearch'>('none');
+  const [purpose, setPurpose] = useState<OcrPurpose>('text_recognition');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [hits, setHits] = useState<ImageSearchHit[] | null>(null);
+  const opRef = useRef<string | null>(null);
+
+  useEffect(() => () => {
+    if (opRef.current) void window.chat.cancelMediaOp(opRef.current);
+  }, []);
+
+  if (!imageIndices.length && !notice && !hits) return null;
+
+  function cancelActive() {
+    const currentOp = opRef.current;
+    if (currentOp) {
+      opRef.current = null;
+      void window.chat.cancelMediaOp(currentOp);
+    }
+    setBusy(false);
+    setPanel('none');
+  }
+
+  async function runOcr() {
+    if (!onOcrApply || busy || !imageIndices.length) return;
+    const opId = crypto.randomUUID();
+    opRef.current = opId;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const targetPages = imageIndices.map((idx) => {
+        const seg = list[idx]!;
+        return {
+          location: seg.location,
+          ...(seg.imageUrl ? { imageUrl: seg.imageUrl } : {}),
+        };
+      });
+      const res = await window.chat.recognizeOcr(opId, {
+        confirmed: true,
+        title: part.title,
+        purpose,
+        pages: targetPages,
+      });
+      if (opRef.current !== opId) return;
+      const nextSegments = list.map((seg) => ({ ...seg }));
+      imageIndices.forEach((segIdx, pos) => {
+        const recognized = res.pages[pos];
+        if (!recognized) return;
+        const baseLoc = nextSegments[segIdx]!.location.replace(/ · OCR$/, '');
+        nextSegments[segIdx] = {
+          location: `${baseLoc} · OCR`,
+          text: recognized.text,
+        };
+      });
+      onOcrApply(part.key, nextSegments);
+      setPanel('none');
+      setNotice(`已完成 ${res.pages.length} 页 OCR 文字识别，已保留页码与来源并替换所选图片片段。`);
+    } catch (err) {
+      if (opRef.current !== opId) return;
+      setError(cleanError(err, 'OCR 识别失败，原图片已保留。'));
+    } finally {
+      if (opRef.current === opId) opRef.current = null;
+      setBusy(false);
+    }
+  }
+
+  async function runImageSearch() {
+    if (busy || imageIndices.length !== 1) return;
+    const imgSeg = list[imageIndices[0]!];
+    if (!imgSeg?.imageUrl) return;
+    const opId = crypto.randomUUID();
+    opRef.current = opId;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await window.chat.imageSearchByImage(opId, {
+        confirmed: true,
+        imageDataUrl: imgSeg.imageUrl,
+        ...(searchQuery.trim() && { query: searchQuery.trim() }),
+      });
+      if (opRef.current !== opId) return;
+      setHits(res.results);
+      setPanel('none');
+      if (!res.results.length) setNotice('未找到匹配的公开图片来源。');
+    } catch (err) {
+      if (opRef.current !== opId) return;
+      setError(cleanError(err, '以图搜图失败，原图片已保留。'));
+    } finally {
+      if (opRef.current === opId) opRef.current = null;
+      setBusy(false);
+    }
+  }
+
+  function quoteHits() {
+    if (!onAddQuote || !hits?.length) return;
+    const lines = hits.slice(0, 6).map((hit, idx) => {
+      const meta = [hit.siteName, hit.publishedAt, hit.width && hit.height ? `${hit.width}×${hit.height}` : '']
+        .filter(Boolean).join(' · ');
+      const detail = [hit.title, hit.pageUrl, meta, hit.snippet || hit.alt].filter(Boolean).join('\n');
+      return `[${idx + 1}] ${detail}`;
+    }).join('\n\n');
+    onAddQuote({
+      title: `以图搜图来源 · ${part.title}`,
+      text: lines.slice(0, 6000),
+    });
+    setNotice('已将搜图来源文字添为草稿引用。');
+  }
+
+  return <div className="media-tools">
+    {imageIndices.length > 0 && <div className="media-actions">
+      {onOcrApply && <button type="button" disabled={disabled || busy}
+        onClick={() => { setError(''); setNotice(''); setPanel(panel === 'ocr' ? 'none' : 'ocr'); }}>
+        <ScanText/>OCR 识别文字
+      </button>}
+      <button type="button" disabled={disabled || busy || imageIndices.length !== 1}
+        title={imageIndices.length !== 1 ? '以图搜图仅支持单张图片，请只勾选 1 张图' : '将当前单张图片发送至 DeepSeek 以图搜图服务'}
+        onClick={() => { setError(''); setNotice(''); setPanel(panel === 'imageSearch' ? 'none' : 'imageSearch'); }}>
+        <Search/>以图搜图
+      </button>
+    </div>}
+
+    {panel === 'ocr' && <div className="media-panel" role="region" aria-label="OCR 识别确认">
+      <p>
+        仅将当前勾选的 {imageIndices.length} 页图片发送至 DeepSeek OCR 服务
+        {nonImageCount > 0 ? `（其余 ${nonImageCount} 段纯文本已在本地提取，未选页面绝不外发）` : '（未选页面绝不外发）'}。
+        OCR 仅提取文字，图表语义仍走视觉分析，可能产生额外费用。
+      </p>
+      <div className="media-controls">
+        <label>识别模式
+          <select aria-label="OCR 识别模式" value={purpose} disabled={busy}
+            onChange={(e) => setPurpose(e.target.value as OcrPurpose)}>
+            <option value="text_recognition">纯文字识别</option>
+            <option value="rich_layout_recognition">版面与表格识别</option>
+          </select>
+        </label>
+        <button type="button" onClick={cancelActive}>{busy ? '停止' : '取消'}</button>
+        <button type="button" className="confirm-media" disabled={busy} onClick={() => void runOcr()}>
+          {busy ? '正在识别…' : '确认识别'}
+        </button>
+      </div>
+    </div>}
+
+    {panel === 'imageSearch' && <div className="media-panel" role="region" aria-label="以图搜图确认">
+      <p>
+        仅将当前选中的 1 张图片发送至 DeepSeek 以图搜图服务（不含对话历史与其他文件，不开启普通联网，不自动加载外部图片，可能产生额外费用）。
+      </p>
+      <input type="text" aria-label="搜图补充词" value={searchQuery} disabled={busy} maxLength={200}
+        placeholder="可选：补充公开检索关键词…" onChange={(e) => setSearchQuery(e.target.value)}/>
+      <div className="media-controls">
+        <button type="button" onClick={cancelActive}>{busy ? '停止' : '取消'}</button>
+        <button type="button" className="confirm-media" disabled={busy} onClick={() => void runImageSearch()}>
+          {busy ? '正在搜图…' : '确认搜图'}
+        </button>
+      </div>
+    </div>}
+
+    {error && <small className="error media-feedback" role="alert">{error}</small>}
+    {notice && <small className="media-feedback" role="status">{notice}</small>}
+
+    {hits && hits.length > 0 && <div className="image-search-results" role="region" aria-label="以图搜图结果">
+      <div className="image-search-head">
+        <strong>公开图片来源 · {hits.length} 条</strong>
+        <small>仅显示文字元数据与安全链接，不自动加载外部图片</small>
+        {onAddQuote && <button type="button" disabled={disabled} onClick={quoteHits}>添为文字引用</button>}
+        <button type="button" onClick={() => setHits(null)}>收起</button>
+      </div>
+      <ul>
+        {hits.map((hit, idx) => <li key={hit.pageUrl + idx}>
+          <Link url={hit.pageUrl}>{hit.title}</Link>
+          <small>
+            {[hit.siteName, hit.publishedAt, hit.width && hit.height ? `${hit.width}×${hit.height}` : '']
+              .filter(Boolean).join(' · ') || hit.pageUrl}
+          </small>
+          {(hit.snippet || hit.alt) && <p>{hit.snippet || hit.alt}</p>}
+        </li>)}
+      </ul>
+    </div>}
+  </div>;
+}
+
+export function Materials({ parts, selected, select, remove, disabled = false, onOcrApply, onAddQuote }: {
   parts: Part[]; selected: number[][]; select: SelectParts; remove?: (key: string) => void; disabled?: boolean;
+  onOcrApply?: ((key: string, segments: Segment[]) => void) | undefined;
+  onAddQuote?: ((material: Material) => void) | undefined;
 }) {
   const locked = disabled || !remove;
   return <div className="materials">{parts.map((p, i) => {
@@ -145,6 +349,8 @@ export function Materials({ parts, selected, select, remove, disabled = false }:
           /\.docx$/i.test(p.title) ? '提取正文段落，不含插图和页眉。' :
           /\.xlsx$/i.test(p.title) ? '提取可见工作表的单元格及缓存值，不计算公式。' :
           /\.[ct]sv$/i.test(p.title) ? '按记录计行，后续片段附短首行。' : first?.imageUrl ? '图片仅发送首帧，长边最多 1600 像素。' : '按行提取正文。'}</small>}
+        {list && remove && <MaterialMediaTools part={p} chosen={chosen} disabled={locked}
+          onOcrApply={onOcrApply} onAddQuote={onAddQuote}/>}
         {list && list.length > 1 && <div className="pick-row">
           <span>仅发送勾选内容 · 自动选取最多 4 段</span>
           {remove && <><button type="button" disabled={locked} onClick={() => select(p.key, [])}>清空</button>

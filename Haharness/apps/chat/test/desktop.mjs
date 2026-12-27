@@ -2,6 +2,7 @@ import { checkComposerStability, checkLayout, checkPreferences, checkWhileWritin
 import { checkAccountDesktop } from './account-desktop.mjs';
 import { checkModelSelectionDesktop } from './model-desktop.mjs';
 import { checkVisionDesktop } from './vision-desktop.mjs';
+import { checkMediaDesktop } from './media-desktop.mjs';
 import { checkAgent, checkDiagnostics, checkRecoveryAttachmentOrder, checkSecondRoundDesktop, checkThirdRoundDesktop } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -27,21 +28,24 @@ async function start() {
   assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
   // 仅替换测试进程的网络端点，仍然执行 Chat、Hacore、解析器、IPC 和渲染。
   await app.evaluate(() => {
-    globalThis.fetch = async (_, { body, signal }) => {
-      const { messages, stream, tools, thinking } = JSON.parse(body);
-      globalThis.thinking = thinking.type;
-      const last = messages.at(-1);
+    globalThis.fetch = async (reqUrl, { body, signal } = {}) => {
+      const target = String(reqUrl);
       const url = 'https://example.org/haharness';
-      if (tools?.[0].type === 'deepseek_web_search') {
+      if (target.endsWith('/v1/tools/search')) {
         if (globalThis.pauseWeb) return new Promise((_, reject) => {
           signal.addEventListener('abort', () => { globalThis.webStopped = true; reject(signal.reason); });
         });
-        const sources = [{ url, title: '工具调用示例' }];
-        return Response.json({ model: 'offline', choices: [{ finish_reason: 'stop', message: {
-          role: 'assistant', content: '网页摘要', server_tool_calls: [{ calls: [
-            { type: 'deepseek_web_search', status: 'completed', sources }] }],
-        } }] });
+        return Response.json({ results: [{ url, title: '工具调用示例', snippet: '网页摘要', site_name: 'Example' }] });
       }
+      if (target.endsWith('/v1/tools/fetch')) {
+        if (globalThis.pauseWeb) return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => { globalThis.webStopped = true; reject(signal.reason); });
+        });
+        return Response.json({ title: '工具调用示例', content: '网页摘要全文' });
+      }
+      const { messages, stream, tools, thinking } = JSON.parse(body);
+      globalThis.thinking = thinking.type;
+      const last = messages.at(-1);
       if(last.role==='user' && last.content.toString().endsWith('研究测试申请') && tools?.some(t=>t.function?.name==='tools_request')) {
         const tool_calls=[{index:0,id:'req1',type:'function',function:{name:'tools_request',arguments:JSON.stringify({id:'deep_research',reason:'交叉核对公开来源'})}}];
         return new Response('data: '+JSON.stringify({model:'offline',choices:[{delta:{tool_calls},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n');
@@ -125,6 +129,9 @@ try {
   } else if (process.argv.includes('--vision')) {
     await checkVisionDesktop(page, app);
     console.log('Electron vision desktop test passed');
+  } else if (process.argv.includes('--media')) {
+    await checkMediaDesktop(page, app);
+    console.log('Electron media desktop test passed');
   } else if (process.argv.includes('--round2')) {
     await checkSecondRoundDesktop(page, app);
     console.log('Electron round2 desktop test passed');
@@ -430,6 +437,7 @@ try {
   ({ page, app } = await checkRecoveryAttachmentOrder(page, app, profile, restart));
   await checkModelSelectionDesktop(page, app);
   await checkVisionDesktop(page, app);
+  await checkMediaDesktop(page, app);
   await closeApp();
   await checkAccountDesktop();
   console.log('Electron offline smoke test passed');

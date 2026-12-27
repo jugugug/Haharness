@@ -1,8 +1,8 @@
 import type { Reference, NotebookState, Mutation } from '@haharness/memory/profile';
-import type { DeepSeekModelId, ReasoningEffort } from '@haharness/model';
+import type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort } from '@haharness/model';
 export { categories, suggestedUsage, type Category, type Usage, type Reference, type Note,
   type Preferences, type NotebookState, type Mutation } from '@haharness/memory/profile';
-export type { DeepSeekModelId, ReasoningEffort };
+export type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort };
 
 export interface Segment {
   location: string;
@@ -244,12 +244,40 @@ export interface DeleteKeyResult {
   status: AccountStatus;
 }
 
+export interface ImageSearchByImageInput {
+  confirmed: boolean;
+  imageDataUrl: string;
+  query?: string;
+  count?: number;
+}
+
+export interface ImageSearchByImageResult {
+  results: ImageSearchHit[];
+}
+
+export interface OcrRecognizeInput {
+  confirmed: boolean;
+  title: string;
+  purpose?: OcrPurpose;
+  pages: { location: string; imageUrl?: string }[];
+}
+
+export interface OcrRecognizeResult {
+  purpose: OcrPurpose;
+  pages: { location: string; text: string; finishReason?: string }[];
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
 export interface Desktop {
   accountStatus(): Promise<AccountStatus>;
   accountVerify(apiKey: string): Promise<VerifyKeyResult>;
   accountSave(apiKey: string): Promise<SaveKeyResult>;
   accountRefresh(): Promise<AccountStatus & { refreshError?: { code: string; message: string } }>;
   accountDelete(options?: { stopActive?: boolean }): Promise<DeleteKeyResult>;
+  imageSearchByImage(opId: string, input: ImageSearchByImageInput): Promise<ImageSearchByImageResult>;
+  recognizeOcr(opId: string, input: OcrRecognizeInput): Promise<OcrRecognizeResult>;
+  cancelMediaOp(opId: string): Promise<void>;
   choices(query?: string): Promise<Choice[]>;
   diagnostic(run: string): Promise<string | undefined>;
   copyText(text: string): Promise<void>;

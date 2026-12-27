@@ -25,7 +25,11 @@ console.log(reply.text);
 
 `generateMessage` 由 `createDeepSeekMessages` 提供。输入包含 messages、tools 和可选的 signal、onDelta。工具 ID 中的点映射为下划线，映射冲突会在本地拒绝。支持流式和整段返回。模型可返回非空最终文本或带 ID 的 toolCalls，arguments 保留 JSON 原文。流式按 index 拼接，等待完整终止事件后才返回调用。下一步必须按调用 ID 提供 tool 消息。模型包不执行客户端函数。
 
-`lookupWeb` 由 `createDeepSeekWeb` 提供，使用相同密钥和端点。每次只传入一个查询或链接及固定指令，声明对应的 [服务端联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)。只有成功的服务端调用并有网页来源才返回摘要和 pages。摘要由模型生成，不能等同于网页原文。服务端决定实际搜索和抓取行为，可能产生额外费用。
+`lookupWeb` 由 `createDeepSeekWeb` 提供，直接调用 DeepSeek 独立的 [Search](https://api-docs.deepseek.com/zh-cn/guides/search/)（`POST /v1/tools/search`，`type: 'text'`）与 [Fetch](https://api-docs.deepseek.com/zh-cn/guides/fetch/)（`POST /v1/tools/fetch`）接口，不触发额外的 Chat Completions 搜索推理，也不在失败时自动回退到另一条付费路径。搜索返回 `mode: 'search'`、公开来源列表（含 `snippet`、`siteName`、`publishedAt`）及空结果容错；抓取校验公开 HTTP/HTTPS 网址后返回 `mode: 'fetch'` 与 Markdown 正文。
+
+`searchImages` 由 `createDeepSeekImageSearch` 提供，调用 `POST /v1/tools/search` 支持 `text_to_image` 与 `image_to_image`（剥离 `data:` 前缀传纯 Base64，可选归一化裁剪区域），仅返回公开来源元数据（标题、网页链接、站点名、尺寸、替代文本），绝不自动下载或加载第三方图片资源。
+
+`recognizeOcr` 由 `createDeepSeekOcr` 提供，调用 `POST /v1/tools/ocr`（`multipart/form-data` 严格仅传 `file` 与 `purpose` 两字段，支持 `text_recognition` 与 `rich_layout_recognition`），按 `index` 排序返回各页提取文字与 Token 用量。
 
 `inspectImage` 由 `createDeepSeekVision` 提供，作为有边界的辅助识图能力（默认调用 `deepseek-flash`，关闭思考、不携带对话历史、不开放工具或自主循环），仅接收 1 至 4 张本地解析后的 PNG/JPEG 数据 URL 和具体问题，返回观察正文与用量统计。
 

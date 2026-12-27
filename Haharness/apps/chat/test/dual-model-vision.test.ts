@@ -357,7 +357,7 @@ test('Pro 共用同一套来源与 Loop：研究批准/拒绝、粘贴提及无�
   }, noop);
   assert.equal(webCalls, 0);
 
-  // 3. 批准深度研究申请 -> 经过渡期 Flash 联网执行并标记辅助服务，主模型全程保持 Pro
+  // 3. 批准深度研究申请 -> 走独立 DeepSeek Search 服务并标记辅助服务，主模型全程保持 Pro
   let handledApprove = false;
   const approved = await db.ask('ok-r', { type: 'send', question: '请申请研究', model: 'deepseek-v4-pro' }, (thread) => {
     const run = thread.messages.at(-1)?.run;
@@ -368,7 +368,7 @@ test('Pro 共用同一套来源与 Loop：研究批准/拒绝、粘贴提及无�
   }, noop);
   assert.equal(webCalls, 1);
   const webAction = approved.thread.messages.at(-1)?.actions?.find((a) => a.title === '联网搜索');
-  assert.equal(webAction?.auxiliary, 'DeepSeek Flash');
+  assert.equal(webAction?.auxiliary, 'DeepSeek Search');
   assert.equal(approved.thread.messages.at(-1)?.model, 'deepseek-v4-pro');
 
   // 4. Pro 记忆写入防重

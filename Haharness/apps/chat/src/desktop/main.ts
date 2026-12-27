@@ -5,6 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DeepSeekAccountManager } from './account.js';
+import { runHostImageSearch, runHostOcr } from './media-services.js';
 import type { Action, Annotation, Mutation } from './protocol.js';
 import { publicUrl } from './protocol.js';
 import { Conversations } from './conversations.js';
@@ -111,6 +112,64 @@ function openWindow() {
     const stopActive = options && 'stopActive' in options && (options as { stopActive?: unknown }).stopActive === true;
     return account.remove(stopActive ? { stopActive: true } : undefined);
   });
+  const mediaOps = new Map<string, AbortController>();
+  handle('chat:imageSearch', async (opId, raw) => {
+    const id = threadId(opId, '无效操作标识');
+    if (!raw || typeof raw !== 'object') throw new Error('无效以图搜图参数');
+    const rec = raw as Record<string, unknown>;
+    const controller = new AbortController();
+    mediaOps.set(id, controller);
+    try {
+      const res = await runHostImageSearch(account.runtime().core, {
+        confirmed: rec.confirmed === true,
+        imageDataUrl: typeof rec.imageDataUrl === 'string' ? rec.imageDataUrl : '',
+        ...(typeof rec.query === 'string' && rec.query.trim() && { query: rec.query.trim().slice(0, 500) }),
+        ...(typeof rec.count === 'number' && Number.isSafeInteger(rec.count) && { count: rec.count }),
+      }, controller.signal);
+      return { results: [...res.results] };
+    } finally {
+      mediaOps.delete(id);
+    }
+  });
+  handle('chat:ocr', async (opId, raw) => {
+    const id = threadId(opId, '无效操作标识');
+    if (!raw || typeof raw !== 'object') throw new Error('无效 OCR 参数');
+    const rec = raw as Record<string, unknown>;
+    const pages = Array.isArray(rec.pages)
+      ? rec.pages.slice(0, 8).map((p) => {
+          const item = p && typeof p === 'object' ? (p as Record<string, unknown>) : {};
+          return {
+            location: typeof item.location === 'string' ? item.location.slice(0, 120) : '页面',
+            ...(typeof item.imageUrl === 'string' && { imageUrl: item.imageUrl }),
+          };
+        })
+      : [];
+    const controller = new AbortController();
+    mediaOps.set(id, controller);
+    try {
+      const res = await runHostOcr(account.runtime().core, {
+        confirmed: rec.confirmed === true,
+        title: typeof rec.title === 'string' ? rec.title.slice(0, 160) : '图片',
+        ...(rec.purpose === 'rich_layout_recognition'
+          ? { purpose: 'rich_layout_recognition' as const }
+          : { purpose: 'text_recognition' as const }),
+        pages,
+      }, controller.signal);
+      return {
+        purpose: res.purpose,
+        pages: res.pages.map((p) => ({ ...p })),
+        ...(res.inputTokens !== undefined && { inputTokens: res.inputTokens }),
+        ...(res.outputTokens !== undefined && { outputTokens: res.outputTokens }),
+      };
+    } finally {
+      mediaOps.delete(id);
+    }
+  });
+  handle('chat:cancelMedia', (opId) => {
+    const id = threadId(opId, '无效操作标识');
+    mediaOps.get(id)?.abort();
+    mediaOps.delete(id);
+  });
   handle('chat:choices', (query = '') => {
     if (typeof query !== 'string' || query.length > 128) throw new Error('无效的提及查询');
     return chats.choices(query);
@@ -203,7 +262,11 @@ function openWindow() {
       if (!contents.isDestroyed()) contents.send('chat:delta', id, delta, token);
     });
   });
-  window.once('closed', () => chats.close());
+  window.once('closed', () => {
+    for (const controller of mediaOps.values()) controller.abort();
+    mediaOps.clear();
+    chats.close();
+  });
   window.once('ready-to-show', () => window.show());
   void window.loadURL(page);
 }

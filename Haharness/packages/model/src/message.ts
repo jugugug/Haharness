@@ -35,10 +35,79 @@ export interface WebRequest {
   text: string;
   signal: AbortSignal;
 }
+export interface WebPage {
+  title: string;
+  url: string;
+  snippet?: string;
+  siteName?: string;
+  publishedAt?: string;
+}
 export interface WebResponse extends GeneratedText {
-  pages: { title: string; url: string }[];
+  pages: WebPage[];
+  mode?: 'search' | 'fetch';
 }
 export const lookupWeb = defineCapability<WebRequest, WebResponse>('model.lookupWeb');
+
+export interface ImageSearchRegion {
+  readonly xMin: number;
+  readonly yMin: number;
+  readonly xMax: number;
+  readonly yMax: number;
+}
+export type ImageSearchRequest =
+  | {
+      readonly kind: 'text_to_image';
+      readonly query: string;
+      readonly count?: number;
+      readonly signal?: AbortSignal;
+    }
+  | {
+      readonly kind: 'image_to_image';
+      readonly imageDataUrl: string;
+      readonly query?: string;
+      readonly count?: number;
+      readonly region?: ImageSearchRegion;
+      readonly signal?: AbortSignal;
+    };
+export interface ImageSearchHit {
+  readonly title: string;
+  readonly pageUrl: string;
+  readonly siteName?: string;
+  readonly publishedAt?: string;
+  readonly snippet?: string;
+  readonly imageUrl?: string;
+  readonly alt?: string;
+  readonly width?: number;
+  readonly height?: number;
+}
+export interface ImageSearchResponse {
+  readonly kind: 'text_to_image' | 'image_to_image';
+  readonly results: readonly ImageSearchHit[];
+}
+export const searchImages = defineCapability<ImageSearchRequest, ImageSearchResponse>('model.searchImages');
+
+export type OcrPurpose = 'text_recognition' | 'rich_layout_recognition';
+export interface OcrRequest {
+  readonly fileName: string;
+  readonly mimeType: string;
+  readonly bytes: Uint8Array;
+  readonly purpose?: OcrPurpose;
+  readonly signal?: AbortSignal;
+}
+export interface OcrPage {
+  readonly index: number;
+  readonly text: string;
+  readonly finishReason?: string;
+}
+export interface OcrResponse {
+  readonly id?: string;
+  readonly purpose: OcrPurpose;
+  readonly pageCount: number;
+  readonly pages: readonly OcrPage[];
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+}
+export const recognizeOcr = defineCapability<OcrRequest, OcrResponse>('model.recognizeOcr');
 
 export interface VisionInspectInput {
   readonly images: readonly string[];
