@@ -5,13 +5,20 @@ const transport = globalThis.fetch;
 const natural = process.argv[3] === '--natural';
 const limit = Number(process.argv[4] ?? (natural ? 30 : 21));
 if (!Number.isSafeInteger(limit) || limit <= 0 || limit > 100) throw Error('无效的批次上限');
+const allowedEndpoints = new Set([
+  'https://api.deepseek.com/chat/completions',
+  'https://api.deepseek.com/v1/tools/search',
+  'https://api.deepseek.com/v1/tools/fetch',
+]);
 let paid = 0, capped = false;
 globalThis.fetch = (url, options) => {
-  if (url !== 'https://api.deepseek.com/chat/completions') throw Error('非测试端点');
+  if (!allowedEndpoints.has(String(url))) throw Error('非测试端点: ' + url);
   if (paid >= limit) { capped = true; throw Error('请求超限'); }
-  const last=JSON.parse(options.body).messages.findLast(m=>m.tool_calls);
-  console.log('request', ++paid,last?.tool_calls.filter(t=>t.function.name==='web_read').map(t=>t.function.arguments.slice(0,80)));
-  return transport(url,options);
+  const body = options?.body ? JSON.parse(String(options.body)) : {};
+  const last = Array.isArray(body.messages) ? body.messages.findLast((m) => m.tool_calls) : undefined;
+  console.log('request', ++paid, String(url).replace('https://api.deepseek.com', ''),
+    last?.tool_calls?.filter((t) => t.function.name === 'web_read').map((t) => t.function.arguments.slice(0, 80)) ?? '');
+  return transport(url, options);
 };
 for (const scenario of natural ? ['approve'] : ['reject','approve','direct']) {
   const db = new Conversations(':memory:', () => createRuntime());
