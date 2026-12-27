@@ -55,7 +55,12 @@ export function ModelEffortPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [modelsExpanded, setModelsExpanded] = useState(false);
-  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number }>({ left: 8, bottom: 56, width: 268 });
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number }>({
+    left: 8,
+    bottom: 56,
+    width: 268,
+    maxHeight: 360,
+  });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -76,21 +81,62 @@ export function ModelEffortPicker({
   function computePosition() {
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const width = Math.min(268, window.innerWidth - 16);
-    const estHeight = modelsExpanded ? 310 : 210;
-    const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width));
-    const spaceAbove = rect.top - 8;
-    const spaceBelow = window.innerHeight - rect.bottom - 8;
-    if (spaceAbove >= estHeight || spaceAbove >= spaceBelow) {
-      setPos({ left, bottom: Math.max(8, window.innerHeight - rect.top + 6), width });
+    const margin = 8;
+    const gap = 6;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(280, Math.max(180, vw - margin * 2));
+    const left = Math.max(margin, Math.min(vw - width - margin, Math.round(rect.right - width)));
+
+    const spaceAbove = Math.max(0, Math.floor(rect.top - gap - margin));
+    const spaceBelow = Math.max(0, Math.floor(vh - rect.bottom - gap - margin));
+    const maxViewportHeight = Math.max(120, vh - margin * 2);
+
+    const popEl = popoverRef.current;
+    const borderY = popEl ? Math.max(0, popEl.offsetHeight - popEl.clientHeight) : 2;
+    const naturalHeight = popEl
+      ? Math.ceil(popEl.scrollHeight + borderY)
+      : (modelsExpanded ? 320 : 210);
+
+    let next: { left: number; top?: number; bottom?: number; width: number; maxHeight: number };
+    if (spaceAbove >= naturalHeight) {
+      next = { left, bottom: Math.max(margin, Math.ceil(vh - rect.top + gap)), width, maxHeight: spaceAbove };
+    } else if (spaceBelow >= naturalHeight) {
+      next = { left, top: Math.max(margin, Math.floor(rect.bottom + gap)), width, maxHeight: spaceBelow };
+    } else if (Math.max(spaceAbove, spaceBelow) >= 160) {
+      if (spaceAbove >= spaceBelow) {
+        next = { left, bottom: Math.max(margin, Math.ceil(vh - rect.top + gap)), width, maxHeight: spaceAbove };
+      } else {
+        next = { left, top: Math.max(margin, Math.floor(rect.bottom + gap)), width, maxHeight: spaceBelow };
+      }
     } else {
-      setPos({ left, top: Math.min(window.innerHeight - estHeight - 8, rect.bottom + 6), width });
+      next = { left, top: margin, width, maxHeight: maxViewportHeight };
     }
+
+    setPos((prev) => (
+      prev.left === next.left &&
+      prev.width === next.width &&
+      prev.maxHeight === next.maxHeight &&
+      prev.top === next.top &&
+      prev.bottom === next.bottom
+        ? prev
+        : next
+    ));
   }
 
   useLayoutEffect(() => {
     if (!open) return;
     computePosition();
+  }, [open, modelsExpanded, modelOptions.length, effortUnsupported]);
+
+  useEffect(() => {
+    if (!open || !modelsExpanded) return;
+    requestAnimationFrame(() => {
+      const pop = popoverRef.current;
+      if (pop && pop.scrollHeight > pop.clientHeight) {
+        pop.scrollTop = pop.scrollHeight;
+      }
+    });
   }, [open, modelsExpanded]);
 
   useEffect(() => {
@@ -236,6 +282,7 @@ export function ModelEffortPicker({
         style={{
           left: pos.left,
           width: pos.width,
+          maxHeight: pos.maxHeight,
           ...(pos.top !== undefined ? { top: pos.top } : { bottom: pos.bottom }),
         }}
       >

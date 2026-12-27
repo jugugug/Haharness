@@ -214,6 +214,8 @@ textarea::placeholder { color: var(--muted); }
 
 .model-popover {
   position: fixed; z-index: 30;
+  box-sizing: border-box;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
   padding: 12px 13px 10px; border-radius: 13px;
   background: var(--dialog); color: var(--text);
   border: 1px solid var(--rule);

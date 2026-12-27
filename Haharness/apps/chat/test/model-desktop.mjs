@@ -2,12 +2,41 @@ import assert from 'node:assert/strict';
 
 const effortLabels = { off: '关闭', low: '低', high: '高', max: '最高' };
 
+async function assertPopoverInViewport(page, label) {
+  const { box, vw, vh } = await page.evaluate(() => {
+    const el = document.querySelector('.model-popover');
+    if (!el) return { box: null, vw: window.innerWidth, vh: window.innerHeight };
+    const r = el.getBoundingClientRect();
+    return {
+      box: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+    };
+  });
+  assert.ok(box, `${label}: 浮层必须可见`);
+  assert.ok(box.left >= 0, `${label}: 浮层左侧越界 (${box.left})`);
+  assert.ok(box.top >= 0, `${label}: 浮层顶部越界 (${box.top})`);
+  assert.ok(box.right <= vw + 0.5, `${label}: 浮层右侧越界 (${box.right} > ${vw})`);
+  assert.ok(box.bottom <= vh + 0.5, `${label}: 浮层底部越界 (${box.bottom} > ${vh})`);
+  return box;
+}
+
+async function composerRect(page) {
+  return page.locator('.composer').evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, height: r.height };
+  });
+}
+
 async function configurePicker(page, trigger, { model, effort, screenshotPopover, screenshotModels } = {}) {
   await trigger.click();
   const pop = page.locator('.model-popover');
   await pop.waitFor();
+  await assertPopoverInViewport(page, '打开模型浮层');
   if (model) {
     await pop.getByRole('button', { name: '切换模型' }).click();
+    await page.waitForTimeout(40);
+    await assertPopoverInViewport(page, '展开模型列表');
     if (screenshotModels) await page.screenshot({ path: screenshotModels, scale: 'css' });
     const labelRe = model === 'deepseek-v4-pro' ? /DeepSeek Pro/ : /DeepSeek Flash/;
     await pop.getByRole('option', { name: labelRe }).click();
@@ -123,6 +152,52 @@ export async function checkModelSelectionDesktop(page, app) {
     await page.keyboard.press('Escape');
     await pop.waitFor({ state: 'detached' });
 
+    // Issue #4 专项回归：600x480 窄窗 + 空白新对话（居中输入框）下，收起与展开模型列表四边均不越界、可内部滚动切换且输入框零位移
+    await page.setViewportSize({ width: 600, height: 480 });
+    await page.waitForTimeout(80);
+    const newChatBefore = await composerRect(page);
+    await picker.click();
+    await pop.waitFor();
+    await assertPopoverInViewport(page, '窄窗空白新对话-收起模型列表(浅色)');
+    await pop.getByRole('button', { name: '切换模型' }).click();
+    await page.waitForTimeout(80);
+    await assertPopoverInViewport(page, '窄窗空白新对话-展开模型列表(浅色)');
+    // 验证内部滚动不会误关闭浮层
+    await pop.evaluate((el) => {
+      el.scrollTop = 0;
+      el.dispatchEvent(new Event('scroll', { bubbles: false }));
+      el.scrollTop = el.scrollHeight;
+    });
+    await page.waitForTimeout(30);
+    await pop.waitFor();
+    await page.screenshot({ path: 'build/model-popover-newchat-narrow-expanded.png', scale: 'css' });
+    // 验证受限高度下仍可直接点击展开列表中的 Pro 选项并保持输入框零位移
+    await pop.getByRole('option', { name: /DeepSeek Pro/ }).click();
+    assert.equal(await picker.getAttribute('data-model'), 'deepseek-v4-pro');
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'detached' });
+    // 暗色主题下同样核验窄窗空白新对话展开态四边边界
+    const wasDarkNewChat = await page.locator('html.dark').count() > 0;
+    if (!wasDarkNewChat) await page.getByTitle('深色外观').click();
+    await page.locator('html.dark').waitFor();
+    await picker.click();
+    await pop.waitFor();
+    await pop.getByRole('button', { name: '切换模型' }).click();
+    await page.waitForTimeout(80);
+    await assertPopoverInViewport(page, '窄窗空白新对话-展开模型列表(深色)');
+    await page.screenshot({ path: 'build/model-popover-newchat-narrow-expanded-dark.png', scale: 'css' });
+    await pop.getByRole('option', { name: /DeepSeek Flash/ }).click();
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'detached' });
+    const newChatAfter = await composerRect(page);
+    assert.deepEqual(newChatAfter, newChatBefore, '窄窗空白新对话操作模型浮层后输入框不得发生位移');
+    if (!wasDarkNewChat) {
+      await page.getByTitle('浅色外观').click();
+      await page.locator('html.dark').waitFor({ state: 'detached' });
+    }
+    await page.setViewportSize({ width: 1220, height: 810 });
+    await page.waitForTimeout(60);
+
     await input.fill('会话A第一问');
     await input.press('Enter');
     await page.getByText('模型回复(deepseek-flash/disabled)。').waitFor();
@@ -135,23 +210,29 @@ export async function checkModelSelectionDesktop(page, app) {
     });
     assert.match(await picker.innerText(), /DeepSeek Pro.*思考最高/s);
 
-    // 暗色主题与 600x480 窄窗下分别打开统一弹层截图
+    // 暗色主题与 600x480 窄窗（已有对话）下分别核验收起与展开四边边界并截图
     const wasDark = await page.locator('html.dark').count() > 0;
     if (!wasDark) await page.getByTitle('深色外观').click();
     await page.locator('html.dark').waitFor();
     await picker.click();
     await pop.waitFor();
     await page.waitForTimeout(180);
+    await assertPopoverInViewport(page, '宽窗已有对话-深色');
     await page.screenshot({ path: 'build/model-popover-dark.png', scale: 'css' });
     await page.setViewportSize({ width: 600, height: 480 });
     await page.waitForTimeout(80);
+    const threadNarrowBefore = await composerRect(page);
     await picker.click();
     await pop.waitFor();
-    const popBox = await pop.boundingBox();
-    assert.ok(popBox && popBox.x >= 0 && popBox.x + popBox.width <= 600, '窄窗下模型面板不得溢出视口');
+    await assertPopoverInViewport(page, '窄窗已有对话-收起模型列表(深色)');
     await page.screenshot({ path: 'build/model-popover-narrow.png', scale: 'css' });
+    await pop.getByRole('button', { name: '切换模型' }).click();
+    await page.waitForTimeout(80);
+    await assertPopoverInViewport(page, '窄窗已有对话-展开模型列表(深色)');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await pop.waitFor({ state: 'detached' });
+    assert.deepEqual(await composerRect(page), threadNarrowBefore, '窄窗已有对话操作模型浮层后输入框不得位移');
     await page.setViewportSize({ width: 1220, height: 810 });
     if (!wasDark) {
       await page.getByTitle('浅色外观').click();
@@ -203,6 +284,22 @@ export async function checkModelSelectionDesktop(page, app) {
     const qCard = page.locator('.queue-card');
     await qCard.waitFor();
     const qPicker = qCard.locator('.model-picker-trigger');
+    // 窄窗下排队卡片打开与展开模型列表同样核验四边边界及输入框零位移
+    await page.setViewportSize({ width: 600, height: 480 });
+    await page.waitForTimeout(80);
+    const qNarrowBefore = await composerRect(page);
+    await qPicker.click();
+    await pop.waitFor();
+    await assertPopoverInViewport(page, '窄窗排队卡片-收起模型列表');
+    await pop.getByRole('button', { name: '切换模型' }).click();
+    await page.waitForTimeout(80);
+    await assertPopoverInViewport(page, '窄窗排队卡片-展开模型列表');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'detached' });
+    assert.deepEqual(await composerRect(page), qNarrowBefore, '窄窗排队卡片操作模型浮层后输入框不得位移');
+    await page.setViewportSize({ width: 1220, height: 810 });
+    await page.waitForTimeout(60);
     await configurePicker(page, qPicker, { model: 'deepseek-v4-pro', effort: 'max' });
     assert.equal(await qPicker.getAttribute('data-model'), 'deepseek-v4-pro');
     assert.equal(await qPicker.getAttribute('data-effort'), 'max');
