@@ -4,7 +4,7 @@
 
 ## DeepSeek API 接入与能力完善 · 2026-12-27
 
-[MODEL-001](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) 已确认，五阶段待开发。用户已经明确需要客户端配置密钥和选择两款 DeepSeek 模型，原“模型管理”的重评条件已满足。按[主模型与 Agent 可用能力](decisions/0021-deepseek.md)依次建设账户、选模与思考、双模型与辅助识图、独立检索与 OCR、语音及其他模型能力。范围和逐阶段验收见[专项计划](deepseek-plan.md)。
+[MODEL-001](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) 已确认。用户已经明确需要客户端配置密钥和选择两款 DeepSeek 模型，原“模型管理”的重评条件已满足。按[主模型与 Agent 可用能力](decisions/0021-deepseek.md)依次建设账户、选模与思考、双模型与辅助识图、独立检索与 OCR、语音及其他模型能力。阶段进度与验收入口见上述待办。
 
 ## Harness 组件归属 · 2026-12-27
 
@@ -12,7 +12,7 @@
 
 ## 跨模块发现 · 2026-12-27
 
-前三阶段已完成，未发布。按[决定 0019](decisions/0019-discovery.md)依次交付 [Hacore 类型目录](../../agent/completed.md#core-001-跨模块声明与发现)、[Chat 来源迁移](../../agent/completed.md#core-002-chat-迁移既有来源)、[Agent 按用途查找](../../agent/completed.md#core-003-agent-按用途查找)。见[离线、桌面与 Flash 验收](evaluation.md#跨模块发现验收)。DeepSeek 账户、模型选择与新工具后续列入 [MODEL-001](deepseek-plan.md)。
+前三阶段已完成，未发布。按[决定 0019](decisions/0019-discovery.md)依次交付 [Hacore 类型目录](../../agent/completed.md#core-001-跨模块声明与发现)、[Chat 来源迁移](../../agent/completed.md#core-002-chat-迁移既有来源)、[Agent 按用途查找](../../agent/completed.md#core-003-agent-按用途查找)。见[离线、桌面与 Flash 验收](evaluation.md#跨模块发现验收)。DeepSeek 账户、模型选择与新工具后续列入 [MODEL-001](#deepseek-api-接入与能力完善--2026-12-27)。
 
 ## 运行中追加消息与诊断入口 · 已完成三轮开发与复审修复（未发布）
 
@@ -24,7 +24,7 @@
 
 ## 轻量 Task · v0.0.6
 
-2026-12-26 随 [v0.0.6](../../CHANGELOG.md#v006) 交付，包含桌面外观、任务恢复、双层预算、研究授权及 Ability。见[开发计划与验收](task-plan.md)和[决定 0017](decisions/0017-manage-task.md)。在 [@haharness/ability](../packages/ability/src/manage/task.ts) 下提供 `manage/task`（单一扁平工具 `task.manage`，支持 `create`/`update`/`view`/`finish`/`cancel`、稳定步骤 ID、合并推进与自动结项），在 [Chat](../apps/chat/src/desktop/tools.ts) 接入按需提及 `@Task`、持续注入当前清单与旧快照折叠，取消 Task 独立次数上限改由现有 Loop 总预算统一约束。桌面 [执行界面](../apps/chat/ui/execution.tsx) 在工具日志上方独立呈现可折叠清单，保留旧 `plans` 只读兼容。离线验收见[Ability 单测](../packages/ability/test/task.test.ts)、[Chat 任务测试](../apps/chat/test/task.test.ts)与[桌面回归](../apps/chat/test/agent-desktop.mjs)，实测记录见[轻量 Task 评估](evaluation.md#轻量-task-行为实测--2026-12-26)。Web 来源问题仍留在[待办](../../agent/backlog.md#chat-003-网页来源覆盖与引用统计)。
+2026-12-26 随 [v0.0.6](../../CHANGELOG.md#v006) 交付，包含桌面外观、任务恢复、双层预算、研究授权及 Ability。见[交付记录](../../agent/completed.md#chat-003a-研究任务的逐步进度)和[决定 0017](decisions/0017-manage-task.md)。在 [@haharness/ability](../packages/ability/src/manage/task.ts) 下提供 `manage/task`（单一扁平工具 `task.manage`，支持 `create`/`update`/`view`/`finish`/`cancel`、稳定步骤 ID、合并推进与自动结项），在 [Chat](../apps/chat/src/desktop/tools.ts) 接入按需提及 `@Task`、持续注入当前清单与旧快照折叠，取消 Task 独立次数上限改由现有 Loop 总预算统一约束。桌面 [执行界面](../apps/chat/ui/execution.tsx) 在工具日志上方独立呈现可折叠清单，保留旧 `plans` 只读兼容。离线验收见[Ability 单测](../packages/ability/test/task.test.ts)、[Chat 任务测试](../apps/chat/test/task.test.ts)与[桌面回归](../apps/chat/test/agent-desktop.mjs)，实测记录见[轻量 Task 评估](evaluation.md#轻量-task-行为实测--2026-12-26)。Web 来源问题仍留在[待办](../../agent/backlog.md#chat-003-网页来源覆盖与引用统计)。
 
 ## 这一阶段要解决什么
 
@@ -119,7 +119,7 @@
 
 ## 深度思考开关
 
-以下为早期单模型交付记录。新增档位与选模的验收见[第二阶段计划](deepseek-plan.md#第二阶段-输入框选模与思考强度)。
+以下为早期单模型交付记录。新增档位与选模的验收见[MODEL-001 第二阶段](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善)。
 
 **第二阶段已实现**　[协议适配](../packages/model/src/deepseek.ts) · [回传与拒绝测试](../packages/model/test/message.test.ts) · [真实模型验证](../apps/chat/test/thinking.mjs)。按发送选择，默认关闭，思考与联网权限独立。状态以真实响应片段确认。[决策 0008](decisions/0008-chat-turns.md)
 

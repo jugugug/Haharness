@@ -2,21 +2,21 @@
 
 [当前交接](handoff.md) · [已完成任务](completed.md) · [开发计划](../Haharness/docs/roadmap.md) · [技术债](technical-debt.md)
 
-这里只保留待开发和开发中的任务。登记不代表已排期。接手、拆分和归档按[任务流转与状态同步](agent.md#任务流转与状态同步)执行。
+这里只保留待开发和开发中的任务。登记不代表已排期。接手、拆分和归档按[任务流转与状态同步](agent.md#任务流转与状态同步)执行。复杂任务按[专项计划管理](agent.md#专项计划管理)链接实施方案，阶段进度在本页更新。
 
 ## MODEL-001 DeepSeek API 接入与能力完善
 
-**待开发 · 负责人已确认五阶段 · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](../Haharness/docs/deepseek-plan.md) · [交接基线](handoff.md#下一项工作)
+**待开发 · 负责人已确认五阶段 · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [交接基线](handoff.md#下一项工作)
 
 **现状与目标**　当前从[环境配置](../Haharness/apps/chat/src/runtime.ts)读取密钥，[模型请求](../Haharness/packages/model/src/deepseek.ts)固定使用 Flash，思考只有开关。用户应能在桌面配置和验证 DeepSeek、查看余额，在输入框选择主模型和思考强度，按授权调用跨组件工具。主模型负责决策，独立服务和辅助模型可以补充能力。
 
 | 阶段 | 交付与验收入口 | 状态 |
 | --- | --- | --- |
-| 1 | [账户、密钥验证、余额与安全存储](../Haharness/docs/deepseek-plan.md#第一阶段-账户与凭据) | 待开发 |
-| 2 | [Flash / Pro 与思考强度、草稿和运行配置隔离](../Haharness/docs/deepseek-plan.md#第二阶段-输入框选模与思考强度) | 待开发 |
-| 3 | [双模型贯通、Pro 使用 Flash 辅助识图](../Haharness/docs/deepseek-plan.md#第三阶段-双模型贯通与辅助识图) | 待开发 |
-| 4 | [独立搜索、网页抓取、图片搜索与 OCR](../Haharness/docs/deepseek-plan.md#第四阶段-独立搜索抓取图片搜索与-ocr) | 待开发 |
-| 5 | [语音识别与合成、JSON 输出、前缀续写及缓存统计](../Haharness/docs/deepseek-plan.md#第五阶段-语音与其他模型能力) | 待开发 |
+| 1 | [账户、密钥验证、余额与安全存储](plans/MODEL-001-deepseek.md#第一阶段-账户与凭据) | 待开发 |
+| 2 | [Flash / Pro 与思考强度、草稿和运行配置隔离](plans/MODEL-001-deepseek.md#第二阶段-输入框选模与思考强度) | 待开发 |
+| 3 | [双模型贯通、Pro 使用 Flash 辅助识图](plans/MODEL-001-deepseek.md#第三阶段-双模型贯通与辅助识图) | 待开发 |
+| 4 | [独立搜索、网页抓取、图片搜索与 OCR](plans/MODEL-001-deepseek.md#第四阶段-独立搜索抓取图片搜索与-ocr) | 待开发 |
+| 5 | [语音识别与合成、JSON 输出、前缀续写及缓存统计](plans/MODEL-001-deepseek.md#第五阶段-语音与其他模型能力) | 待开发 |
 
 **验收底线**　分别核对实际请求、模型身份、授权、费用和外发范围。不得静默换主模型或丢弃资料，账户操作不开放给 Agent。只做 DeepSeek，排除 FIM。云端持久文件和自动电脑操作另行设计。分阶段验证和更新状态，未完阶段继续保留在待办。
 

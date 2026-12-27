@@ -4,12 +4,12 @@
 
 ## 下一项工作
 
-**交给 Gemini 接手 [MODEL-001](backlog.md#model-001-deepseek-api-接入与能力完善)**。五阶段已确认、均待开发。先读[重构动机](../Haharness/docs/decisions/0019-discovery.md#为什么要重构)、[组件归属](../Haharness/docs/decisions/0020-components.md)和[主模型与 Agent 可用能力](../Haharness/docs/decisions/0021-deepseek.md)，再按[专项计划](../Haharness/docs/deepseek-plan.md)开始第一阶段。暂不接其他厂商。
+**交给 Gemini 接手 [MODEL-001](backlog.md#model-001-deepseek-api-接入与能力完善)**。先读[重构动机](../Haharness/docs/decisions/0019-discovery.md#为什么要重构)、[组件归属](../Haharness/docs/decisions/0020-components.md)和[主模型与 Agent 可用能力](../Haharness/docs/decisions/0021-deepseek.md)，再从待办的阶段表进入专项计划。按[专项计划管理](agent.md#专项计划管理)维护，先验收账户与凭据。暂不接其他厂商。
 
-- **起点**　`dev/harness-components` 包含尚未合并的两轮架构工作，在 `440c304` 与设计登记 `9450e9a` 之后完成了 [CORE-009 至 011](../Haharness/docs/evaluation.md#组件收尾回归)。请从包含这三项修复的分支头接手，勿从旧基线开始。未推送或发布。
+- **起点**　`dev/harness-components` 包含尚未合并的两轮架构工作，在 `440c304` 与设计登记 `9450e9a` 之后完成了 [CORE-009 至 011](../Haharness/docs/evaluation.md#组件收尾回归)。从包含上述修复及专项计划迁移的最新分支头接手。未推送或发布。
 - **第一条验收路径**　从[设置](../Haharness/apps/chat/ui/memory.tsx)、[运行时](../Haharness/apps/chat/src/runtime.ts)和[模型实现](../Haharness/packages/model/src/deepseek.ts)入手。临时用户无密钥启动，用模拟接口验证新密钥、查询余额、保存后发送、更换失败保留原配置并重启复验。
 - **前序结果**　[跨模块发现](../Haharness/docs/evaluation.md#跨模块发现验收)与[组件归属](../Haharness/docs/evaluation.md#harness-组件归属验收)已验收，详见[归档](completed.md)。上轮 DeepSeek 实测已结束，176/500 次，授权不延续。真实调用按[日常验证](delivery.md#日常验证)另行确认。
-- **保留边界**　[CHAT-001 至 003](backlog.md#chat-001-隔轮追问图片时可能凭空回答)仍独立跟踪。遗忘时新增的关联检查无法追补过去已经删除的记忆。新计数器复验 [TD-004](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。旧附件缺少标识的保守恢复与极端断电下 250 ms 刷盘窗口的限制仍在。
+- **保留边界**　[CHAT-001 至 003](backlog.md#chat-001-隔轮追问图片时可能凭空回答)仍独立跟踪。遗忘时新增的关联检查无法追补过去已经删除的记忆。第二阶段调整模型与预算时一并修复 [TD-004 的多轮摘要超限](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。旧附件缺少标识的保守恢复与极端断电下 250 ms 刷盘窗口的限制仍在。
 
 ## 开发基线
 

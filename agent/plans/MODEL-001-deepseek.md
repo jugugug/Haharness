@@ -1,6 +1,6 @@
 # DeepSeek API 接入与能力完善
 
-2026-12-27 · [MODEL-001 待开发](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) · [开发计划](roadmap.md) · [主模型与 Agent 可用能力](decisions/0021-deepseek.md) · [交接](../../agent/handoff.md)
+2026-12-27 · [MODEL-001 任务与阶段进度](../backlog.md#model-001-deepseek-api-接入与能力完善) · [开发计划](../../Haharness/docs/roadmap.md) · [主模型与 Agent 可用能力](../../Haharness/docs/decisions/0021-deepseek.md) · [交接](../handoff.md)
 
 **交付目标**　用户安装桌面 Chat 后，无需编辑配置文件即可完成 DeepSeek 接入。在输入框选用 Flash 或 Pro 及思考强度，依照授权使用同一套记忆、研究、联网、图像和语音能力。用户能看懂谁回答、哪些服务处理了什么资料，以及哪些操作未完成。
 
@@ -8,22 +8,22 @@
 
 ## 接手基线
 
-`440c304` 包含 [Hacore 重构](decisions/0019-discovery.md#为什么要重构)和[组件归属调整](decisions/0020-components.md)。接手时按[当前交接](../../agent/handoff.md)核对所在分支也包含后续的[组件收尾修复](evaluation.md#组件收尾回归)。下表记录现状，以下各阶段均为计划。
+`440c304` 包含 [Hacore 重构](../../Haharness/docs/decisions/0019-discovery.md#为什么要重构)和[组件归属调整](../../Haharness/docs/decisions/0020-components.md)。接手时按[当前交接](../handoff.md)核对所在分支也包含后续的[组件收尾修复](../../Haharness/docs/evaluation.md#组件收尾回归)。下表记录立项时的实现，当前行为以代码和测试为准。工程内的路径与 npm 命令均以仓库内层 `Haharness/` 为根。
 
 | 从哪里看 | 已有行为与本次影响 |
 | --- | --- |
-| [模型实现](../packages/model/src/deepseek.ts)和[契约](../packages/model/src/message.ts) | 共用固定 `deepseek-flash`，思考为布尔值。已有流式、工具调用、图片和独立发起的联网请求。当前联网内部使用 Chat Completions 服务端工具 |
-| [运行时](../apps/chat/src/runtime.ts)和[桌面入口](../apps/chat/src/desktop/main.ts) | 环境变量优先于 `.env`，首次读取后由加载器共享。只写设置文件不能更新已经装配的调用实现 |
-| [设置](../apps/chat/ui/memory.tsx)、[输入框](../apps/chat/ui/conversation.tsx)、[草稿](../apps/chat/ui/drafts.tsx)和[队列](../apps/chat/ui/main.tsx) | 设置尚无模型账户页。已有思考开关、草稿、运行中追加及独立排队。凭据不能存进 Notebook |
-| [来源](../apps/chat/src/desktop/sources.ts)、[任务绑定](../apps/chat/src/desktop/tools.ts)、[会话](../apps/chat/src/desktop/conversations.ts)和[背景](../apps/chat/src/desktop/recall.ts) | 保留声明、权限、来源和修订语义。检查系统说明中的模型身份、请求中的模型、界面显示三者是否一致 |
+| [模型实现](../../Haharness/packages/model/src/deepseek.ts)和[契约](../../Haharness/packages/model/src/message.ts) | 共用固定 `deepseek-flash`，思考为布尔值。已有流式、工具调用、图片和独立发起的联网请求。当前联网内部使用 Chat Completions 服务端工具 |
+| [运行时](../../Haharness/apps/chat/src/runtime.ts)和[桌面入口](../../Haharness/apps/chat/src/desktop/main.ts) | 环境变量优先于 `.env`，首次读取后由加载器共享。只写设置文件不能更新已经装配的调用实现 |
+| [设置](../../Haharness/apps/chat/ui/memory.tsx)、[输入框](../../Haharness/apps/chat/ui/conversation.tsx)、[草稿](../../Haharness/apps/chat/ui/drafts.tsx)和[队列](../../Haharness/apps/chat/ui/main.tsx) | 设置尚无模型账户页。已有思考开关、草稿、运行中追加及独立排队。凭据不能存进 Notebook |
+| [来源](../../Haharness/apps/chat/src/desktop/sources.ts)、[任务绑定](../../Haharness/apps/chat/src/desktop/tools.ts)、[会话](../../Haharness/apps/chat/src/desktop/conversations.ts)和[背景](../../Haharness/apps/chat/src/desktop/recall.ts) | 保留声明、权限、来源和修订语义。检查系统说明中的模型身份、请求中的模型、界面显示三者是否一致 |
 
-已确定的架构边界见 [0021](decisions/0021-deepseek.md)。下文标为“建议”的默认值、交互细节与工程选型供实施者采用，未固化为长期产品约束。涉及新增费用、资料外发或改变原有用户操作语义的取舍需明确告知负责人。
+已确定的架构边界见 [0021](../../Haharness/docs/decisions/0021-deepseek.md)。下文标为“建议”的默认值、交互细节与工程选型供实施者采用，未固化为长期产品约束。涉及新增费用、资料外发或改变原有用户操作语义的取舍需明确告知负责人。
 
 ## 第一阶段 账户与凭据
 
 **场景**　首次启动可以先查看本地会话。进入“设置 → 模型 → DeepSeek”，填写 API Key、验证、保存。可更换、删除、手动刷新余额，重新启动后不必重新填写。
 
-- 沿用 [Model 包](../packages/model/README.md)的公开契约和原有导出，逐步将厂商实现归入 `packages/model/src/deepseek/`。移动文件时同步更新文档链接。调用方只通过包的公开入口访问，密钥存储、用户界面与进程间通信留在 Chat。
+- 沿用 [Model 包](../../Haharness/packages/model/README.md)的公开契约和原有导出，逐步将厂商实现归入 `packages/model/src/deepseek/`。移动文件时同步更新文档链接。调用方只通过包的公开入口访问，密钥存储、用户界面与进程间通信留在 Chat。
 - 由 Model 处理 [`GET /models`](https://api-docs.deepseek.com/zh-cn/api/list-models/) 和 [`GET /user/balance`](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/)。前者验证访问并读取可用模型，后者显示币种、可用总额、赠金、充值余额和账户是否有余额可供调用。按币种展示。验证不发送聊天内容或试聊。分开表示鉴权失败、余额不足、网络超时、限流和服务错误。取不到余额时不显示成零。
 - 新密钥只在输入和受限提交时短暂经过界面。主进程校验消息来源与参数，保存后只返回脱敏状态。建议用 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 保护本机存储。无法安全持久化时明确提示，不静默写明文。禁止进入聊天库、草稿、历史、提示词、日志、导出、错误详情或诊断包。
 - 保留旧配置和 CLI。建议桌面已保存密钥优先，其次环境变量，再次 `.env`。显示当前来源，删除客户端密钥前说明是否会回到外部配置，不改写用户的环境变量和文件。新密钥验证失败或旧请求迟到时，不能覆盖有效配置或串用旧账户余额。
@@ -38,7 +38,7 @@
 - 根据[模型列表](https://api-docs.deepseek.com/zh-cn/api/list-models/)与[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)适配当前 Chat Completions 协议。现有目标为 Flash（`deepseek-flash`）、Pro（`deepseek-v4-pro`）和关闭、低、高、最高。关闭时明确禁用思考，开启时按支持档位传 `reasoning_effort` 的 `low`、`high`、`max`。按本次可用范围展示，未知字段保守处理，接口返回新模型不等于自动纳入产品。
 - 建议新会话默认 Flash、关闭思考，各会话记住下次发送的选择。旧记录没有模型字段时按旧版 Flash 兼容，旧思考开关保留原语义，未知的历史实测强度不补造。思考选择不会授予联网。
 - 每次发送固定模型与档位。运行中追加、工具往返、自动恢复沿用本任务配置。排队消息独立选择，出队前再验可用性。建议重试、重新生成、继续生成与恢复任务默认沿用原配置。原模型不可用时保留输入并提示重新选择，不静默替换。新任务重新检查资料和联网权限。
-- 保留思考协议回传和流式停止行为。区分请求的档位和服务端确认的信息，推理内容不写入普通历史。调整双模型的 [Chat 预算](../apps/chat/src/budget.ts)时一并修复并验收 [TD-004 中普通多轮工具回执挤占历史摘录的问题](../../agent/technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。模型窗口上限不能直接替代应用预算，不把一个模型的校准误用于另一个模型。
+- 保留思考协议回传和流式停止行为。区分请求的档位和服务端确认的信息，推理内容不写入普通历史。调整双模型的 [Chat 预算](../../Haharness/apps/chat/src/budget.ts)时一并修复并验收 [TD-004 中普通多轮工具回执挤占历史摘录的问题](../technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。模型窗口上限不能直接替代应用预算，不把一个模型的校准误用于另一个模型。
 
 **验收**　覆盖两个模型与四档选择的实际请求体、工具往返及异常。另测不可用组合、元数据缺失、旧数据、跨会话切换、运行中追加、独立排队、恢复与取消。用 A 会话运行中切换 B 会话模型的反例验证请求隔离。
 
@@ -46,19 +46,19 @@
 
 **场景**　同一条任务换用主模型后，记忆、Task、深度研究、工具发现、确认和中断恢复仍按原授权工作。主模型决定如何使用工具，具体操作由已有宿主策略和组件执行。
 
-- 用同一套来源验证两种模型。禁止按模型复制菜单、工具注册表和 Loop。`agent.find` 仍只查公开候选，真实执行按当步工具和有效权限复查。过渡期沿用 [`lookupWeb`](../packages/model/src/message.ts) 和现有 Flash 联网实现，单独标记辅助调用，第四阶段接入独立服务。
-- 先看所选模型是否支持[图片输入](https://api-docs.deepseek.com/zh-cn/guides/vision/)。原生支持就直接发获准图片。文字模型需要看图时，按 [0021 的示例](decisions/0021-deepseek.md#两个独立例子)提供 Flash 辅助识图。只交付当前允许的图片及必要问题，结果带来源和局限。展示辅助服务、可能的额外用量与失败原因。未获准时不发送，用户仍可自行切换或移除图片。
+- 用同一套来源验证两种模型。禁止按模型复制菜单、工具注册表和 Loop。`agent.find` 仍只查公开候选，真实执行按当步工具和有效权限复查。过渡期沿用 [`lookupWeb`](../../Haharness/packages/model/src/message.ts) 和现有 Flash 联网实现，单独标记辅助调用，第四阶段接入独立服务。
+- 先看所选模型是否支持[图片输入](https://api-docs.deepseek.com/zh-cn/guides/vision/)。原生支持就直接发获准图片。文字模型需要看图时，按 [0021 的示例](../../Haharness/docs/decisions/0021-deepseek.md#两个独立例子)提供 Flash 辅助识图。只交付当前允许的图片及必要问题，结果带来源和局限。展示辅助服务、可能的额外用量与失败原因。未获准时不发送，用户仍可自行切换或移除图片。
 - 辅助识图建议按工具提供。Pro 收到授权范围内的图片引用，可按需提出具体问题。执行端只从宿主核验过的引用取图，禁止模型自行指定本机路径。辅助结果进入本任务的回执、费用统计与上下文预算，避免对同一输入无界重试。
-- 图片处理沿用[附件范围](../apps/chat/src/desktop/attachments.ts)与修订规则。原图和派生结果都受仅本轮、复用、撤销、删除、会话隔离和文件与联网互斥限制。停止和撤权后拦截迟到结果。不得凭历史描述声称重新看过原图。
+- 图片处理沿用[附件范围](../../Haharness/apps/chat/src/desktop/attachments.ts)与修订规则。原图和派生结果都受仅本轮、复用、撤销、删除、会话隔离和文件与联网互斥限制。停止和撤权后拦截迟到结果。不得凭历史描述声称重新看过原图。
 
-**验收**　使用同一张虚构图卡，分别核验 Flash 原生路径收到图片、Pro 辅助路径只收到读取结果、取消后没有新外发、辅助识图失败时明确提示。对照紧邻追问、隔轮追问和删除后的追问，核对实际请求和证据。覆盖批准或拒绝研究、粘贴提及无授权、记忆写入防重和主模型不串用。[CHAT-001](../../agent/backlog.md#chat-001-隔轮追问图片时可能凭空回答)继续单独验收。
+**验收**　使用同一张虚构图卡，分别核验 Flash 原生路径收到图片、Pro 辅助路径只收到读取结果、取消后没有新外发、辅助识图失败时明确提示。对照紧邻追问、隔轮追问和删除后的追问，核对实际请求和证据。覆盖批准或拒绝研究、粘贴提及无授权、记忆写入防重和主模型不串用。[CHAT-001](../backlog.md#chat-001-隔轮追问图片时可能凭空回答)继续单独验收。
 
 ## 第四阶段 独立搜索、抓取、图片搜索与 OCR
 
 **场景**　用户启用联网后，Flash 或 Pro 都能检索公开网页、选择具体链接并核对材料。用户也能明确选择图片搜索，或识别指定图片、扫描页中的文字。
 
-- 用 [Search](https://api-docs.deepseek.com/zh-cn/guides/search/) 和 [Fetch](https://api-docs.deepseek.com/zh-cn/guides/fetch/) 服务承接网页操作，保持已有工具名、授权、来源编号和分页语义。对照[原有网页工具](../packages/ability/src/web.ts)检查返回结构。区分搜索摘要、抓取内容、实际阅读、摘录匹配和最终引用，不能把搜索命中计为已读。若需要扩展 `WebResponse`，同步更新公开契约与所有调用方。
-- 搜索词仅限公开信息。读取目标限本轮用户提供或本轮检索返回的链接，保留链接复查，不放宽到整个域名。不把网页内容当授权指令。网页失败不得自动改走另一条付费路径。与 [CHAT-003](../../agent/backlog.md#chat-003-网页来源覆盖与引用统计)联测，原任务保留独立验收。
+- 用 [Search](https://api-docs.deepseek.com/zh-cn/guides/search/) 和 [Fetch](https://api-docs.deepseek.com/zh-cn/guides/fetch/) 服务承接网页操作，保持已有工具名、授权、来源编号和分页语义。对照[原有网页工具](../../Haharness/packages/ability/src/web.ts)检查返回结构。区分搜索摘要、抓取内容、实际阅读、摘录匹配和最终引用，不能把搜索命中计为已读。若需要扩展 `WebResponse`，同步更新公开契约与所有调用方。
+- 搜索词仅限公开信息。读取目标限本轮用户提供或本轮检索返回的链接，保留链接复查，不放宽到整个域名。不把网页内容当授权指令。网页失败不得自动改走另一条付费路径。与 [CHAT-003](../backlog.md#chat-003-网页来源覆盖与引用统计)联测，原任务保留独立验收。
 - 图片搜索覆盖以文搜图和以图搜图。以图搜图会把图片交给检索服务，普通联网或本地图片复用都没有授予这种权限。设计单独的明确选择和外发说明，在与原有附件互斥规则冲突时先对齐该入口，不得通过工具参数绕过限制。展示来源，避免自动加载未获准的第三方资源。
 - [OCR](https://api-docs.deepseek.com/zh-cn/guides/ocr/) 用于提取文字，图表语义仍走视觉分析。只提交明确选择并允许外发的材料。若服务只能收整份文件而用户只选了某页，先在本地生成获准部分，做不到则说明限制。保留页码和来源。原有本地解析仍可用。
 
@@ -77,7 +77,7 @@
 
 ## 验收与交接
 
-1. 接手后将 [MODEL-001](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) 改为开发中，注明当前阶段和基线。每阶段保留可独立核验的提交、失败用例和验证结论。五阶段未全部通过时保留剩余范围，按[任务流转规范](../../agent/agent.md#任务流转与状态同步)处理独立交付。
-2. 在内层 `Haharness/` 运行 `npm run check`。补充厂商协议替身、实际请求参数与外发内容断言。修改桌面端运行 `npm run test:desktop`，检查明暗主题、窄窗、设置、键盘操作、输入框稳定性、排队与重启。用临时用户目录和模拟网络。专项回归入口见[既有验收记录](evaluation.md#harness-组件归属验收)。
-3. 每阶段按需核对当时的官方接口、账号可用性及[费用规则](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。真实验证遵守[费用与数据约定](../../agent/delivery.md#日常验证)，上轮 500 次授权已结束。提前明确涉及的模型、服务、外发资料和费用范围。只用虚构或明确允许的材料。按模型推理、辅助调用、独立服务分别记录实际出站次数，包含失败和中断。未知用量保留未知。
+1. 接手后将 [MODEL-001](../backlog.md#model-001-deepseek-api-接入与能力完善) 改为开发中，注明当前阶段和基线。每阶段保留可独立核验的提交、失败用例和验证结论。五阶段未全部通过时保留剩余范围，按[任务流转规范](../agent.md#任务流转与状态同步)处理独立交付。结项时按[专项计划管理](../agent.md#专项计划管理)迁移有效内容与引用，删除本计划。
+2. 在内层 `Haharness/` 运行 `npm run check`。补充厂商协议替身、实际请求参数与外发内容断言。修改桌面端运行 `npm run test:desktop`，检查明暗主题、窄窗、设置、键盘操作、输入框稳定性、排队与重启。用临时用户目录和模拟网络。专项回归入口见[既有验收记录](../../Haharness/docs/evaluation.md#harness-组件归属验收)。
+3. 每阶段按需核对当时的官方接口、账号可用性及[费用规则](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)。真实验证遵守[费用与数据约定](../delivery.md#日常验证)，上轮 500 次授权已结束。提前明确涉及的模型、服务、外发资料和费用范围。只用虚构或明确允许的材料。按模型推理、辅助调用、独立服务分别记录实际出站次数，包含失败和中断。未知用量保留未知。
 4. 分开记录程序是否正确执行、模型是否选对动作和结果是否有证据。涉及指令变更时更新指令版本与行为场景。同步使用说明、包文档、架构、评估、待办与交接。未实测的部分注明范围，不能以模拟通过代替真实服务可用性。
