@@ -7,6 +7,8 @@ import {
   deepSeekModels,
   generateMessage,
   generateText,
+  isEffortSupported,
+  listDeepSeekModels,
   ModelError,
   reasoningEfforts,
   resolveDeepSeekModels,
@@ -156,4 +158,47 @@ test('resolveDeepSeekModels 保守收敛产品模型，不自动纳入接口新�
   ]);
   assert.equal(proWithVision.find((m) => m.id === 'deepseek-v4-pro')?.supportsImage, true);
   assert.equal(proWithVision.find((m) => m.id === 'deepseek-v4-pro')?.contextWindow, 1_000_000);
+});
+
+test('listDeepSeekModels 与 resolveDeepSeekModels 解析 effort.supported_levels，缺失时回退静态规格', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    object: 'list',
+    data: [
+      {
+        id: 'deepseek-flash',
+        name: 'DeepSeek Flash',
+        input_modalities: ['text', 'image'],
+        effort: { supported_levels: ['low', 'high', 'unknown_future'], default_level: 'high' },
+      },
+      {
+        id: 'deepseek-v4-pro',
+        name: 'DeepSeek Pro',
+        input_modalities: ['text'],
+        effort: { supported_levels: [] },
+      },
+    ],
+  }));
+
+  const listed = await listDeepSeekModels({ apiKey: 'sk-test' });
+  assert.deepEqual(listed[0]?.effort, { supportedLevels: ['low', 'high', 'unknown_future'], defaultLevel: 'high' });
+  assert.deepEqual(listed[1]?.effort, { supportedLevels: [] });
+
+  const resolved = resolveDeepSeekModels(listed);
+  const flash = resolved.find((m) => m.id === 'deepseek-flash')!;
+  const pro = resolved.find((m) => m.id === 'deepseek-v4-pro')!;
+  assert.equal(flash.effortVerified, true);
+  assert.deepEqual(flash.efforts, ['off', 'low', 'high']);
+  assert.equal(flash.defaultEffort, 'high');
+  assert.equal(isEffortSupported(flash, 'high'), true);
+  assert.equal(isEffortSupported(flash, 'max'), false);
+
+  assert.equal(pro.effortVerified, true);
+  assert.deepEqual(pro.efforts, ['off']);
+  assert.equal(isEffortSupported(pro, 'low'), false);
+  assert.equal(isEffortSupported(pro, 'off'), true);
+
+  // 元数据不含 effort 时保守回退静态四档规格
+  const fallback = resolveDeepSeekModels([{ id: 'deepseek-flash' }, { id: 'deepseek-v4-pro' }]);
+  assert.equal(fallback[0]?.effortVerified, false);
+  assert.deepEqual(fallback[0]?.efforts, ['off', 'low', 'high', 'max']);
 });

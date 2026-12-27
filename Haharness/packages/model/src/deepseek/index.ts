@@ -4,6 +4,7 @@ export {
   deepSeekModels,
   getDeepSeekModelSpec,
   isDeepSeekModelId,
+  isEffortSupported,
   isReasoningEffort,
   reasoningEfforts,
   resolveDeepSeekModels,
@@ -23,5 +24,6 @@ export {
   type AccountRequestOptions,
   type AccountVerification,
   type BalanceInfo,
+  type ModelEffortInfo,
   type ModelInfo,
 } from './account.js';

@@ -5,12 +5,14 @@ import { assemble, type Runtime, type Source } from '@haharness/hacore';
 import {
   getDeepSeekModelSpec,
   isDeepSeekModelId,
+  isEffortSupported,
   ModelError,
   resolveDeepSeekModels,
   verifyDeepSeekAccount,
   type AccountBalance,
   type AccountVerification,
   type ModelInfo,
+  type ReasoningEffort,
 } from '@haharness/model';
 import { createRuntimeSource, readExternalConfig, type ExternalConfig } from '../runtime.js';
 import type {
@@ -54,6 +56,13 @@ function fingerprint(key: string): string {
   return createHash('sha256').update(key).digest('hex').slice(0, 16);
 }
 
+const effortLabelMap: Record<ReasoningEffort, string> = {
+  off: '关闭',
+  low: '低',
+  high: '高',
+  max: '最高',
+};
+
 function toModelInfo(list: readonly ModelInfo[]): AccountModelInfo[] {
   return list.map((m) => ({
     id: m.id,
@@ -61,6 +70,12 @@ function toModelInfo(list: readonly ModelInfo[]): AccountModelInfo[] {
     ...(m.contextWindow !== undefined && { contextWindow: m.contextWindow }),
     ...(m.maxOutputTokens !== undefined && { maxOutputTokens: m.maxOutputTokens }),
     ...(m.inputModalities?.length && { inputModalities: [...m.inputModalities] }),
+    ...(m.effort && {
+      effort: {
+        supportedLevels: [...m.effort.supportedLevels],
+        ...(m.effort.defaultLevel && { defaultLevel: m.effort.defaultLevel }),
+      },
+    }),
   }));
 }
 
@@ -283,7 +298,7 @@ export class DeepSeekAccountManager {
     }));
   }
 
-  checkModel(modelId: string): { ok: boolean; reason?: string } {
+  checkModel(modelId: string, effort?: ReasoningEffort, thinking?: boolean): { ok: boolean; reason?: string } {
     if (!isDeepSeekModelId(modelId)) {
       return { ok: false, reason: `不支持的模型「${modelId}」，请重新选择可用模型。` };
     }
@@ -292,6 +307,19 @@ export class DeepSeekAccountManager {
     if (!matched || !matched.available) {
       const label = getDeepSeekModelSpec(modelId).label;
       return { ok: false, reason: `当前账户暂不可用模型 ${label}，请重新选择可用模型或在“设置 → 模型”刷新模型列表。` };
+    }
+    if (effort !== undefined && !isEffortSupported(matched, effort)) {
+      const supported = matched.efforts.map((e) => effortLabelMap[e]).join(' / ');
+      return {
+        ok: false,
+        reason: `模型 ${matched.label} 当前不支持「${effortLabelMap[effort]}」思考强度（支持：${supported}），请调整思考强度或切换模型。`,
+      };
+    }
+    if (effort === undefined && thinking && !matched.efforts.some((e) => e !== 'off')) {
+      return {
+        ok: false,
+        reason: `模型 ${matched.label} 当前不支持开启深度思考，请关闭深度思考或切换模型。`,
+      };
     }
     return { ok: true };
   }

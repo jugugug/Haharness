@@ -49,8 +49,10 @@ export interface ResolvedModelOption {
   readonly shortLabel: string;
   readonly available: boolean;
   readonly verified: boolean;
+  readonly effortVerified: boolean;
   readonly supportsImage: boolean;
   readonly efforts: readonly ReasoningEffort[];
+  readonly defaultEffort?: ReasoningEffort;
   readonly contextWindow?: number;
   readonly maxOutputTokens?: number;
 }
@@ -63,13 +65,47 @@ export function isReasoningEffort(value: unknown): value is ReasoningEffort {
   return value === 'off' || value === 'low' || value === 'high' || value === 'max';
 }
 
+export function isEffortSupported(
+  option: Pick<ResolvedModelOption, 'efforts'>,
+  effort: ReasoningEffort,
+): boolean {
+  return option.efforts.includes(effort);
+}
+
 export function getDeepSeekModelSpec(id?: string): ProductModelSpec {
   return deepSeekCatalog.find((item) => item.id === id) ?? deepSeekCatalog[0]!;
 }
 
+const activeEfforts: readonly Exclude<ReasoningEffort, 'off'>[] = Object.freeze(['low', 'high', 'max']);
+
+function resolveEfforts(
+  remote: ModelInfo | undefined,
+  fallback: readonly ReasoningEffort[],
+): { efforts: readonly ReasoningEffort[]; effortVerified: boolean; defaultEffort?: ReasoningEffort } {
+  if (!remote?.effort) {
+    return { efforts: fallback, effortVerified: false };
+  }
+  const declared = new Set(remote.effort.supportedLevels);
+  const supportedActive = activeEfforts.filter((level) => declared.has(level));
+  const efforts: ReasoningEffort[] = ['off', ...supportedActive];
+  const rawDefault = remote.effort.defaultLevel;
+  const mappedDefault: ReasoningEffort | undefined = rawDefault === 'none' || rawDefault === 'off'
+    ? 'off'
+    : isReasoningEffort(rawDefault)
+      ? rawDefault
+      : undefined;
+  const defaultEffort = mappedDefault && efforts.includes(mappedDefault) ? mappedDefault : undefined;
+  return {
+    efforts,
+    effortVerified: true,
+    ...(defaultEffort && { defaultEffort }),
+  };
+}
+
 /**
  * 将 GET /models 返回的账户可用模型与产品白名单做保守交集。
- * 接口返回新模型不会自动纳入产品；尚未拉取模型列表时按产品目录保守开放并标记 verified=false。
+ * 接口返回新模型不会自动纳入产品；同时依据官方 effort.supported_levels 适配思考强度，
+ * 元数据缺失时保守回退静态规格并标记 effortVerified=false。
  */
 export function resolveDeepSeekModels(listed?: readonly ModelInfo[]): ResolvedModelOption[] {
   const verified = listed !== undefined;
@@ -79,14 +115,17 @@ export function resolveDeepSeekModels(listed?: readonly ModelInfo[]): ResolvedMo
     const remote = byId.get(spec.id);
     const available = !verified || !!remote;
     const modalities = remote?.inputModalities ?? spec.defaultInputModalities;
+    const { efforts, effortVerified, defaultEffort } = resolveEfforts(remote, spec.efforts);
     return {
       id: spec.id,
       label: spec.label,
       shortLabel: spec.shortLabel,
       available,
       verified,
+      effortVerified,
       supportsImage: modalities.includes('image'),
-      efforts: spec.efforts,
+      efforts,
+      ...(defaultEffort && { defaultEffort }),
       ...(remote?.contextWindow !== undefined && { contextWindow: remote.contextWindow }),
       ...(remote?.maxOutputTokens !== undefined && { maxOutputTokens: remote.maxOutputTokens }),
     };

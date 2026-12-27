@@ -9,7 +9,7 @@ import { installContext } from '@haharness/context';
 import { boundedLoop, runLoop } from '@haharness/loop';
 import { sqliteMemory } from '@haharness/memory';
 import { deepSeekModels, generateMessage, lookupWeb, ModelError, type MessageInput } from '@haharness/model';
-import { Conversations, chatSources } from '@haharness/chat/conversations';
+import { Conversations, DeepSeekAccountManager, chatSources, type SafeCipher } from '@haharness/chat/conversations';
 
 const noop = () => {};
 
@@ -323,3 +323,100 @@ for (const model of [deepSeekModels.flash, deepSeekModels.pro]) {
     assert.equal(over.reply.run?.failure, 'CONTEXT_OVERFLOW');
   });
 }
+
+test('Issue #6: 按 /models effort.supported_levels 校验请求，拒绝不支持档位且不静默降级或替换模型', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'haharness-effort-'));
+  const cipher: SafeCipher = {
+    isAvailable: () => true,
+    encrypt: (plain) => Buffer.from(plain, 'utf8'),
+    decrypt: (blob) => blob.toString('utf8'),
+  };
+  let remoteModels: { id: string; name: string; inputModalities: string[]; effort: { supportedLevels: string[]; defaultLevel?: string } }[] = [
+    {
+      id: 'deepseek-flash',
+      name: 'DeepSeek Flash',
+      inputModalities: ['text', 'image'],
+      effort: { supportedLevels: ['low', 'high'], defaultLevel: 'high' },
+    },
+    {
+      id: 'deepseek-v4-pro',
+      name: 'DeepSeek Pro',
+      inputModalities: ['text'],
+      effort: { supportedLevels: [] },
+    },
+  ];
+  const manager = new DeepSeekAccountManager({
+    filePath: join(dir, 'account.json'),
+    cipher,
+    readExternal: () => ({ apiKey: '', source: 'none' }),
+    verifyAccount: async () => ({
+      models: remoteModels,
+      balance: { isAvailable: true, balances: [{ currency: 'CNY', totalBalance: '10.00' }] },
+    }),
+  });
+  const saved = await manager.save('sk-effort-test-key');
+  assert.equal(saved.ok, true);
+  assert.deepEqual(saved.status.availableModels.find((m) => m.id === 'deepseek-flash')?.efforts, ['off', 'low', 'high']);
+  assert.deepEqual(saved.status.availableModels.find((m) => m.id === 'deepseek-v4-pro')?.efforts, ['off']);
+
+  // 持久化重启后 effort 元数据仍保留
+  const reloaded = new DeepSeekAccountManager({
+    filePath: join(dir, 'account.json'),
+    cipher,
+    readExternal: () => ({ apiKey: '', source: 'none' }),
+  });
+  assert.deepEqual(reloaded.availableModels().find((m) => m.id === 'deepseek-flash')?.efforts, ['off', 'low', 'high']);
+  assert.deepEqual(reloaded.availableModels().find((m) => m.id === 'deepseek-v4-pro')?.efforts, ['off']);
+
+  let calls = 0;
+  const runtime = assemble([...chatSources, {
+    id: 'mock-effort-check',
+    install(api) {
+      installContext(api, desktopCounter());
+      api.register(runLoop, boundedLoop);
+      api.register(generateMessage, (input) => {
+        calls++;
+        return { model: input.model!, text: 'ok' };
+      });
+    },
+  }]);
+  const db = new Conversations(':memory:', () => runtime, 'search', {
+    checkModel: (id, effort, thinking) => manager.checkModel(id, effort, thinking),
+    supportsImage: (id) => manager.supportsImage(id),
+  });
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  // Flash 不支持 max -> 拒绝，零模型请求，绝不静默降级为 high
+  await assert.rejects(
+    db.ask('e1', { type: 'send', question: '测试 max', model: 'deepseek-flash', thinkingEffort: 'max', thinking: true }, noop, noop),
+    /不支持「最高」思考强度/,
+  );
+  // Pro 仅支持 off -> 开启 low 或旧式 thinking:true 均拒绝
+  await assert.rejects(
+    db.ask('e2', { type: 'send', question: '测试 pro low', model: 'deepseek-v4-pro', thinkingEffort: 'low', thinking: true }, noop, noop),
+    /不支持「低」思考强度/,
+  );
+  await assert.rejects(
+    db.ask('e3', { type: 'send', question: '测试 legacy thinking', model: 'deepseek-v4-pro', thinking: true }, noop, noop),
+    /不支持开启深度思考/,
+  );
+  assert.equal(calls, 0);
+
+  // Flash 支持 high -> 正常通过；随后刷新模型能力取消 high 后，regenerate 同样拒绝而非静默降级
+  const ok = await db.ask('e4', { type: 'send', question: '允许 high', model: 'deepseek-flash', thinkingEffort: 'high', thinking: true }, noop, noop);
+  assert.equal(ok.thread.messages.at(-1)?.status, 'complete');
+  assert.equal(calls, 1);
+
+  remoteModels = [
+    { id: 'deepseek-flash', name: 'DeepSeek Flash', inputModalities: ['text', 'image'], effort: { supportedLevels: ['low'] } },
+  ];
+  await manager.refresh();
+  await assert.rejects(
+    db.ask('e4', { type: 'regenerate', target: ok.thread.messages[0]!.id }, noop, noop),
+    /不支持「高」思考强度/,
+  );
+  assert.equal(calls, 1);
+});

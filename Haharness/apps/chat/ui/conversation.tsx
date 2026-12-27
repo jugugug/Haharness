@@ -588,14 +588,17 @@ export function Composer({ shared, sharedImages = 0, options, draft, change, sub
   const editing = !!value.trim() || parts.length > 0;
   const selectedModelOption = modelOptions.find((m) => m.id === currentModel);
   const modelUnavailable = !generating && !!selectedModelOption && !selectedModelOption.available;
-  const invalid = (files && linked) || !!issue || parts.some((p) => !!p.issue) || !value.trim() || !ready || modelUnavailable;
+  const effortUnsupported = !generating && !!selectedModelOption && selectedModelOption.available && !selectedModelOption.efforts.includes(currentEffort);
+  const invalid = (files && linked) || !!issue || parts.some((p) => !!p.issue) || !value.trim() || !ready || modelUnavailable || effortUnsupported;
   const showStop = generating && !editing;
   const sendDisabled = showStop ? !ready : (invalid || !!submitting);
   const alertText = linked && files
     ? '请移除文件或联网提及，再发送。'
     : modelUnavailable
       ? `模型 ${selectedModelOption.label} 当前不可用，请切换到可用模型或在“设置 → 模型”刷新。`
-      : submitError;
+      : effortUnsupported
+        ? `模型 ${selectedModelOption.label} 当前不支持「${effortLabels[currentEffort]}」思考强度（支持：${selectedModelOption.efforts.map((e) => effortLabels[e]).join(' / ')}），请调整思考强度或切换模型。`
+        : submitError;
   const skipSessionFiles = generating ? (draft.skipFiles ?? !!runningSkipFiles) : !!draft.skipFiles;
   const displayEffort: ReasoningEffort = generating ? (runningEffort ?? (runningThinking ? 'high' : 'off')) : currentEffort;
   const displayModel: DeepSeekModelId = generating ? (runningModel ?? defaultModelId) : currentModel;

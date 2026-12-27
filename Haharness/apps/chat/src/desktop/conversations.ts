@@ -8,7 +8,7 @@ import { researchLimits, research, mentionChoices, normalizeTasks, resolveMentio
 import { chatTools, markCitations } from './tools.js';
 import { calibrate, excerptText as excerptDraft, ContextOverflow, createBuilder } from '@haharness/context';
 import type { RunContext, Runtime } from '@haharness/hacore';
-import { deepSeekModel, getDeepSeekModelSpec, isDeepSeekModelId, ModelError, OutputLimitError, type ModelMessage, type TextMessage } from '@haharness/model';
+import { deepSeekModel, getDeepSeekModelSpec, isDeepSeekModelId, ModelError, OutputLimitError, type ModelMessage, type ReasoningEffort, type TextMessage } from '@haharness/model';
 import { generateReply, planRequest } from '../chat.js';
 import { chatTaskLimits, stepHint, stepRoom } from '../budget.js';
 import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
@@ -160,7 +160,7 @@ function prepare(
   action: Action,
   allowed: (q: Message, a: Message) => boolean,
   abilities: Discovery,
-  checkModel?: (modelId: string) => { ok: boolean; reason?: string },
+  checkModel?: (modelId: string, effort?: ReasoningEffort, thinking?: boolean) => { ok: boolean; reason?: string },
   supportsImage?: (modelId: string) => boolean,
 ) {
   const old = previous?.messages ?? [];
@@ -170,10 +170,6 @@ function prepare(
   const requestedModel = action.type === 'send'
     ? (validateModelField(action.model) ?? deepSeekModel)
     : modelOfMessage(prior);
-  const availability = checkModel?.(requestedModel);
-  if (availability && !availability.ok) {
-    throw new Error(availability.reason ?? '所选模型当前不可用，请重新选择可用模型。');
-  }
   const nativeVision = supportsImage
     ? supportsImage(requestedModel)
     : getDeepSeekModelSpec(requestedModel).defaultInputModalities.includes('image');
@@ -228,6 +224,10 @@ function prepare(
     } else if (prior.thinking) {
       answer.thinking = true;
     }
+  }
+  const availability = checkModel?.(requestedModel, answer.thinkingEffort, !!answer.thinking);
+  if (availability && !availability.ok) {
+    throw new Error(availability.reason ?? '所选模型或思考强度当前不可用，请重新选择。');
   }
   const earlier = old.slice(0, index);
   if (action.type === 'resume' && (!prior || prior.status === 'complete' || prior.detached || !allowed(user, prior)
@@ -414,7 +414,7 @@ export class Conversations {
     private readonly runtime: () => RunContext | Runtime,
     private readonly discovery: DiscoveryMode = 'search',
     private readonly options: {
-      checkModel?: (modelId: string) => { ok: boolean; reason?: string };
+      checkModel?: (modelId: string, effort?: ReasoningEffort, thinking?: boolean) => { ok: boolean; reason?: string };
       supportsImage?: (modelId: string) => boolean;
     } = {},
   ) {

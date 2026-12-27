@@ -57,9 +57,16 @@ function sameDraft(a: Draft, b: Draft) {
   );
 }
 
+const effortNames: Record<ReasoningEffort, string> = {
+  off: '关闭',
+  low: '低',
+  high: '高',
+  max: '最高',
+};
+
 const fallbackModelOptions: ModelOption[] = [
-  { id: 'deepseek-flash', label: 'DeepSeek Flash', shortLabel: 'Flash', available: true, verified: false, supportsImage: true, efforts: ['off', 'low', 'high', 'max'] },
-  { id: 'deepseek-v4-pro', label: 'DeepSeek Pro', shortLabel: 'Pro', available: true, verified: false, supportsImage: false, efforts: ['off', 'low', 'high', 'max'] },
+  { id: 'deepseek-flash', label: 'DeepSeek Flash', shortLabel: 'Flash', available: true, verified: false, effortVerified: false, supportsImage: true, efforts: ['off', 'low', 'high', 'max'] },
+  { id: 'deepseek-v4-pro', label: 'DeepSeek Pro', shortLabel: 'Pro', available: true, verified: false, effortVerified: false, supportsImage: false, efforts: ['off', 'low', 'high', 'max'] },
 ];
 
 function App() {
@@ -176,6 +183,11 @@ function App() {
       chat.setNotice(`当前账户暂不可用模型 ${matched.label}，请重新选择可用模型或在“设置 → 模型”刷新。`);
       return;
     }
+    if (matched && !matched.efforts.includes(chosenEffort)) {
+      const supported = matched.efforts.map((e) => effortNames[e]).join(' / ');
+      chat.setNotice(`模型 ${matched.label} 当前不支持「${effortNames[chosenEffort]}」思考强度（支持：${supported}），请调整思考强度或切换模型。`);
+      return;
+    }
     const createdId = destination ? undefined : crypto.randomUUID();
     const keepModel: Draft = chosenModel !== defaultModelId ? { ...emptyDraft, model: chosenModel } : emptyDraft;
     if (destination) {
@@ -221,6 +233,20 @@ function App() {
       setQueue((all) => ({
         ...all,
         [destination]: { ...item, replyId: '', runId: '', state: 'held', reason: `模型 ${matched.label} 当前不可用，请重新选择后发送` },
+      }));
+      return;
+    }
+    if (matched && !matched.efforts.includes(chosenEffort)) {
+      const supported = matched.efforts.map((e) => effortNames[e]).join(' / ');
+      setQueue((all) => ({
+        ...all,
+        [destination]: {
+          ...item,
+          replyId: '',
+          runId: '',
+          state: 'held',
+          reason: `模型 ${matched.label} 当前不支持「${effortNames[chosenEffort]}」思考强度（支持：${supported}），请调整后再发送`,
+        },
       }));
       return;
     }

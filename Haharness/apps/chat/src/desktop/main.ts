@@ -87,7 +87,7 @@ function openWindow() {
   try {
     chats = new Conversations(join(app.getPath('userData'), 'chats.sqlite'),
       () => account.runtime(), 'search', {
-        checkModel: (id) => account.checkModel(id),
+        checkModel: (id, effort, thinking) => account.checkModel(id, effort, thinking),
         supportsImage: (id) => account.supportsImage(id),
       });
   } catch {

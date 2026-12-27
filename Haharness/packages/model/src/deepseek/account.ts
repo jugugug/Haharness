@@ -2,6 +2,11 @@ import { object as isObject } from '../functions.js';
 import { ModelError, type ModelCode } from '../generate-text.js';
 import { deepSeekFetch } from './transport.js';
 
+export interface ModelEffortInfo {
+  readonly supportedLevels: readonly string[];
+  readonly defaultLevel?: string;
+}
+
 export interface ModelInfo {
   readonly id: string;
   readonly name?: string;
@@ -10,6 +15,7 @@ export interface ModelInfo {
   readonly maxOutputTokens?: number;
   readonly inputModalities?: readonly string[];
   readonly outputModalities?: readonly string[];
+  readonly effort?: ModelEffortInfo;
 }
 
 export interface BalanceInfo {
@@ -48,6 +54,22 @@ function stringList(value: unknown): readonly string[] | undefined {
   return list.length ? Array.from(new Set(list)) : undefined;
 }
 
+function parseModelEffort(value: unknown): ModelEffortInfo | undefined {
+  if (!isObject(value) || !Array.isArray(value.supported_levels)) return undefined;
+  const levels = Array.from(new Set(
+    value.supported_levels
+      .filter((item): item is string => typeof item === 'string' && !!item.trim())
+      .map((item) => item.trim().toLowerCase()),
+  ));
+  const defaultLevel = typeof value.default_level === 'string' && value.default_level.trim()
+    ? value.default_level.trim().toLowerCase()
+    : undefined;
+  return {
+    supportedLevels: levels,
+    ...(defaultLevel && { defaultLevel }),
+  };
+}
+
 function balanceAmount(value: unknown): string | undefined {
   if (typeof value === 'string') {
     const clean = value.trim();
@@ -83,6 +105,7 @@ export async function listDeepSeekModels(options: AccountRequestOptions): Promis
       const maxOutputTokens = positiveInt(item.max_output_tokens);
       const inputModalities = stringList(item.input_modalities);
       const outputModalities = stringList(item.output_modalities);
+      const effort = parseModelEffort(item.effort);
       models.push({
         id,
         ...(name && { name }),
@@ -91,6 +114,7 @@ export async function listDeepSeekModels(options: AccountRequestOptions): Promis
         ...(maxOutputTokens !== undefined && { maxOutputTokens }),
         ...(inputModalities && { inputModalities }),
         ...(outputModalities && { outputModalities }),
+        ...(effort && { effort }),
       });
     }
     if (!models.length) {

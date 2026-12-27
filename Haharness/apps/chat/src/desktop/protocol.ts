@@ -177,12 +177,18 @@ export type Annotation = { type: 'reuse'; index: number; enabled: boolean; revis
 
 export type CredentialSource = 'saved' | 'env' | 'dotenv' | 'none';
 
+export interface AccountModelEffortInfo {
+  supportedLevels: string[];
+  defaultLevel?: string;
+}
+
 export interface AccountModelInfo {
   id: string;
   name?: string;
   contextWindow?: number;
   maxOutputTokens?: number;
   inputModalities?: string[];
+  effort?: AccountModelEffortInfo;
 }
 
 export interface AccountBalanceItem {
@@ -203,8 +209,10 @@ export interface ModelOption {
   shortLabel: string;
   available: boolean;
   verified: boolean;
+  effortVerified?: boolean;
   supportsImage: boolean;
   efforts: ReasoningEffort[];
+  defaultEffort?: ReasoningEffort;
   contextWindow?: number;
   maxOutputTokens?: number;
 }
