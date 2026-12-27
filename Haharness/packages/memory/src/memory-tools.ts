@@ -1,8 +1,7 @@
-import { rankRecords } from '@haharness/memory';
+import { rankRecords } from './recall.js';
 import { defineTool, ToolError, toolset } from '@haharness/ability';
 import type { Notebook } from './notebook.js';
-import { categories, type Category } from './protocol.js';
-import type { Message, Note } from './protocol.js';
+import { categories, type Category, type Note, type Reference } from './personal.js';
 
 export const unsafe = /密码|口令|验证码|身份证|银行卡|病历|疾病|宗教|政治倾向|住址|电话|手机号|密钥|secret|api[ _-]?key|password|token\s*[:=]|sk-[\w-]{10}|\d{10,}|\S+@\S+\.\S+/i;
 
@@ -31,16 +30,30 @@ export const pageFields = {
   limit: { type: 'integer', minimum: 1, maximum: 10, optional: true, description: '每页条数，默认 5' },
 } as const;
 
-export function memoryTools(book: Notebook, thread: string, user: Message, answer: Message,
-  issue: (key: string) => string, refs: Map<string, string>) {
+export interface MemoryChange {
+  label: string;
+  added?: string;
+  forgotten?: boolean;
+}
+
+export interface MemoryTask {
+  question: string;
+  source: Reference;
+  issue: (key: string) => string;
+  refs: ReadonlyMap<string, string>;
+  onChange?: (change: MemoryChange) => void;
+  confirm?: (note: Note, signal: AbortSignal) => Promise<boolean>;
+}
+
+export function memoryTools(book: Notebook, task: MemoryTask) {
+  const { question, source, issue, refs } = task;
+  let approved: string | undefined;
   const read = { writes: false, network: false, independent: true };
   const write = { writes: true, network: false };
   const ref = { type: 'string', maxLength: 12 } as const;
   const text = { type: 'string', maxLength: 600, description: '只摘录当前用户消息中连续的事实原文，保留否定与纠正语义' } as const;
   const category = { type: 'string', maxLength: 16, description:
     '选择唯一类型：nickname（首选称呼）、identity（个人背景）、preference（长期偏好）、project（项目资料）、other（其他）。前三类默认用作基础背景，后两类按需查阅。' } as const;
-  const question = user.content;
-  const source = { thread, message: user.id, updated: user.updated };
   let revision = book.read().revision;
   const touched = new Set<string>();
   const modified = new Set<string>();
@@ -49,22 +62,25 @@ export function memoryTools(book: Notebook, thread: string, user: Message, answe
     if (state.revision !== revision) throw new ToolError('记忆已在其他地方变更，请重新发送');
     return state;
   }
+  function enabled() {
+    const state = current();
+    if (!state.enabled) throw new ToolError('个人记忆已关闭');
+    return state;
+  }
   function resolve(key: string) {
-    const note = current().notes.find((n) => refs.get('note:' + n.id) === key);
+    const note = enabled().notes.find((n) => refs.get('note:' + n.id) === key);
     if (!note) throw new ToolError('引用无效，请先检索本轮记忆');
     return note;
   }
-  function record(label: string, note: Note, added = false) {
+  function record(label: string, note: Note, added = false, forgotten = false) {
     revision = book.read().revision;
     touched.add(note.id);
     if (!added) modified.add(note.id);
-    answer.memoryEvent = label;
-    (answer.memoryChanges ??= []).push({ label, ...(added ? { added: note.id } : {}) });
-    if (added) answer.addedNote = note.id;
+    task.onChange?.({ label, ...(added && { added: note.id }), ...(forgotten && { forgotten }) });
     return { data: { changed: true, message: label, category: note.category, usage: note.usage }, summary: label };
   }
   function remember(value: string, type: string | undefined, old?: Note) {
-    const state = current();
+    const state = enabled();
     const quote = value.trim();
     const fromUser = question.split(/`{3}/).some((part, i) => i % 2 === 0 && part.includes(quote));
     if (!fromUser) throw new ToolError('未写入，摘录与本轮用户原文不符。请逐字复制一段连续原文，勿改写。');
@@ -87,7 +103,7 @@ export function memoryTools(book: Notebook, thread: string, user: Message, answe
       description: '仅查个人资料，作品或一般回忆请用 recall.search，按内容或类型检索，省略 query 列出可用记忆。更新或遗忘前先取得本轮 ref。',
       fields: { query: { type: 'string', maxLength: 160, optional: true }, ...pageFields },
       execute({ query = '', offset = 0, limit = 5 }) {
-        const notes = current().notes.map((n) => ({ ...n, scope: 'user', title: categories[n.category] + ' ' + n.category }));
+        const notes = enabled().notes.map((n) => ({ ...n, scope: 'user', title: categories[n.category] + ' ' + n.category }));
         const hits = rankRecords(notes, { text: query, limit: 1000 }, 'search');
         const items = hits.slice(offset, offset + limit).map((hit) => hit.record);
         return { data: { items: items.map((n) => ({ ref: issue('note:' + n.id), category: n.category, usage: n.usage, excerpt: n.text.slice(0, 140) })),
@@ -118,9 +134,10 @@ export function memoryTools(book: Notebook, thread: string, user: Message, answe
       description: '仅在用户明确要求遗忘指定的一条记忆时，用本轮 ref 删除。禁止批量删除，清空请引导用户到设置确认。',
       execute(input) {
         const note = deletion(input.ref);
+        if (approved !== note.id) throw new ToolError('未确认删除');
+        approved = undefined;
         book.change(revision, { type: 'delete', id: note.id });
-        answer.privateTurn = true;
-        const receipt = record('已删除记忆', note);
+        const receipt = record('已删除记忆', note, false, true);
         return { ...receipt, data: { ...receipt.data, existedBefore: true, existsNow: false,
           message: '已核实目标先前存在，经用户确认后删除成功。后续查不到该记录是删除的结果。' } };
       },
@@ -130,9 +147,16 @@ export function memoryTools(book: Notebook, thread: string, user: Message, answe
   const canSave = () => book.read().learn || explicitWrite.test(question.trim());
   function deletion(key: string) {
     const note = resolve(key);
-    if (touched.has(note.id) || !canForget(question, note, current().notes))
+    if (touched.has(note.id) || !canForget(question, note, enabled().notes))
       throw new ToolError('未删除，请明确指定唯一的一条记忆');
     return note;
   }
-  return { tools, current, modified, canSave, deletion };
+  async function approveDeletion(key: string, signal: AbortSignal) {
+    approved = undefined;
+    const note = deletion(key);
+    if (!await task.confirm?.(note, signal) || signal.aborted || deletion(key).id !== note.id) return false;
+    approved = note.id;
+    return true;
+  }
+  return { tools, current, modified, canSave, approveDeletion };
 }

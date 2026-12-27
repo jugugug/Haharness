@@ -1,10 +1,10 @@
-import type { Change, Memory, Stored } from '@haharness/memory';
-import { categories, suggestedUsage, type Category } from './protocol.js';
-import type { Mutation, Note, NotebookState, Preferences, Reference } from './protocol.js';
+import type { Change, Memory, Stored } from './index.js';
+import { categories, suggestedUsage, type Category } from './personal.js';
+import type { Mutation, Note, NotebookState, Preferences, Reference } from './personal.js';
 
 const scope = 'local-user';
 const defaults: Preferences = { enabled: true, learn: true, history: false, instructions: '' };
-const normalize = (text: string) => text.replace(/[\s。，,.!?！？]+/g, '').toLowerCase();
+export const normalizeNote = (text: string) => text.replace(/[\s。，,.!?！？]+/g, '').toLowerCase();
 
 function field(value: unknown, limit: number) {
   if (typeof value !== 'string' || value.length > limit || value.includes('\0')) throw new Error('无效内容');
@@ -24,7 +24,7 @@ function validate(state: NotebookState, note: Note) {
   const others = state.notes.filter((n) => n.id !== note.id);
   if (note.category === 'nickname' && others.some((n) => n.category === 'nickname'))
     throw new Error('已有称呼，请编辑原来的称呼');
-  if (others.some((n) => normalize(n.text) === normalize(note.text))) throw new Error('已有相同记忆');
+  if (others.some((n) => normalizeNote(n.text) === normalizeNote(note.text))) throw new Error('已有相同记忆');
 }
 
 export function aboutText(state: NotebookState) {
@@ -32,7 +32,8 @@ export function aboutText(state: NotebookState) {
 }
 
 export class Notebook {
-  constructor(private readonly store: Memory, private readonly chats: Memory) {}
+  constructor(private readonly store: Memory,
+    private readonly related: (removed: readonly Note[]) => Iterable<string> = () => []) {}
 
   read(): NotebookState {
     const settings = this.store.query({ scope, id: 'settings' })[0];
@@ -47,17 +48,9 @@ export class Notebook {
   // 只保存需排除的消息标识。删除记忆不会改写用户原始对话。
   private exclusions(old: Note[]): Change[] {
     if (!old.length) return [];
-    const ids = new Set(old.map((n) => n.id));
-    const excluded = new Set<string>();
+    // 先收集全部来源，再与记忆、修订号一起提交。来源查询失败时不产生部分写入。
+    const excluded = new Set(this.related(old));
     for (const n of old) if (n.source) excluded.add(n.source.message);
-    const texts = old.map((n) => normalize(n.text)).filter((s) => s.length >= 3);
-    for (const row of this.chats.query({ kind: 'message' })) {
-      const used = row.metadata?.usedNotes;
-      const text = normalize(row.text);
-      if ((Array.isArray(used) && used.some((id) => ids.has(id))) || texts.some((s) => text.includes(s))) {
-        excluded.add(row.id);
-      }
-    }
     return [...excluded].map((id) => ({ put: { scope, id, kind: 'exclude', text: '', source: 'forget' } }));
   }
 
@@ -96,10 +89,10 @@ export class Notebook {
           .map((s) => old.find((n) => n.text === s) ?? manual(s, 'about'));
         // 仅重写用户修改过的页面，保留未改行的来源和次序。
         const removed = old.filter((n) => !next.includes(n));
-        const existing = new Set(state.notes.filter((n) => n.kind !== 'about').map((n) => normalize(n.text)));
+        const existing = new Set(state.notes.filter((n) => n.kind !== 'about').map((n) => normalizeNote(n.text)));
         for (const n of next) {
-          if (existing.has(normalize(n.text))) throw new Error('已有相同记忆');
-          existing.add(normalize(n.text));
+          if (existing.has(normalizeNote(n.text))) throw new Error('已有相同记忆');
+          existing.add(normalizeNote(n.text));
         }
         return this.commit(state, removed, next, old);
       }
@@ -130,7 +123,7 @@ export class Notebook {
       throw new Error('记忆设置已改变');
     const kind = old?.kind ?? 'saved';
     const category = classification ?? old?.category ?? 'other';
-    if (state.notes.some((n) => normalize(n.text) === normalize(text))) return;
+    if (state.notes.some((n) => normalizeNote(n.text) === normalizeNote(text))) return;
     if (kind === 'about' && aboutText(state).length + text.length + 1 - (old?.text.length ?? 0) > 2000)
       throw new Error('关于你已满');
     const note: Note = { id: old?.id ?? crypto.randomUUID(), updated: Date.now(), kind, text, origin, source,

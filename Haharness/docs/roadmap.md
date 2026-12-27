@@ -2,6 +2,10 @@
 
 初始范围确认于 2026-12-24 · 状态更新于 2026-12-27 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
+## Harness 组件归属 · 2026-12-27
+
+负责人确认 Memory 是完整的记忆组件。依次推进个人记忆、统一召回、Ability 的研究与授权、来源装配、上下文与执行预算（CORE-004 至 008）。以脱离 Chat 的组件验收和原有桌面行为回归为准。DeepSeek 专项和独立文档解析组件未纳入本轮。
+
 ## 跨模块发现 · 2026-12-27
 
 前三阶段已完成，未发布。按[决定 0019](decisions/0019-discovery.md)依次交付 [Hacore 类型目录](../../agent/completed.md#core-001-跨模块声明与发现)、[Chat 来源迁移](../../agent/completed.md#core-002-chat-迁移既有来源)、[Agent 按用途查找](../../agent/completed.md#core-003-agent-按用途查找)。见[离线、桌面与 Flash 验收](evaluation.md#跨模块发现验收)。DeepSeek 账户、模型选择与新工具另行安排。

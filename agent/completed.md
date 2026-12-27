@@ -4,6 +4,10 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-004 个人记忆归位
+
+**已完成 · 2026-12-27 · 未发布**　[个人记忆](../Haharness/packages/memory/README.md)接管 Notebook、五个工具、基础候选与使用说明。宿主提供关联标识和确认回调。新增[无 Chat 测试](../Haharness/packages/memory/test/personal.test.ts)，离线 212 项及示例通过。
+
 ## CORE-003 Agent 按用途查找
 
 **已完成 · 2026-12-27 · 未发布**　原先模型需要提前收到所有可调用工具。现在 [Ability](../Haharness/packages/ability/src/agent.ts) 支持按用途找工具、公开说明和可申请项。[Chat](../Haharness/apps/chat/src/desktop/agent.ts) 先筛权限、保留常用操作，下一步按预算提供新定义。用户拒绝、修订或撤权后重新过滤。默认用本地词法匹配，新增只读操作以虚构来源验证，查找可能增加一次或多次模型请求。

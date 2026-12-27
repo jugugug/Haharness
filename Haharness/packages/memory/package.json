@@ -5,6 +5,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./profile": {
+      "types": "./dist/profile.d.ts",
+      "import": "./dist/profile.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
@@ -14,6 +18,7 @@
     "dist"
   ],
   "dependencies": {
+    "@haharness/ability": "0.0.6",
     "@haharness/hacore": "0.0.6"
   }
 }

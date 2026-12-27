@@ -1,6 +1,6 @@
 import { attachments, type ActiveMaterial } from './attachments.js';
 import { Extracts } from './summary.js';
-import { noRetention } from './memory-tools.js';
+import { noRetention } from '@haharness/memory';
 import { Execution } from './execution.js';
 import { moduleResolver, type DiscoveryMode } from './sources.js';
 import { runLoop } from '@haharness/loop';

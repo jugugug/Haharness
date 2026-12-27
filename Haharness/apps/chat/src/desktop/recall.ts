@@ -1,7 +1,8 @@
 import { compactTask, normalizeTasks } from '@haharness/ability';
 import { deepSeekModel } from '@haharness/model';
 import { instructions } from './instructions.js';
-import { categories, revisionsOf } from './protocol.js';
+import { baseMemories } from '@haharness/memory';
+import { revisionsOf } from './protocol.js';
 import type { Background } from '../chat.js';
 import type { Message, NotebookState, Thread } from './protocol.js';
 
@@ -38,11 +39,7 @@ export interface UnfinishedTurn {
 export function chatBackground(state: NotebookState, answer: Message, canSave: boolean, canForget: boolean, network: boolean,
   sources: Message[], read: (source: Message) => string, factor: number, eligible: [Message, Message][] = [],
   unfinished?: UnfinishedTurn): Background {
-  const materials: Background['materials'] = [];
-  if (state.enabled) for (const note of state.notes) {
-    if (note.usage === 'base') materials.push({ id: 'note:' + note.id, group: 'about', priority: note.category === 'nickname' ? 99 : 92,
-      text: JSON.stringify({ 来源: '已保存的基础记忆', 类型: categories[note.category], 内容: note.text }) });
-  }
+  const materials: Background['materials'] = baseMemories(state);
   const decision = eligible.flat().find((m) => m.decision);
   if (decision) materials.push({ id: 'decision', group: 'focus', priority: 100,
     text: JSON.stringify({ 用户固定的本会话决定: decision.decision, 摘自: decision.role }) });

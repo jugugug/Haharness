@@ -1,0 +1,41 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { createHacore } from '@haharness/hacore';
+import { createCatalog } from '@haharness/ability';
+import { baseMemories, memoryTools, Notebook, sqliteMemory } from '@haharness/memory';
+
+test('独立个人记忆按原文保存、更新、复查版本，遗忘需确认且排除来源', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const book = new Notebook(sqliteMemory(db, 'user'), () => ['derived']);
+  const context = { core: createHacore(), signal: new AbortController().signal };
+  function start(question: string, accept = false) {
+    const refs = new Map<string, string>();
+    const session = memoryTools(book, {
+      question, source: { thread: 'demo', message: 'source' }, refs,
+      issue(key) { refs.set(key, 'r1'); return 'r1'; },
+      confirm: async () => accept,
+    });
+    const catalog = createCatalog(session.tools, (tool, args) =>
+      tool.id === 'memory.forget' && args ? 'ask' : true,
+      { approve: (_, args, signal) => session.approveDeletion(String(args.ref), signal) });
+    return (op: string, args = {}) => catalog.execute('memory.' + op, args, context);
+  }
+  const save = start('记住称呼青禾');
+  assert.equal((await save('save', { text: '别的名字', category: 'nickname' })).status, 'failed');
+  assert.equal((await save('save', { text: '称呼青禾', category: 'nickname' })).status, 'success');
+  assert.equal(baseMemories(book.read()).length, 1);
+  const update = start('更正记忆称呼青叶');
+  await update('search');
+  assert.equal((await update('update', { ref: 'r1', text: '称呼青叶', category: 'nickname' })).status, 'success');
+  assert.equal((await save('search')).status, 'failed');
+  for (const accept of [false, true]) {
+    const forget = start('忘掉称呼青叶', accept);
+    await forget('search');
+    assert.equal((await forget('read', { ref: 'r1' })).status, 'success');
+    assert.equal((await forget('forget', { ref: 'r1' })).status, accept ? 'success' : 'denied');
+    assert.equal(book.read().notes.length, accept ? 0 : 1);
+  }
+  assert.deepEqual(book.excluded(), new Set(['source', 'derived']));
+});

@@ -2,9 +2,8 @@ import { taskAccess } from './abilities.js';
 import { agentAccess } from './agent.js';
 import type { ChatModules } from './sources.js';
 import { recallTools } from './recall-tools.js';
-import { memoryTools, noRetention, pageFields, unsafe } from './memory-tools.js';
 import { ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
-import { rankRecords } from '@haharness/memory';
+import { memoryTools, noRetention, pageFields, unsafe, rankRecords } from '@haharness/memory';
 import { createCatalog, defineTool, normalizeTasks, ToolError, toolset, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
 import type { History } from './history.js';
 import { historyCandidates } from './recall.js';
@@ -75,7 +74,16 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     if (!refs.has(key)) refs.set(key, existing?.ref ?? 'r' + (offsetRef + refs.size + 1));
     return refs.get(key)!;
   }
-  const memory = memoryTools(db.notebook, thread, user, answer, issue, refs);
+  const memory = memoryTools(db.notebook, {
+    question, source: { thread, message: user.id, updated: user.updated }, issue, refs,
+    confirm: (note, signal) => execution ? execution.confirm(note, signal) : Promise.resolve(false),
+    onChange({ label, added, forgotten }) {
+      if (forgotten) answer.privateTurn = true;
+      answer.memoryEvent = label;
+      (answer.memoryChanges ??= []).push({ label, ...(added && { added }) });
+      if (added) answer.addedNote = added;
+    },
+  });
   function history({ since, until }: { since?: string; until?: string } = {}) {
     const from = since ? day(since) : -Infinity;
     const to = until ? day(until, true) : Infinity;
@@ -263,7 +271,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     dynamic: true,
     approve: async (tool, args, signal) => {
       if (tool.id === access.request.id) return access.approve(args.id,String(args.reason),signal);
-      return tool.id === 'memory.forget' && !!execution && execution.confirm(memory.deletion(String(args.ref)), signal);
+      return tool.id === 'memory.forget' && memory.approveDeletion(String(args.ref), signal);
     },
   });
 

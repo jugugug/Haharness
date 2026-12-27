@@ -4,7 +4,7 @@
 
 ## 直接调用与可选的 Hacore 接入
 
-持有 Memory 实例的程序可以同步调用 `query` 和 `change`。桌面 Chat 通过这种方式管理 [会话记录](../../apps/chat/src/desktop/history.ts)（`chat` 空间）和[个人资料与设置](../../apps/chat/src/desktop/notebook.ts)（`personal` 空间）。
+持有 Memory 实例的程序可以同步调用 `query` 和 `change`。桌面 Chat 通过这种方式管理 [会话记录](../../apps/chat/src/desktop/history.ts)（`chat` 空间）和[个人资料与设置](src/notebook.ts)（`personal` 空间）。
 
 Memory 还为程序提供四个可通过 Hacore 调用的 Capability，分别是 `memory.query`、`memory.change`、`memory.search` 和 `memory.recall`。产品决定是否注册，Hacore 按契约调用对应的实现。
 
@@ -12,7 +12,7 @@ Memory 还为程序提供四个可通过 Hacore 调用的 Capability，分别是
 
 ## 与 Agent 工具的区别
 
-Agent 使用的[记忆工具](../../apps/chat/src/desktop/memory-tools.ts)由 Chat 定义并检查权限。注册 Capability 不会自动向 Agent 开放工具。以同名的 `memory.search` 为例，Capability 在绑定空间内检索，向程序返回完整记录和匹配信息。Chat 工具只对本轮允许访问的个人记忆调用 `rankRecords`，向 Agent 返回摘录和本轮有效的引用，不调用同名 Capability。
+Agent 使用的[记忆工具](src/memory-tools.ts)由 Memory 定义，宿主按任务授权并提供确认入口。注册 Capability 不会自动向 Agent 开放工具。以同名的 `memory.search` 为例，Capability 在绑定空间内检索，向程序返回完整记录和匹配信息。个人记忆工具只对本轮允许访问的个人记忆调用 `rankRecords`，向 Agent 返回摘录和本轮有效的引用，不调用同名 Capability。
 
 ## 通过 Hacore 调用的示例
 
@@ -42,3 +42,9 @@ db.close();
 - `memory.search` 和 `memory.recall` 分别对应 searchMemory 和 recallMemory。输入 text、可选的 filter、excludeScopes 和 limit。先在绑定空间内过滤，再分词、匹配、按相关程度和时间排序。空文本按最近更新时间返回，召回模式附加中文子串匹配和正文去重。返回 record、score、matched。
 - 需要先按业务逻辑合并记录时，宿主可将带 id、scope、text、updated 和可选 title 的候选项交给 `rankRecords`。它只处理传入的数据，默认使用召回模式，不决定哪些来源允许读取。当前实现为本地文本检索，未使用向量模型。
 - metadata 使用 JSON 对象，时间按毫秒保存。宿主负责控制权限、数据保留和本地文件保护，逻辑范围不提供加密。
+
+## 个人记忆
+
+[Notebook](src/notebook.ts) 管理来源、分类、基础与按需用途、修订和遗忘。宿主传入个人空间与同步的关联来源查询，排除标识与记忆变更在同一批次提交。原文解释与原始记录管理留给宿主。历史开关与长期指令沿用既有设置格式，不因关闭个人记忆而失效。
+
+每个任务调用一次 `memoryTools(book, task)`，注入本轮用户原话、来源、引用表和变更回调。宿主限制可见性与写入范围，删除用工具目录的确认流程调用 `approveDeletion`，确认后复查同一修订和目标。见[无 Chat 的调用示例](test/personal.test.ts)。`baseMemories` 提供候选，`memoryInstructions` 生成使用说明。渲染端可从 `@haharness/memory/profile` 导入纯数据契约和说明。

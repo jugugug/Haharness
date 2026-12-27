@@ -1,6 +1,5 @@
-import { Notebook } from './notebook.js';
 import { DatabaseSync } from 'node:sqlite';
-import { sqliteMemory, type Change, type Memory, type Stored } from '@haharness/memory';
+import { Notebook, normalizeNote, sqliteMemory, type Change, type Memory, type Stored } from '@haharness/memory';
 import { mergeRolledBackRevisions, type Message, type Thread } from './protocol.js';
 
 export function message(role: Message['role'], content: string, parent: string | null, at = Date.now()): Message {
@@ -38,7 +37,16 @@ export class History {
     this.db = new DatabaseSync(path);
     try {
       this.store = sqliteMemory(this.db, 'chat');
-      this.notebook = new Notebook(sqliteMemory(this.db, 'personal'), this.store);
+      this.notebook = new Notebook(sqliteMemory(this.db, 'personal'), removed => {
+        // 只有 Chat 解释消息元数据和可能复述记忆的原文。
+        const ids = new Set(removed.map(n => n.id));
+        const texts = removed.map(n => normalizeNote(n.text)).filter(s => s.length >= 3);
+        return this.store.query({ kind: 'message' }).filter(row => {
+          const used = row.metadata?.usedNotes;
+          const text = normalizeNote(row.text);
+          return (Array.isArray(used) && used.some(id => ids.has(id))) || texts.some(s => text.includes(s));
+        }).map(row => row.id);
+      });
       this.db.exec('BEGIN IMMEDIATE');
       this.db.exec('CREATE TABLE IF NOT EXISTS run_trace (id TEXT PRIMARY KEY, scope TEXT, started INTEGER, payload TEXT)');
       this.prune();

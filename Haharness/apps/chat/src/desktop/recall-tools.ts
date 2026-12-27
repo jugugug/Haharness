@@ -1,7 +1,7 @@
 import { rankRecords } from '@haharness/memory';
 import { defineTool, ToolError, toolset } from '@haharness/ability';
 import { categories, revisionsOf, type Message, type NotebookState } from './protocol.js';
-import { pageFields } from './memory-tools.js';
+import { pageFields } from '@haharness/memory';
 import { hasLocalFileDerivation, type historyCandidates } from './recall.js';
 
 type Entry = {

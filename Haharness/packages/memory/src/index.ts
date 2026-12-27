@@ -124,3 +124,7 @@ export function registerMemory(core: Hacore, memory: Memory) {
   core.register(queryMemory, (query) => memory.query(query));
   core.register(changeMemory, (changes) => memory.change(changes));
 }
+export * from './personal.js';
+export * from './notebook.js';
+export * from './memory-tools.js';
+export * from './instructions.js';
