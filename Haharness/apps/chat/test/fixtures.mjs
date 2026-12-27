@@ -35,6 +35,16 @@ export function report() {
   doc.endPage();
   return doc.close();
 }
+export function twoPageScan() {
+  const doc = new PDFDocument();
+  for (const color of ['#087352', '#145ea8']) {
+    const scan = doc.beginPage(360, 180);
+    scan.fillStyle = color;
+    scan.fillRect(40, 30, 160, 90);
+    doc.endPage();
+  }
+  return doc.close();
+}
 export const sheet = Buffer.from('地区,库存\n北区,61\n南区,932');
 
 export function officeExamples() {

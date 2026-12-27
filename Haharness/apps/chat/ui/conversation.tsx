@@ -560,9 +560,11 @@ export function QueueCard({ item, hasDraft, modelOptions, changeModel, changeEff
   </div>;
 }
 
-export function Composer({ shared, sharedImages = 0, options, draft, change, submit, stop, generating, runningModel, runningThinking, runningEffort, runningSkipFiles, ready, input, empty, web, toggleWeb,
+export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscript, options, draft, change, submit, stop, generating, runningModel, runningThinking, runningEffort, runningSkipFiles, ready, input, empty, web, toggleWeb,
   add, remove, select, applyOcr, addQuote, modelOptions, changeModel, changeEffort, think, last, hasQueued, enqueue, submitError, submitting }: {
-  shared: number; sharedImages?: number | undefined; options: (values: Pick<Draft, 'once' | 'skipFiles' | 'assistVision'>) => void;
+  shared: number; sharedImages?: number | undefined; sendSeq?: number | undefined;
+  appendTranscript?: ((spoken: string) => void) | undefined;
+  options: (values: Pick<Draft, 'once' | 'skipFiles' | 'assistVision'>) => void;
   web: boolean; toggleWeb: () => void;
   draft: Draft; change: (text: string, mentions: DraftMention[]) => void;
   submit: () => void; stop: () => void;
@@ -625,8 +627,13 @@ export function Composer({ shared, sharedImages = 0, options, draft, change, sub
       {(parts.length > 0 || shared > 0 || voiceOpen) && <div className="draft-info">
         {voiceOpen && <VoiceInputPanel
           disabled={!!submitting}
+          sendSeq={sendSeq}
           onClose={() => setVoiceOpen(false)}
           onTranscript={(spoken) => {
+            if (appendTranscript) {
+              appendTranscript(spoken);
+              return;
+            }
             const sep = value && !/[\s\n]$/.test(value) ? ' ' : '';
             change(value + sep + spoken, draft.mentions ?? []);
             requestAnimationFrame(() => input.current?.focus());

@@ -272,9 +272,14 @@ export interface OcrRecognizeInput {
   pages: { location: string; imageUrl?: string }[];
 }
 
+export type OcrPageStatus = 'ok' | 'truncated' | 'empty' | 'incomplete' | 'failed';
+
 export interface OcrRecognizeResult {
   purpose: OcrPurpose;
-  pages: { location: string; text: string; finishReason?: string }[];
+  pages: { location: string; status: OcrPageStatus; text: string; finishReason?: string; error?: string }[];
+  complete: boolean;
+  okCount: number;
+  incompleteCount: number;
   inputTokens?: number;
   outputTokens?: number;
 }

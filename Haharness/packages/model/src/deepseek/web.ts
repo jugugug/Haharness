@@ -273,12 +273,17 @@ export function createDeepSeekOcr(options: { apiKey: string }): Handler<OcrReque
             item.index < 0 || typeof item.text !== 'string') {
           throw new ModelError('DeepSeek OCR 返回的页面内容不完整。', 'MODEL_PROTOCOL_INVALID');
         }
-        const finishReason = typeof item.finish_reason === 'string' ? item.finish_reason : undefined;
+        const finishReason = typeof item.finish_reason === 'string' && item.finish_reason.trim()
+          ? item.finish_reason.trim().toLowerCase()
+          : undefined;
         pages.push({
           index: item.index,
           text: item.text,
           ...(finishReason && { finishReason }),
         });
+      }
+      if (!pages.length) {
+        throw new ModelError('DeepSeek OCR 未返回任何页面内容。', 'MODEL_EMPTY');
       }
       pages.sort((a, b) => a.index - b.index);
       const usage = isObject(data.usage) ? data.usage : undefined;

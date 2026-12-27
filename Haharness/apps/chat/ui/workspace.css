@@ -241,4 +241,15 @@
 }
 .voice-file { color:var(--text); font-weight:500; }
 .voice-status { color:var(--accent); font-weight:500; }
+.voice-deferred {
+  display:grid; gap:6px; padding:6px 8px; border-radius:7px;
+  background:var(--paper); border:1px dashed var(--border);
+}
+.voice-deferred small { color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere; }
+.ocr-partial {
+  padding:6px 8px; border-radius:7px; background:var(--paper); border:1px solid var(--rule); font-size:12px;
+}
+.ocr-partial summary { cursor:pointer; color:var(--secondary); }
+.ocr-partial strong { display:block; margin-top:6px; color:var(--text); }
+.ocr-partial pre { margin:3px 0 0; max-height:120px; }
 .reply-actions { flex-wrap:wrap; }

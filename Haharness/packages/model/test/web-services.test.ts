@@ -251,3 +251,42 @@ test('createDeepSeekOcr: multipart 严格仅含 file 与 purpose 两字段，按
   }), ModelError);
   assert.equal(mockFetch.mock.callCount(), countBefore);
 });
+
+test('createDeepSeekOcr: 拒绝空 pages 列表，忠实保留 finish_reason=length 与 pageCount 缺页信息', async (t) => {
+  const core = createHacore();
+  core.register(recognizeOcr, createDeepSeekOcr(options));
+  const payload = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  let mode: 'emptyPages' | 'truncated' | 'missingPage' = 'emptyPages';
+
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (mode === 'emptyPages') return Response.json({ id: 'o0', purpose: 'text_recognition', page_count: 0, pages: [] });
+    if (mode === 'truncated') {
+      return Response.json({
+        id: 'o1',
+        purpose: 'text_recognition',
+        page_count: 1,
+        pages: [{ index: 0, text: '截断片段...', finish_reason: 'LENGTH' }],
+      });
+    }
+    return Response.json({
+      id: 'o2',
+      purpose: 'text_recognition',
+      page_count: 2,
+      pages: [{ index: 0, text: '仅第一页', finish_reason: 'stop' }],
+    });
+  });
+
+  await assert.rejects(
+    core.run(recognizeOcr, { fileName: 'a.png', mimeType: 'image/png', bytes: payload }),
+    (e: unknown) => e instanceof ModelError && e.code === 'MODEL_EMPTY',
+  );
+
+  mode = 'truncated';
+  const trunc = await core.run(recognizeOcr, { fileName: 'b.png', mimeType: 'image/png', bytes: payload });
+  assert.equal(trunc.pages[0]?.finishReason, 'length');
+
+  mode = 'missingPage';
+  const missing = await core.run(recognizeOcr, { fileName: 'c.png', mimeType: 'image/png', bytes: payload });
+  assert.equal(missing.pageCount, 2);
+  assert.equal(missing.pages.length, 1);
+});

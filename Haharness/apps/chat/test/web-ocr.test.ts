@@ -15,7 +15,10 @@ import {
   type GeneratedMessage,
   type MessageInput,
 } from '@haharness/model';
-import { Conversations, chatSources, runHostImageSearch, runHostOcr } from '@haharness/chat/conversations';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Conversations, DeepSeekAccountManager, chatSources, runHostImageSearch, runHostOcr, type SafeCipher } from '@haharness/chat/conversations';
 
 const noop = () => {};
 const tinyPngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -371,4 +374,169 @@ test('宿主侧以图搜图与 OCR：强制外发确认、严控单页范围绝�
   setTimeout(() => ac.abort(), 15);
   await assert.rejects(pending, (e: unknown) => e instanceof ModelError && e.message.includes('已停止生成'));
   hangNext = false;
+});
+
+test('Issue #5: OCR 截断（finish_reason=length）、空结果、缺页与多页部分成功均准确标记，绝不静默视作完整成功', async (t) => {
+  const page1Url = 'data:image/png;base64,' + Buffer.from('OCR-P1').toString('base64');
+  const page2Url = 'data:image/png;base64,' + Buffer.from('OCR-P2').toString('base64');
+  const page3Url = 'data:image/png;base64,' + Buffer.from('OCR-P3').toString('base64');
+  const page4Url = 'data:image/png;base64,' + Buffer.from('OCR-P4').toString('base64');
+  let callIndex = 0;
+
+  t.mock.method(globalThis, 'fetch', async () => {
+    callIndex++;
+    if (callIndex === 1) {
+      return Response.json({ id: 'p1', purpose: 'text_recognition', page_count: 1, pages: [{ index: 0, text: '第一页完整正文', finish_reason: 'stop' }] });
+    }
+    if (callIndex === 2) {
+      return Response.json({ id: 'p2', purpose: 'text_recognition', page_count: 1, pages: [{ index: 0, text: '第二页被截断...', finish_reason: 'length' }] });
+    }
+    if (callIndex === 3) {
+      return Response.json({ id: 'p3', purpose: 'text_recognition', page_count: 1, pages: [{ index: 0, text: '   ', finish_reason: 'stop' }] });
+    }
+    return Response.json({ id: 'p4', purpose: 'text_recognition', page_count: 2, pages: [{ index: 0, text: '只返回半份', finish_reason: 'stop' }] });
+  });
+
+  const core = createHacore();
+  core.register(recognizeOcr, createDeepSeekOcr({ apiKey: 'sk-offline' }));
+
+  const out = await runHostOcr(core, {
+    confirmed: true,
+    title: 'report.pdf',
+    pages: [
+      { location: '第 1 页', imageUrl: page1Url },
+      { location: '第 2 页', imageUrl: page2Url },
+      { location: '第 3 页', imageUrl: page3Url },
+      { location: '第 4 页', imageUrl: page4Url },
+    ],
+  });
+  assert.equal(out.complete, false);
+  assert.equal(out.okCount, 1);
+  assert.equal(out.incompleteCount, 3);
+  assert.equal(out.pages[0]?.status, 'ok');
+  assert.equal(out.pages[0]?.text, '第一页完整正文');
+  assert.equal(out.pages[1]?.status, 'truncated');
+  assert.equal(out.pages[1]?.finishReason, 'length');
+  assert.match(out.pages[1]?.error ?? '', /截断/);
+  assert.equal(out.pages[2]?.status, 'empty');
+  assert.equal(out.pages[2]?.text, '');
+  assert.equal(out.pages[3]?.status, 'incomplete');
+});
+
+test('Issue #2: 两页 OCR 运行中删除密钥会阻断并在确认停止后中止后续页面与迟到结果，但更换密钥仍保持 Runtime 隔离', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'haharness-issue2-'));
+  const cipher: SafeCipher = {
+    isAvailable: () => true,
+    encrypt: (plain) => Buffer.from(plain, 'utf8'),
+    decrypt: (blob) => blob.toString('utf8'),
+  };
+  const page1Url = 'data:image/png;base64,' + Buffer.from('IMG-1').toString('base64');
+  const page2Url = 'data:image/png;base64,' + Buffer.from('IMG-2').toString('base64');
+
+  const authLog: string[] = [];
+  let page1Gate = Promise.withResolvers<void>();
+  let releasePage1 = Promise.withResolvers<void>();
+  let holdFirstOcr = true;
+
+  t.mock.method(globalThis, 'fetch', async (url: unknown, init: RequestInit) => {
+    const target = String(url);
+    const auth = new Headers(init.headers).get('authorization') ?? '';
+    if (target.endsWith('/v1/tools/ocr')) {
+      authLog.push(auth);
+      if (holdFirstOcr) {
+        holdFirstOcr = false;
+        page1Gate.resolve();
+        await releasePage1.promise;
+      }
+      return Response.json({
+        id: 'ocr-ok',
+        purpose: 'text_recognition',
+        page_count: 1,
+        pages: [{ index: 0, text: '页面正文', finish_reason: 'stop' }],
+      });
+    }
+    throw new Error('unexpected url: ' + target);
+  });
+
+  const mediaOps = new Map<string, AbortController>();
+  const account = new DeepSeekAccountManager({
+    filePath: join(dir, 'account.json'),
+    cipher,
+    readExternal: () => ({ apiKey: '', source: 'none' }),
+    activeTasks: () => mediaOps.size,
+    stopActiveTasks: () => {
+      for (const ctrl of mediaOps.values()) ctrl.abort();
+      mediaOps.clear();
+    },
+    verifyAccount: async () => ({
+      models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash', inputModalities: ['text', 'image'] }],
+      balance: { isAvailable: true, balances: [{ currency: 'CNY', totalBalance: '20.00' }] },
+    }),
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+
+  await account.save('sk-old-ocr-key');
+
+  // 场景 A：两页 OCR 第一页在途期间尝试删除密钥 -> 被活动媒体任务阻断 -> 确认停止并删除 -> 绝不再用旧密钥发第二页，且拦截迟到的第一页结果
+  const op1 = new AbortController();
+  const epoch1 = account.credentialDeletionEpoch();
+  mediaOps.set('op1', op1);
+  const ocrJob = runHostOcr(account.runtime().core, {
+    confirmed: true,
+    title: 'two-pages.pdf',
+    pages: [
+      { location: '第 1 页', imageUrl: page1Url },
+      { location: '第 2 页', imageUrl: page2Url },
+    ],
+  }, { signal: op1.signal, isRevoked: () => account.credentialDeletionEpoch() !== epoch1 })
+    .finally(() => { if (mediaOps.get('op1') === op1) mediaOps.delete('op1'); });
+
+  await page1Gate.promise;
+  // 未勾选 stopActive 时必须阻断删除
+  const blocked = account.remove();
+  assert.equal(blocked.deleted, false);
+  assert.equal(blocked.blockedByActiveTasks, 1);
+
+  // 确认停止并删除 -> 立即中止并递增 deleteEpoch
+  const removed = account.remove({ stopActive: true });
+  assert.equal(removed.deleted, true);
+  // 即使第一页响应迟到返回，也必须被拦截，且绝不能发出第二页请求
+  releasePage1.resolve();
+  await assert.rejects(ocrJob, /已停止|删除/);
+  assert.deepEqual(authLog, ['Bearer sk-old-ocr-key'], '删除密钥后绝不能再用旧密钥发出第二页 OCR');
+
+  // 场景 B：更换密钥（save 新密钥）不中断在途 OCR，保持原有 Runtime 隔离
+  authLog.length = 0;
+  await account.save('sk-key-A');
+  page1Gate = Promise.withResolvers<void>();
+  releasePage1 = Promise.withResolvers<void>();
+  holdFirstOcr = true;
+  const op2 = new AbortController();
+  const epoch2 = account.credentialDeletionEpoch();
+  mediaOps.set('op2', op2);
+  const ocrReplaceJob = runHostOcr(account.runtime().core, {
+    confirmed: true,
+    title: 'replace.pdf',
+    pages: [
+      { location: '第 1 页', imageUrl: page1Url },
+      { location: '第 2 页', imageUrl: page2Url },
+    ],
+  }, { signal: op2.signal, isRevoked: () => account.credentialDeletionEpoch() !== epoch2 })
+    .finally(() => { if (mediaOps.get('op2') === op2) mediaOps.delete('op2'); });
+
+  await page1Gate.promise;
+  const replaced = await account.save('sk-key-B');
+  assert.equal(replaced.ok, true);
+  releasePage1.resolve();
+  const replaceOut = await ocrReplaceJob;
+  assert.equal(replaceOut.complete, true);
+  assert.deepEqual(authLog, ['Bearer sk-key-A', 'Bearer sk-key-A'], '更换密钥期间原任务应隔离完成，不混用两套凭据');
+
+  // 新发起的请求使用新密钥 B
+  await runHostOcr(account.runtime().core, {
+    confirmed: true,
+    title: 'after-replace.pdf',
+    pages: [{ location: '第 1 页', imageUrl: page1Url }],
+  });
+  assert.equal(authLog.at(-1), 'Bearer sk-key-B');
 });

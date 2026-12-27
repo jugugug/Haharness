@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { card as blueCard } from './fixtures.mjs';
+import { card as blueCard, twoPageScan } from './fixtures.mjs';
 
 export async function checkMediaDesktop(page, app) {
   await app.evaluate(() => {
     globalThis.s4Calls = [];
     globalThis.s4FailOcrOnce = false;
+    globalThis.s4OcrResponses = [];
     globalThis.s4OriginalFetch = globalThis.fetch;
     globalThis.fetch = async (url, init = {}) => {
       const target = String(url);
@@ -30,6 +31,9 @@ export async function checkMediaDesktop(page, app) {
         if (globalThis.s4FailOcrOnce) {
           globalThis.s4FailOcrOnce = false;
           return new Response('', { status: 503 });
+        }
+        if (globalThis.s4OcrResponses.length) {
+          return Response.json(globalThis.s4OcrResponses.shift());
         }
         return Response.json({
           id: 'ocr-ui-1',
@@ -162,6 +166,36 @@ export async function checkMediaDesktop(page, app) {
     assert.equal(ocrCalls.length, 2);
     assert.deepEqual(ocrCalls[1].keys, ['file', 'purpose']);
     assert.equal(ocrCalls[1].purpose, 'rich_layout_recognition');
+
+    // 4. Issue #5: 两页扫描 PDF 中第 1 页完整成功、第 2 页 finish_reason=length 截断
+    // 仅替换第 1 页，严格保留第 2 页原图并明确提示截断与可查看截断片段
+    await page.keyboard.press('Control+n');
+    await page.locator('.intro').waitFor();
+    await app.evaluate(() => {
+      globalThis.s4Calls = [];
+      globalThis.s4OcrResponses = [
+        { id: 'ocr-p1', purpose: 'text_recognition', page_count: 1, pages: [{ index: 0, text: '第一页完整扫描正文', finish_reason: 'stop' }] },
+        { id: 'ocr-p2', purpose: 'text_recognition', page_count: 1, pages: [{ index: 0, text: '第二页半截文本...', finish_reason: 'length' }] },
+      ];
+    });
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'two-page-scan.pdf',
+      mimeType: 'application/pdf',
+      buffer: twoPageScan(),
+    });
+    await page.getByText(/2 张图/).waitFor({ timeout: 15000 });
+    const pdfCard = page.locator('.material').filter({ hasText: 'two-page-scan.pdf' });
+    await pdfCard.locator('summary').click();
+    await pdfCard.getByRole('button', { name: 'OCR 识别文字' }).click();
+    await pdfCard.getByRole('button', { name: '确认识别', exact: true }).click();
+    await pdfCard.getByText(/已完成 1 页 OCR 替换，另有 1 页未完整识别并已保留原图/).waitFor();
+    await pdfCard.locator('.media-feedback.error').filter({ hasText: /截断|length/ }).waitFor();
+    await pdfCard.getByText('第一页完整扫描正文').waitFor();
+    // 第 2 页原图必须保留（仍剩 1 张图，绝不替换为截断正文）
+    await page.getByText(/1 张图/).waitFor();
+    assert.equal(await pdfCard.locator('.segments img').count(), 1, '截断页必须保留原始图片');
+    await pdfCard.locator('.ocr-partial summary').click();
+    await pdfCard.locator('.ocr-partial').getByText('第二页半截文本...').waitFor();
   } finally {
     await app.evaluate(() => {
       if (globalThis.s4OriginalFetch) {

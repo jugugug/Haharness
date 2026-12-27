@@ -26,6 +26,11 @@ export async function checkStage5Desktop(page, app) {
   await app.evaluate((_, encodedWav) => {
     globalThis.s5Calls = [];
     globalThis.s5FailTtsOnce = false;
+    globalThis.s5HoldAsr = false;
+    globalThis.s5AsrText = '@深度研究 整理今日要点';
+    globalThis.s5AsrReplyText = '这是可见回答正文，已记录缓存命中统计。';
+    globalThis.s5ReleaseAsr = undefined;
+    globalThis.s5AsrAborted = false;
     globalThis.s5OriginalFetch = globalThis.fetch;
     globalThis.fetch = async (url, init = {}) => {
       const target = String(url);
@@ -46,9 +51,18 @@ export async function checkStage5Desktop(page, app) {
       }
       if (target.endsWith('/v1/tools/asr')) {
         globalThis.s5Calls.push({ kind: 'asr' });
+        if (globalThis.s5HoldAsr) {
+          await new Promise((resolve, reject) => {
+            init.signal?.addEventListener('abort', () => {
+              globalThis.s5AsrAborted = true;
+              reject(init.signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+            });
+            globalThis.s5ReleaseAsr = resolve;
+          });
+        }
         return Response.json({
           request_id: 'desktop-asr-1',
-          text: '@深度研究 整理今日要点',
+          text: globalThis.s5AsrText,
           duration_ms: 1100,
         });
       }
@@ -71,7 +85,7 @@ export async function checkStage5Desktop(page, app) {
       });
       const sse =
         'data: ' + JSON.stringify({ model: body.model, choices: [{ delta: { reasoning_content: 'SECRET-REASONING-NEVER-TTS' }, finish_reason: null }] }) + '\n\n' +
-        'data: ' + JSON.stringify({ model: body.model, choices: [{ delta: { content: '这是可见回答正文，已记录缓存命中统计。' }, finish_reason: 'stop' }], usage: { prompt_tokens: 180, total_tokens: 240, prompt_cache_hit_tokens: 128, prompt_cache_miss_tokens: 52 } }) + '\n\n' +
+        'data: ' + JSON.stringify({ model: body.model, choices: [{ delta: { content: globalThis.s5AsrReplyText }, finish_reason: 'stop' }], usage: { prompt_tokens: 180, total_tokens: 240, prompt_cache_hit_tokens: 128, prompt_cache_miss_tokens: 52 } }) + '\n\n' +
         'data: [DONE]\n\n';
       return new Response(sse);
     };
@@ -114,7 +128,7 @@ export async function checkStage5Desktop(page, app) {
     });
     assert.equal((await app.evaluate(() => globalThis.s5Calls)).length, 0);
     await page.getByRole('button', { name: '确认转写', exact: true }).click();
-    await page.getByText(/已转写并写入草稿/).waitFor();
+    await page.getByText(/已转写并合并到当前草稿/).waitFor();
     assert.equal(await input.textContent(), '原有草稿 @深度研究 整理今日要点');
     assert.equal(await input.locator('.mention').count(), 0, '转写文字中的 @深度研究 不得变成授权提及');
     assert.equal(await page.locator('article').count(), 0, '转写后绝不自动发送');
@@ -155,6 +169,143 @@ export async function checkStage5Desktop(page, app) {
     assert.ok(!ttsCalls[1].text.includes('SECRET-REASONING'));
     await page.locator('.tts-panel').getByRole('button', { name: '停止朗读', exact: true }).click();
     await page.locator('.tts-panel').getByRole('button', { name: '确认朗读', exact: true }).waitFor();
+
+    // 4. Issue #4: 回答含 HTML 注释、隐藏块与 Markdown 链接目标时，TTS 仅发送可见正文
+    await app.evaluate(() => {
+      globalThis.s5Calls = [];
+      globalThis.s5AsrReplyText = '可见第一句 <!-- SECRET-COMMENT --> 见 [文档说明](https://secret.invalid/private?k=99) ![配图说明](https://cdn.invalid/pic.png)。';
+    });
+    await input.fill('测试朗读可见正文提取');
+    await input.press('Enter');
+    await page.getByText(/可见第一句/).waitFor();
+    const lastArticle = page.locator('article').last();
+    await lastArticle.getByLabel('朗读回答').click();
+    await lastArticle.getByRole('button', { name: '确认朗读', exact: true }).click();
+    await lastArticle.locator('.tts-panel').getByRole('button', { name: '停止朗读', exact: true }).waitFor();
+    const visibleTtsCall = (await app.evaluate(() => globalThis.s5Calls)).find((c) => c.kind === 'tts');
+    assert.equal(visibleTtsCall?.text, '可见第一句 见 文档说明 配图说明。');
+    assert.ok(!visibleTtsCall?.text.includes('SECRET-COMMENT'));
+    assert.ok(!visibleTtsCall?.text.includes('secret.invalid'));
+    assert.ok(!visibleTtsCall?.text.includes('cdn.invalid'));
+    await lastArticle.locator('.tts-panel').getByRole('button', { name: '停止朗读', exact: true }).click();
+
+    // 5. Issue #1: getUserMedia 未返回时关闭语音面板 / 点击取消，迟到授权必须立即释放音轨且零 AudioContext / 零 ASR 外发
+    await app.evaluate(() => { globalThis.s5Calls = []; });
+    await page.keyboard.press('Control+n');
+    await page.locator('.intro').waitFor();
+    await page.evaluate(() => {
+      globalThis.__micTest = { stopped: 0, audioCtxCreated: 0, resolveGum: null };
+      globalThis.__origAudioContext = window.AudioContext;
+      window.AudioContext = class FakeAudioContext {
+        constructor() { globalThis.__micTest.audioCtxCreated++; }
+      };
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: {
+          getUserMedia: () => new Promise((resolve) => {
+            globalThis.__micTest.resolveGum = () => resolve({
+              getTracks: () => [{ stop: () => { globalThis.__micTest.stopped++; } }],
+            });
+          }),
+        },
+      });
+    });
+    try {
+      // 5a. 等待授权时点击「取消录音」再收到迟到授权
+      await page.getByTitle('语音输入').click();
+      await page.getByRole('button', { name: '开始录音' }).click();
+      await page.getByText('正在请求麦克风权限…').waitFor();
+      await page.getByRole('button', { name: '取消录音' }).click();
+      await page.getByText('已取消录音并释放麦克风。').waitFor();
+      await page.evaluate(() => globalThis.__micTest.resolveGum?.());
+      await page.waitForTimeout(50);
+      assert.deepEqual(
+        await page.evaluate(() => ({ stopped: globalThis.__micTest.stopped, audioCtxCreated: globalThis.__micTest.audioCtxCreated })),
+        { stopped: 1, audioCtxCreated: 0 },
+      );
+      assert.equal((await app.evaluate(() => globalThis.s5Calls)).length, 0);
+
+      // 5b. 等待授权时直接收起/卸载语音面板，再收到迟到授权
+      await page.getByRole('button', { name: '开始录音' }).click();
+      await page.getByText('正在请求麦克风权限…').waitFor();
+      await page.getByTitle('语音输入').click(); // 卸载面板
+      await page.locator('.voice-panel').waitFor({ state: 'detached' });
+      await page.evaluate(() => globalThis.__micTest.resolveGum?.());
+      await page.waitForTimeout(50);
+      assert.deepEqual(
+        await page.evaluate(() => ({ stopped: globalThis.__micTest.stopped, audioCtxCreated: globalThis.__micTest.audioCtxCreated })),
+        { stopped: 2, audioCtxCreated: 0 },
+      );
+      assert.equal((await app.evaluate(() => globalThis.s5Calls)).length, 0);
+    } finally {
+      await page.evaluate(() => {
+        if (globalThis.__origAudioContext) window.AudioContext = globalThis.__origAudioContext;
+      });
+    }
+
+    // 6. Issue #3: 转写期间编辑草稿（含 @Task 提及）、切换会话与期间发送均安全合并且不覆盖新输入
+    await app.evaluate(() => {
+      globalThis.s5Calls = [];
+      globalThis.s5HoldAsr = true;
+      globalThis.s5AsrText = '语音补充尾巴';
+      globalThis.s5AsrReplyText = '收到普通回复。';
+    });
+    await page.keyboard.press('Control+n');
+    await page.locator('.intro').waitFor();
+    await input.fill('先写');
+    await page.keyboard.insertText('@Ta');
+    await page.getByRole('option', { name: /Task/ }).waitFor();
+    await input.press('Enter');
+    await input.locator('.mention').waitFor();
+    await page.keyboard.insertText(' 初稿');
+    await page.getByTitle('语音输入').click();
+    await page.getByLabel('选择音频文件').setInputFiles({ name: 'merge.wav', mimeType: 'audio/wav', buffer: wavBuf });
+    await page.getByRole('button', { name: '确认转写', exact: true }).click();
+    await page.getByText('正在识别语音…').waitFor();
+    // 转写期间继续编辑草稿
+    await input.click();
+    await page.keyboard.insertText('加上新编辑');
+    await app.evaluate(() => globalThis.s5ReleaseAsr?.());
+    await page.getByText(/已转写并合并到当前草稿/).waitFor();
+    assert.equal(await input.locator('.mention').count(), 1, '合并语音转写不得破坏已有 @Task 提及');
+    assert.match(await input.textContent(), /先写Task 初稿加上新编辑 语音补充尾巴/);
+
+    // 6b. 转写期间切换会话 -> 取消旧转写且绝不污染新会话草稿
+    await app.evaluate(() => {
+      globalThis.s5HoldAsr = true;
+      globalThis.s5AsrAborted = false;
+      globalThis.s5AsrText = '不应跨会话泄露的转写';
+    });
+    await page.getByLabel('选择音频文件').setInputFiles({ name: 'switch.wav', mimeType: 'audio/wav', buffer: wavBuf });
+    await page.getByRole('button', { name: '确认转写', exact: true }).click();
+    await page.getByText('正在识别语音…').waitFor();
+    // 先把当前对话发出去形成独立会话，或切换到已存在会话
+    await page.locator('aside .thread').first().click();
+    await page.waitForTimeout(50);
+    await app.evaluate(() => globalThis.s5ReleaseAsr?.());
+    await page.waitForTimeout(50);
+    assert.equal(await app.evaluate(() => globalThis.s5AsrAborted), true);
+    assert.ok(!(await input.textContent()).includes('不应跨会话泄露的转写'));
+
+    // 6c. 同会话转写期间发送消息 -> 不自动覆盖/顶掉输入框，暂存结果供手动合并
+    await app.evaluate(() => {
+      globalThis.s5HoldAsr = true;
+      globalThis.s5AsrAborted = false;
+      globalThis.s5AsrText = '发送后才到达的转写';
+    });
+    await input.fill('期间直接发出的提问');
+    await page.getByTitle('语音输入').click();
+    await page.getByLabel('选择音频文件').setInputFiles({ name: 'midsend.wav', mimeType: 'audio/wav', buffer: wavBuf });
+    await page.getByRole('button', { name: '确认转写', exact: true }).click();
+    await page.getByText('正在识别语音…').waitFor();
+    await input.click();
+    await input.press('Enter');
+    await page.getByText('收到普通回复。').waitFor();
+    await app.evaluate(() => globalThis.s5ReleaseAsr?.());
+    await page.getByText(/转写期间已发送消息/).waitFor();
+    assert.equal(await input.textContent(), '', '迟到转写不应擅自覆盖已发送后的空输入框');
+    await page.getByRole('button', { name: '合并到当前草稿', exact: true }).click();
+    assert.equal(await input.textContent(), '发送后才到达的转写');
   } finally {
     await app.evaluate(() => {
       if (globalThis.s5OriginalFetch) {

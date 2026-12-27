@@ -11,7 +11,37 @@ import {
   type TtsVoiceId,
 } from '@haharness/model';
 
+import { extractVisibleSpeechText } from './speech-text.js';
+
 const imageDataUrlRe = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+=*)$/;
+
+export interface MediaExecOptions {
+  readonly signal?: AbortSignal;
+  readonly isRevoked?: () => boolean;
+}
+
+function normalizeExecOptions(signalOrOptions?: AbortSignal | MediaExecOptions): MediaExecOptions {
+  if (!signalOrOptions) return {};
+  if (signalOrOptions instanceof AbortSignal) return { signal: signalOrOptions };
+  return signalOrOptions;
+}
+
+function assertMediaActive(exec: MediaExecOptions): void {
+  if (exec.isRevoked?.()) {
+    throw new ModelError('操作已停止：DeepSeek 密钥已被删除，未继续使用旧凭据。', 'MODEL_ERROR');
+  }
+  if (exec.signal?.aborted) {
+    throw new ModelError('已停止生成。', 'MODEL_NETWORK');
+  }
+}
+
+function unwrapMediaError(error: unknown): unknown {
+  if (error instanceof ModelError) return error;
+  if (error instanceof Error && 'cause' in error && error.cause instanceof ModelError) {
+    return error.cause;
+  }
+  return error;
+}
 
 export interface HostImageSearchInput {
   readonly confirmed: boolean;
@@ -32,8 +62,10 @@ export interface HostImageSearchOutput {
 export async function runHostImageSearch(
   core: RunContext,
   input: HostImageSearchInput,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | MediaExecOptions,
 ): Promise<HostImageSearchOutput> {
+  const exec = normalizeExecOptions(signalOrOptions);
+  assertMediaActive(exec);
   if (!input.confirmed) {
     throw new ModelError('以图搜图需要明确确认外发授权，未发送图片。', 'MODEL_ERROR');
   }
@@ -48,13 +80,20 @@ export async function runHostImageSearch(
     ? input.query.trim().slice(0, 500)
     : undefined;
   const count = input.count !== undefined ? Math.max(1, Math.min(10, Math.trunc(input.count))) : 6;
-  const response = await core.run(searchImages, {
-    kind: 'image_to_image',
-    imageDataUrl: url,
-    ...(query && { query }),
-    count,
-    ...(signal ? { signal } : {}),
-  });
+  let response;
+  try {
+    response = await core.run(searchImages, {
+      kind: 'image_to_image',
+      imageDataUrl: url,
+      ...(query && { query }),
+      count,
+      ...(exec.signal ? { signal: exec.signal } : {}),
+    });
+  } catch (err) {
+    assertMediaActive(exec);
+    throw unwrapMediaError(err);
+  }
+  assertMediaActive(exec);
   return { results: response.results };
 }
 
@@ -70,15 +109,22 @@ export interface HostOcrInput {
   readonly pages: readonly HostOcrPageInput[];
 }
 
+export type OcrPageStatus = 'ok' | 'truncated' | 'empty' | 'incomplete' | 'failed';
+
 export interface HostOcrPageOutput {
   readonly location: string;
+  readonly status: OcrPageStatus;
   readonly text: string;
   readonly finishReason?: string;
+  readonly error?: string;
 }
 
 export interface HostOcrOutput {
   readonly purpose: OcrPurpose;
   readonly pages: readonly HostOcrPageOutput[];
+  readonly complete: boolean;
+  readonly okCount: number;
+  readonly incompleteCount: number;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
 }
@@ -93,13 +139,16 @@ function extForMime(mime: string): string {
 /**
  * 宿主侧显式 OCR 文字识别入口。
  * 严格只发送用户勾选的已隔离单页图片字节，绝不上传含未勾选页面的整份文档；
- * 无法提取单页图片时明确说明限制，保留原有页码位置与来源信息。
+ * 无法提取单页图片时明确说明限制，保留原有页码位置与来源信息；
+ * 对截断（finish_reason=length）、空结果、不完整页及多页部分失败逐页标明状态，绝不静默视作完整成功。
  */
 export async function runHostOcr(
   core: RunContext,
   input: HostOcrInput,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | MediaExecOptions,
 ): Promise<HostOcrOutput> {
+  const exec = normalizeExecOptions(signalOrOptions);
+  assertMediaActive(exec);
   if (!input.confirmed) {
     throw new ModelError('OCR 文字识别需要明确确认外发授权，未发送任何页面。', 'MODEL_ERROR');
   }
@@ -145,22 +194,69 @@ export async function runHostOcr(
   let outputTokens = 0;
   let hasInputTokens = false;
   let hasOutputTokens = false;
+  let firstFatalErr: unknown;
 
   for (const item of decoded) {
-    signal?.throwIfAborted();
-    const res = await core.run(recognizeOcr, {
-      fileName: item.fileName,
-      mimeType: item.mimeType,
-      bytes: item.bytes,
-      purpose,
-      ...(signal ? { signal } : {}),
-    });
+    assertMediaActive(exec);
+    let res;
+    try {
+      res = await core.run(recognizeOcr, {
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+        bytes: item.bytes,
+        purpose,
+        ...(exec.signal ? { signal: exec.signal } : {}),
+      });
+    } catch (err) {
+      assertMediaActive(exec);
+      const unwrapped = unwrapMediaError(err);
+      if (unwrapped instanceof ModelError && (unwrapped.code === 'MODEL_AUTH' || unwrapped.code === 'MODEL_BALANCE')) {
+        throw unwrapped;
+      }
+      if (decoded.length === 1) throw unwrapped;
+      firstFatalErr ??= unwrapped;
+      results.push({
+        location: item.location,
+        status: 'failed',
+        text: '',
+        error: unwrapped instanceof ModelError ? unwrapped.message : '该页 OCR 识别失败，已保留原图。',
+      });
+      continue;
+    }
+    assertMediaActive(exec);
+    const finishReasons = res.pages.map((p) => p.finishReason).filter((r): r is string => !!r);
+    const hasLength = finishReasons.some((r) => r === 'length');
+    const unexpectedReason = finishReasons.find((r) => r !== 'stop' && r !== 'length');
+    const missingSubPages = res.pageCount > res.pages.length;
     const combined = res.pages.map((p) => p.text.trim()).filter(Boolean).join('\n\n');
-    const finishReason = res.pages.at(-1)?.finishReason;
+
+    let status: OcrPageStatus;
+    let finishReason: string | undefined = res.pages.at(-1)?.finishReason;
+    let error: string | undefined;
+
+    if (hasLength) {
+      status = 'truncated';
+      finishReason = 'length';
+      error = '识别结果因长度限制被截断（finish_reason: length），已保留原图，未将不完整内容替换为正文。';
+    } else if (missingSubPages || unexpectedReason) {
+      status = 'incomplete';
+      finishReason = unexpectedReason ?? finishReason;
+      error = missingSubPages
+        ? `服务端返回页数不完整（${res.pages.length}/${res.pageCount}），已保留原图。`
+        : `识别未正常结束（finish_reason: ${unexpectedReason}），已保留原图。`;
+    } else if (!combined) {
+      status = 'empty';
+      error = '未识别到有效文字内容，已保留原图。';
+    } else {
+      status = 'ok';
+    }
+
     results.push({
       location: item.location,
-      text: combined || '（未识别到文字内容）',
+      status,
+      text: combined,
       ...(finishReason && { finishReason }),
+      ...(error && { error }),
     });
     if (res.inputTokens !== undefined) {
       inputTokens += res.inputTokens;
@@ -172,9 +268,18 @@ export async function runHostOcr(
     }
   }
 
+  const okCount = results.filter((r) => r.status === 'ok').length;
+  const failedCount = results.filter((r) => r.status === 'failed').length;
+  if (failedCount === results.length && firstFatalErr) {
+    throw firstFatalErr;
+  }
+
   return {
     purpose,
     pages: results,
+    complete: okCount === results.length,
+    okCount,
+    incompleteCount: results.length - okCount,
     ...(hasInputTokens && { inputTokens }),
     ...(hasOutputTokens && { outputTokens }),
   };
@@ -200,8 +305,10 @@ export interface HostAsrOutput {
 export async function runHostAsr(
   core: RunContext,
   input: HostAsrInput,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | MediaExecOptions,
 ): Promise<HostAsrOutput> {
+  const exec = normalizeExecOptions(signalOrOptions);
+  assertMediaActive(exec);
   if (!input.confirmed) {
     throw new ModelError('语音识别需要明确确认外发授权，未发送任何音频。', 'MODEL_ERROR');
   }
@@ -217,12 +324,19 @@ export async function runHostAsr(
   if (!(input.bytes instanceof Uint8Array) || !input.bytes.byteLength) {
     throw new ModelError('音频内容为空，无法识别。', 'MODEL_ERROR');
   }
-  const res = await core.run(transcribeAudio, {
-    fileName,
-    mimeType,
-    bytes: input.bytes,
-    ...(signal ? { signal } : {}),
-  });
+  let res;
+  try {
+    res = await core.run(transcribeAudio, {
+      fileName,
+      mimeType,
+      bytes: input.bytes,
+      ...(exec.signal ? { signal: exec.signal } : {}),
+    });
+  } catch (err) {
+    assertMediaActive(exec);
+    throw unwrapMediaError(err);
+  }
+  assertMediaActive(exec);
   return {
     text: res.text,
     ...(res.durationMs !== undefined && { durationMs: res.durationMs }),
@@ -251,27 +365,36 @@ export interface HostTtsOutput {
 export async function runHostTts(
   core: RunContext,
   input: HostTtsInput,
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | MediaExecOptions,
 ): Promise<HostTtsOutput> {
+  const exec = normalizeExecOptions(signalOrOptions);
+  assertMediaActive(exec);
   if (!input.confirmed) {
     throw new ModelError('语音朗读需要明确确认外发授权，未发送任何文本。', 'MODEL_ERROR');
   }
   if (!core.has(synthesizeSpeech)) {
     throw new ModelError('当前未装配 DeepSeek 语音合成服务。', 'MODEL_ERROR');
   }
-  const cleanText = typeof input.text === 'string' ? input.text.trim() : '';
+  const cleanText = typeof input.text === 'string' ? extractVisibleSpeechText(input.text) : '';
   if (!cleanText) {
     throw new ModelError('当前回答没有可朗读的可见正文。', 'MODEL_ERROR');
   }
   const voiceId: TtsVoiceId = input.voiceId === 'tide' ? 'tide' : 'stella';
   const format: TtsAudioFormat = input.format === 'pcm' ? 'pcm' : 'wav';
-  const res = await core.run(synthesizeSpeech, {
-    text: cleanText,
-    voiceId,
-    format,
-    filterMarkdown: input.filterMarkdown ?? true,
-    ...(signal ? { signal } : {}),
-  });
+  let res;
+  try {
+    res = await core.run(synthesizeSpeech, {
+      text: cleanText,
+      voiceId,
+      format,
+      filterMarkdown: input.filterMarkdown ?? true,
+      ...(exec.signal ? { signal: exec.signal } : {}),
+    });
+  } catch (err) {
+    assertMediaActive(exec);
+    throw unwrapMediaError(err);
+  }
+  assertMediaActive(exec);
   return {
     audio: res.audio,
     format: res.format,

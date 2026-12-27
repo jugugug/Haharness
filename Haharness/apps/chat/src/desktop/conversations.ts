@@ -32,6 +32,7 @@ import { maxQuestionLength, requireText, validateEffortField, validateMaterials,
 export { restoreRecoveredParts, validateMaterials };
 export { chatSources } from './sources.js';
 export { DeepSeekAccountManager, maskApiKey, type SafeCipher } from './account.js';
+export { extractVisibleSpeechText } from './speech-text.js';
 export {
   runHostAsr,
   runHostImageSearch,

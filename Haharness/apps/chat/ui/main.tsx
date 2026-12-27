@@ -88,7 +88,11 @@ function App() {
   const [modelOptions, setModelOptions] = useState<ModelOption[]>(fallbackModelOptions);
   const [queue, setQueue] = useState<Record<string, QueuedItem>>({});
   const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({});
+  const [sendSeqs, setSendSeqs] = useState<Record<string, number>>({});
   const [submittingThreads, setSubmittingThreads] = useState<Record<string, boolean>>({});
+  const bumpSendSeq = useCallback((destination: string) => {
+    setSendSeqs((all) => ({ ...all, [destination]: (all[destination] ?? 0) + 1 }));
+  }, []);
   const submittingRef = useRef(new Set<string>());
   const [exportStatus, exported] = useState('');
   const [editing, edit] = useState('');
@@ -189,6 +193,7 @@ function App() {
       return;
     }
     const createdId = destination ? undefined : crypto.randomUUID();
+    bumpSendSeq(destination);
     const keepModel: Draft = chosenModel !== defaultModelId ? { ...emptyDraft, model: chosenModel } : emptyDraft;
     if (destination) {
       patch(destination, () => keepModel);
@@ -297,6 +302,7 @@ function App() {
       ...all,
       [id]: { replyId: lastReply.id, runId: lastReply.run!.id, draft: frozen, web: frozenWeb, state: 'queued' },
     }));
+    bumpSendSeq(id);
     patch(id, (d) => d.model && d.model !== defaultModelId ? { ...emptyDraft, model: d.model } : emptyDraft);
     clearSubmitError(id);
     enableWeb(undefined);
@@ -415,6 +421,7 @@ function App() {
         ...(shared.length > 0 && effectiveSkip !== undefined ? { skipFiles: effectiveSkip } : effectiveSkip ? { skipFiles: true } : {}),
       });
       // 提交仅清除已确认的那份内容，避免覆盖用户刚写入的新内容，保留会话模型选择。
+      bumpSendSeq(destination);
       patch(destination, (currentDraft) => sameDraft(currentDraft, snapshot)
         ? (currentDraft.model && currentDraft.model !== defaultModelId ? { ...emptyDraft, model: currentDraft.model } : emptyDraft)
         : currentDraft);
@@ -550,6 +557,18 @@ function App() {
           toggleThinking={() => toggleQueuedThinking(id)}
           withdraw={() => withdrawQueue(id)} discard={() => discardQueue(id)}/>}
         <Composer key={'composer-' + id} shared={shared.length} sharedImages={sharedImages}
+          sendSeq={sendSeqs[id] ?? 0}
+          appendTranscript={(spoken) => {
+            const destination = id;
+            if (activeRef.current !== destination) return;
+            clearSubmitError(destination);
+            patch(destination, (latest) => {
+              const sep = latest.text && !/[\s\n]$/.test(latest.text) ? ' ' : '';
+              const nextText = (latest.text + sep + spoken).slice(0, 100000);
+              return { ...latest, text: nextText };
+            });
+            requestAnimationFrame(() => input.current?.focus());
+          }}
           options={(options) => { clearSubmitError(id); patch(id, (d) => ({ ...d, ...options })); }}
           input={input} empty={!current} draft={draft} change={change}
           modelOptions={modelOptions}

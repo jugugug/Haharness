@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileText, Quote, ScanText, Search, X } from 'lucide-react';
 import { Link } from './answers.js';
-import type { DeepSeekModelId, ImageSearchHit, Material, OcrPurpose, Segment, Choice, Mention, ReasoningEffort } from '../src/desktop/protocol.js';
+import type { DeepSeekModelId, ImageSearchHit, Material, OcrPageStatus, OcrPurpose, Segment, Choice, Mention, ReasoningEffort } from '../src/desktop/protocol.js';
 
 export interface Part extends Material {
   key: string;
@@ -149,6 +149,7 @@ function MaterialMediaTools({ part, chosen, disabled, onOcrApply, onAddQuote }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [ocrWarnings, setOcrWarnings] = useState<{ location: string; status: OcrPageStatus; detail: string; preview?: string }[]>([]);
   const [hits, setHits] = useState<ImageSearchHit[] | null>(null);
   const opRef = useRef<string | null>(null);
 
@@ -156,7 +157,7 @@ function MaterialMediaTools({ part, chosen, disabled, onOcrApply, onAddQuote }: 
     if (opRef.current) void window.chat.cancelMediaOp(opRef.current);
   }, []);
 
-  if (!imageIndices.length && !notice && !hits) return null;
+  if (!imageIndices.length && !notice && !error && !ocrWarnings.length && !hits) return null;
 
   function cancelActive() {
     const currentOp = opRef.current;
@@ -175,6 +176,7 @@ function MaterialMediaTools({ part, chosen, disabled, onOcrApply, onAddQuote }: 
     setBusy(true);
     setError('');
     setNotice('');
+    setOcrWarnings([]);
     try {
       const targetPages = imageIndices.map((idx) => {
         const seg = list[idx]!;
@@ -191,18 +193,43 @@ function MaterialMediaTools({ part, chosen, disabled, onOcrApply, onAddQuote }: 
       });
       if (opRef.current !== opId) return;
       const nextSegments = list.map((seg) => ({ ...seg }));
+      let replaced = 0;
+      const warnings: { location: string; status: OcrPageStatus; detail: string; preview?: string }[] = [];
       imageIndices.forEach((segIdx, pos) => {
         const recognized = res.pages[pos];
-        if (!recognized) return;
+        if (!recognized) {
+          warnings.push({ location: list[segIdx]!.location, status: 'incomplete', detail: '服务端未返回该页结果，已保留原图。' });
+          return;
+        }
+        if (recognized.status !== 'ok') {
+          warnings.push({
+            location: recognized.location,
+            status: recognized.status,
+            detail: recognized.error ?? '识别不完整，已保留原图。',
+            ...(recognized.text ? { preview: recognized.text } : {}),
+          });
+          return;
+        }
         const baseLoc = nextSegments[segIdx]!.location.replace(/ · OCR$/, '');
         nextSegments[segIdx] = {
           location: `${baseLoc} · OCR`,
           text: recognized.text,
         };
+        replaced++;
       });
-      onOcrApply(part.key, nextSegments);
+      if (replaced > 0) {
+        onOcrApply(part.key, nextSegments);
+      }
+      setOcrWarnings(warnings);
       setPanel('none');
-      setNotice(`已完成 ${res.pages.length} 页 OCR 文字识别，已保留页码与来源并替换所选图片片段。`);
+      if (warnings.length === 0) {
+        setNotice(`已完成 ${replaced} 页 OCR 文字识别，已保留页码与来源并替换所选图片片段。`);
+      } else if (replaced > 0) {
+        setNotice(`已完成 ${replaced} 页 OCR 替换，另有 ${warnings.length} 页未完整识别并已保留原图。`);
+        setError(warnings.map((w) => `${w.location}：${w.detail}`).join(' '));
+      } else {
+        setError(warnings.map((w) => `${w.location}：${w.detail}`).join(' '));
+      }
     } catch (err) {
       if (opRef.current !== opId) return;
       setError(cleanError(err, 'OCR 识别失败，原图片已保留。'));
@@ -305,6 +332,13 @@ function MaterialMediaTools({ part, chosen, disabled, onOcrApply, onAddQuote }: 
 
     {error && <small className="error media-feedback" role="alert">{error}</small>}
     {notice && <small className="media-feedback" role="status">{notice}</small>}
+    {ocrWarnings.some((w) => w.preview) && <details className="ocr-partial">
+      <summary>查看未替换页面的截断片段（仅供参考，原图已保留）</summary>
+      {ocrWarnings.filter((w) => w.preview).map((w, idx) => <div key={w.location + idx}>
+        <strong>{w.location}</strong>
+        <pre>{w.preview}</pre>
+      </div>)}
+    </details>}
 
     {hits && hits.length > 0 && <div className="image-search-results" role="region" aria-label="以图搜图结果">
       <div className="image-search-head">

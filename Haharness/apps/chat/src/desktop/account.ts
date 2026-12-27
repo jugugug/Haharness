@@ -143,6 +143,7 @@ export class DeepSeekAccountManager {
   private checkedAt: number | undefined;
 
   private configVersion = 0;
+  private deleteEpoch = 0;
   private saveSeq = 0;
   private refreshSeq = 0;
   private pendingSave: AbortController | undefined;
@@ -288,6 +289,11 @@ export class DeepSeekAccountManager {
   runtime(): Runtime {
     this.syncExternalIfNeeded();
     return this.currentRuntime;
+  }
+
+  /** 仅在显式删除本机密钥时递增，用于拦截在途独立媒体服务的后续分页或迟到结果，不影响更换密钥时的 Runtime 隔离。 */
+  credentialDeletionEpoch(): number {
+    return this.deleteEpoch;
   }
 
   availableModels(): ModelOption[] {
@@ -503,16 +509,17 @@ export class DeepSeekAccountManager {
       return { deleted: false, blockedByActiveTasks: running, status: this.status() };
     }
 
-    if (running > 0 && options?.stopActive) {
-      this.stopActiveTasks();
-    }
-
     this.saveSeq++;
     this.configVersion++;
+    this.deleteEpoch++;
     this.pendingSave?.abort();
     this.pendingSave = undefined;
     this.pendingRefresh?.abort();
     this.pendingRefresh = undefined;
+
+    if (running > 0 && options?.stopActive) {
+      this.stopActiveTasks();
+    }
 
     this.removeStoredFile();
     this.savedKey = '';

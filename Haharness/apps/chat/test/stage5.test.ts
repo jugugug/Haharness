@@ -13,7 +13,7 @@ import {
   type GeneratedMessage,
   type MessageInput,
 } from '@haharness/model';
-import { Conversations, chatSources, runHostAsr, runHostTts } from '@haharness/chat/conversations';
+import { Conversations, chatSources, extractVisibleSpeechText, runHostAsr, runHostTts } from '@haharness/chat/conversations';
 
 const noop = () => {};
 
@@ -210,4 +210,59 @@ test('KV Cache 统计在 Chat + Loop 中如实传递，缺失不虚报，不重�
   assert.equal(a3.totalTokens, 280);
   assert.equal(a3.cacheHitTokens, undefined);
   assert.equal(a3.cacheMissTokens, undefined);
+});
+
+test('Issue #4: 语音朗读提取严格可见正文，剔除 HTML 注释、原始 HTML 块、链接目标 URL 与引用定义', async (t) => {
+  const sample = [
+    '# 标题一',
+    '',
+    '可见开头 <!-- SECRET-HTML-COMMENT --> 继续。',
+    '',
+    '<div style="display:none">',
+    'SECRET-HIDDEN-DIV-BLOCK',
+    '</div>',
+    '',
+    '请看 [公开指南](https://internal.example.invalid/secret?token=xyz "隐藏标题") 和 [引用链接][r1] 以及 ![蓝底图卡](https://cdn.example.invalid/img.png)。',
+    '',
+    '[r1]: https://internal.example.invalid/ref-secret "ref-title"',
+    '',
+    '行内代码 `<div>VISIBLE-CODE</div>` 保持可见。',
+  ].join('\n');
+
+  const extracted = extractVisibleSpeechText(sample);
+  assert.match(extracted, /标题一/);
+  assert.match(extracted, /可见开头 继续。/);
+  assert.match(extracted, /请看 公开指南 和 引用链接 以及 蓝底图卡。/);
+  assert.match(extracted, /<div>VISIBLE-CODE<\/div>/);
+  assert.doesNotMatch(extracted, /SECRET-HTML-COMMENT/);
+  assert.doesNotMatch(extracted, /SECRET-HIDDEN-DIV-BLOCK/);
+  assert.doesNotMatch(extracted, /internal\.example\.invalid/);
+  assert.doesNotMatch(extracted, /token=xyz/);
+  assert.doesNotMatch(extracted, /cdn\.example\.invalid/);
+  assert.doesNotMatch(extracted, /隐藏标题|ref-title/);
+
+  // 仅含不可见 HTML 注释时，提取为空并在宿主侧直接拒绝外发（零网络调用）
+  assert.equal(extractVisibleSpeechText('<!-- ONLY-INVISIBLE -->'), '');
+
+  const sentTexts: string[] = [];
+  const wav = makePcmWav(16000, 320);
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    sentTexts.push(String(body.text));
+    return new Response(new Blob([wav]), { headers: { 'Content-Type': 'audio/wav' } });
+  });
+
+  const core = createHacore();
+  core.register(synthesizeSpeech, createDeepSeekTts({ apiKey: 'sk-offline' }));
+
+  await assert.rejects(
+    runHostTts(core, { confirmed: true, text: '<!-- ONLY-INVISIBLE -->' }),
+    /没有可朗读的可见正文/,
+  );
+  assert.equal(sentTexts.length, 0);
+
+  await runHostTts(core, { confirmed: true, text: sample });
+  assert.equal(sentTexts.length, 1);
+  assert.doesNotMatch(sentTexts[0]!, /SECRET-HTML-COMMENT|SECRET-HIDDEN-DIV-BLOCK|internal\.example\.invalid|cdn\.example\.invalid/);
+  assert.match(sentTexts[0]!, /公开指南/);
 });

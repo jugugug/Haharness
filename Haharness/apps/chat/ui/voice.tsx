@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Upload, Volume2 } from 'lucide-react';
 import type { TtsVoiceId } from '../src/desktop/protocol.js';
+import { extractVisibleSpeechText } from '../src/desktop/speech-text.js';
 
 function cleanError(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
   const msg = err.message.split('Error: ').at(-1)?.trim();
   return msg || fallback;
+}
+
+function stopStreamTracks(stream: MediaStream | null | undefined): void {
+  if (!stream) return;
+  for (const track of stream.getTracks()) {
+    try { track.stop(); } catch { /* ignore */ }
+  }
 }
 
 export function encodeMonoPcmWav(chunks: readonly Float32Array[], inputRate: number, targetRate = 16000): Uint8Array {
@@ -44,17 +52,24 @@ export function encodeMonoPcmWav(chunks: readonly Float32Array[], inputRate: num
   return new Uint8Array(buffer);
 }
 
-export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
+export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }: {
   disabled: boolean;
+  sendSeq?: number | undefined;
   onTranscript: (text: string) => void;
   onClose: () => void;
 }) {
-  const [phase, setPhase] = useState<'idle' | 'recording' | 'submitting'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'authorizing' | 'recording' | 'submitting'>('idle');
   const [seconds, setSeconds] = useState(0);
   const [pickedFile, setPickedFile] = useState<File | null>(null);
+  const [deferredTranscript, setDeferredTranscript] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
   const fileRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  const sessionRef = useRef(0);
+  const sendSeqRef = useRef(sendSeq);
+  sendSeqRef.current = sendSeq;
   const opRef = useRef<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -73,10 +88,8 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
     try { sourceRef.current?.disconnect(); } catch { /* ignore */ }
     procRef.current = null;
     sourceRef.current = null;
-    if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) track.stop();
-      streamRef.current = null;
-    }
+    stopStreamTracks(streamRef.current);
+    streamRef.current = null;
     if (audioCtxRef.current) {
       void audioCtxRef.current.close().catch(() => {});
       audioCtxRef.current = null;
@@ -85,18 +98,27 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
     void window.chat.setMicArmed(false).catch(() => {});
   }
 
-  useEffect(() => () => {
-    releaseRecorder();
-    if (opRef.current) {
-      void window.chat.cancelMediaOp(opRef.current);
-      opRef.current = null;
-    }
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      sessionRef.current++;
+      releaseRecorder();
+      if (opRef.current) {
+        const activeOp = opRef.current;
+        opRef.current = null;
+        void window.chat.cancelMediaOp(activeOp);
+      }
+    };
   }, []);
 
   async function submitAudio(fileName: string, mimeType: string, bytes: Uint8Array) {
+    if (!mountedRef.current) return;
     const opId = crypto.randomUUID();
+    const startSendSeq = sendSeqRef.current;
     opRef.current = opId;
     setPhase('submitting');
+    setDeferredTranscript('');
     setError('');
     setNotice('');
     try {
@@ -106,14 +128,20 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
         mimeType,
         bytes,
       });
-      if (opRef.current !== opId) return;
-      onTranscript(res.text);
+      if (!mountedRef.current || opRef.current !== opId) return;
       setPickedFile(null);
       if (fileRef.current) fileRef.current.value = '';
-      setNotice('已转写并写入草稿（未自动发送，请核对后再发）。');
+      if (sendSeqRef.current !== startSendSeq) {
+        // 转写期间用户已发送/排队消息：暂存结果，不覆盖新状态也不隐藏停止按钮，由用户决定是否合并。
+        setDeferredTranscript(res.text);
+        setNotice('转写期间已发送消息，结果未自动填入草稿；可点击下方按钮手动合并。');
+      } else {
+        onTranscript(res.text);
+        setNotice('已转写并合并到当前草稿（未自动发送，请核对后再发）。');
+      }
       setPhase('idle');
     } catch (err) {
-      if (opRef.current !== opId) return;
+      if (!mountedRef.current || opRef.current !== opId) return;
       setError(cleanError(err, '语音识别失败，请重试。'));
       setPhase('idle');
     } finally {
@@ -123,48 +151,69 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
 
   async function startRecording() {
     if (disabled || phase !== 'idle') return;
+    const session = ++sessionRef.current;
+    setPhase('authorizing');
+    setDeferredTranscript('');
     setError('');
     setNotice('');
     setPickedFile(null);
     chunksRef.current = [];
     setSeconds(0);
+
+    let stream: MediaStream | null = null;
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error('当前环境不支持麦克风录音，请改选本地 WAV/Ogg 音频文件。');
       }
       await window.chat.setMicArmed(true);
-      let stream: MediaStream;
+      if (!mountedRef.current || sessionRef.current !== session) {
+        void window.chat.setMicArmed(false).catch(() => {});
+        return;
+      }
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       } finally {
         await window.chat.setMicArmed(false).catch(() => {});
       }
+      // 关键竞态保护：若等待授权期间已取消、关闭或组件卸载，立即释放麦克风并中止，绝不启动采集或外发。
+      if (!mountedRef.current || sessionRef.current !== session) {
+        stopStreamTracks(stream);
+        return;
+      }
       const AudioCtor = window.AudioContext;
       const ctx = new AudioCtor();
+      audioCtxRef.current = ctx;
+      streamRef.current = stream;
       const src = ctx.createMediaStreamSource(stream);
       const proc = ctx.createScriptProcessor(4096, 1, 1);
       sampleRateRef.current = ctx.sampleRate || 16000;
       proc.onaudioprocess = (event) => {
+        if (!mountedRef.current || sessionRef.current !== session) return;
         const input = event.inputBuffer.getChannelData(0);
         if (input.length) chunksRef.current.push(new Float32Array(input));
       };
       src.connect(proc);
       proc.connect(ctx.destination);
-      streamRef.current = stream;
-      audioCtxRef.current = ctx;
       sourceRef.current = src;
       procRef.current = proc;
+
       setPhase('recording');
       const startedAt = Date.now();
       timerRef.current = setInterval(() => {
+        if (!mountedRef.current || sessionRef.current !== session) {
+          releaseRecorder();
+          return;
+        }
         const elapsed = Math.floor((Date.now() - startedAt) / 1000);
         setSeconds(elapsed);
         if (elapsed >= 119) {
-          void finishRecording();
+          void finishRecording(session);
         }
       }, 250);
     } catch (err) {
+      stopStreamTracks(stream);
       releaseRecorder();
+      if (!mountedRef.current || sessionRef.current !== session) return;
       setPhase('idle');
       const msg = err instanceof Error && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')
         ? '未获得麦克风权限，已取消录音。你也可以选择本地 WAV/Ogg 音频文件转写。'
@@ -173,7 +222,10 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
     }
   }
 
-  async function finishRecording() {
+  async function finishRecording(expectedSession?: number) {
+    if (!mountedRef.current) return;
+    if (expectedSession !== undefined && sessionRef.current !== expectedSession) return;
+    sessionRef.current++;
     const captured = chunksRef.current.slice();
     const rate = sampleRateRef.current;
     releaseRecorder();
@@ -187,7 +239,8 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
   }
 
   function cancelOperation() {
-    if (phase === 'recording') {
+    if (phase === 'authorizing' || phase === 'recording') {
+      sessionRef.current++;
       releaseRecorder();
       setPhase('idle');
       setNotice('已取消录音并释放麦克风。');
@@ -201,7 +254,10 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
       setNotice('已取消语音识别。');
       return;
     }
+    sessionRef.current++;
+    releaseRecorder();
     setPickedFile(null);
+    setDeferredTranscript('');
     if (fileRef.current) fileRef.current.value = '';
     onClose();
   }
@@ -229,6 +285,7 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
       onChange={(e) => {
         setError('');
         setNotice('');
+        setDeferredTranscript('');
         setPickedFile(e.currentTarget.files?.[0] ?? null);
       }}/>
     <div className="voice-controls">
@@ -247,9 +304,13 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
         </>}
         <button type="button" onClick={cancelOperation}>收起</button>
       </>}
+      {phase === 'authorizing' && <>
+        <span className="voice-status" role="status">正在请求麦克风权限…</span>
+        <button type="button" onClick={cancelOperation}>取消录音</button>
+      </>}
       {phase === 'recording' && <>
         <span className="voice-status" role="status">正在录音 · {mm}:{ss}</span>
-        <button type="button" className="confirm-media" onClick={() => void finishRecording()}>
+        <button type="button" className="confirm-media" onClick={() => void finishRecording(sessionRef.current)}>
           <Square/>停止并转写
         </button>
         <button type="button" onClick={cancelOperation}>取消录音</button>
@@ -259,6 +320,17 @@ export function VoiceInputPanel({ disabled, onTranscript, onClose }: {
         <button type="button" onClick={cancelOperation}>停止</button>
       </>}
     </div>
+    {deferredTranscript && <div className="voice-deferred" role="region" aria-label="暂存的语音转写">
+      <small>{deferredTranscript}</small>
+      <div className="voice-controls">
+        <button type="button" className="confirm-media" disabled={disabled} onClick={() => {
+          onTranscript(deferredTranscript);
+          setDeferredTranscript('');
+          setNotice('已合并暂存的转写文字到当前草稿。');
+        }}>合并到当前草稿</button>
+        <button type="button" onClick={() => { setDeferredTranscript(''); setNotice(''); }}>丢弃</button>
+      </div>
+    </div>}
     {error && <small className="error media-feedback" role="alert">{error}</small>}
     {notice && <small className="media-feedback" role="status">{notice}</small>}
   </div>;
@@ -298,6 +370,11 @@ export function SpeakControls({ text, disabled }: { text: string; disabled?: boo
   async function startSpeak() {
     if (disabled || phase !== 'idle') return;
     stopPlayback();
+    const visibleText = extractVisibleSpeechText(text);
+    if (!visibleText) {
+      setError('当前回答没有可朗读的可见正文。');
+      return;
+    }
     const opId = crypto.randomUUID();
     opRef.current = opId;
     setPhase('loading');
@@ -305,10 +382,10 @@ export function SpeakControls({ text, disabled }: { text: string; disabled?: boo
     try {
       const res = await window.chat.synthesizeSpeech(opId, {
         confirmed: true,
-        text,
+        text: visibleText,
         voiceId,
         format: 'wav',
-        filterMarkdown: true,
+        filterMarkdown: false,
       });
       if (opRef.current !== opId) return;
       opRef.current = null;
@@ -349,7 +426,7 @@ export function SpeakControls({ text, disabled }: { text: string; disabled?: boo
       {phase === 'playing' || phase === 'loading' ? <Square/> : <Volume2/>}
     </button>
     {open && <div className="tts-panel" role="region" aria-label="朗读回答确认">
-      <span>仅发送本条回答的可见正文至 DeepSeek 语音合成（不含内部思考与工具记录），可能产生额外费用。</span>
+      <span>仅提取并发送本条回答的可见正文至 DeepSeek 语音合成（不含 HTML 注释、隐藏链接目标、内部思考与工具记录），可能产生额外费用。</span>
       <div className="tts-controls">
         <label>音色
           <select aria-label="朗读音色" value={voiceId} disabled={phase !== 'idle'}

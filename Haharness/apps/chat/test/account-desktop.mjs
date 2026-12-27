@@ -74,6 +74,19 @@ async function installMockNetwork(app) {
           },
         }));
       }
+      if (target.endsWith('/v1/tools/ocr')) {
+        if (globalThis.holdOcrPage1) {
+          globalThis.holdOcrPage1 = false;
+          globalThis.ocrPage1Arrived = true;
+          await new Promise((resolve) => { globalThis.releaseOcrPage1 = resolve; });
+        }
+        return Response.json({
+          id: 'ocr-acc-1',
+          purpose: 'text_recognition',
+          page_count: 1,
+          pages: [{ index: 0, text: '扫描正文', finish_reason: 'stop' }],
+        });
+      }
       return new Response('', { status: 404 });
     };
   }, canaryKey);
@@ -245,6 +258,76 @@ export async function checkAccountDesktop() {
     await input2.press('Enter');
     await page.getByText(/设置 → 模型 → DeepSeek|DEEPSEEK_API_KEY/).waitFor();
     assert.equal(await app.evaluate(() => globalThis.accountLog.length), countBefore);
+
+    // 8. Issue #2: 两页 OCR 第 1 页在途期间删除密钥 -> 计入活动任务并阻断 -> 停止任务并删除后第 2 页绝不再用旧密钥发送
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    const settings4 = page.getByRole('dialog', { name: '设置' });
+    await settings4.getByRole('button', { name: '模型', exact: true }).click();
+    await settings4.getByLabel('DeepSeek API Key').fill(canaryKey);
+    await settings4.getByRole('button', { name: '验证并保存', exact: true }).click();
+    await settings4.getByText('本机安全保存').waitFor();
+    await page.getByTitle('关闭设置').click();
+
+    await app.evaluate(() => {
+      globalThis.accountLog = [];
+      globalThis.holdOcrPage1 = true;
+      globalThis.ocrPage1Arrived = false;
+    });
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    await page.evaluate((imgUrl) => {
+      globalThis.__ocrStatus = 'pending';
+      window.chat.recognizeOcr(crypto.randomUUID(), {
+        confirmed: true,
+        title: 'two-pages.pdf',
+        pages: [
+          { location: '第 1 页', imageUrl: imgUrl },
+          { location: '第 2 页', imageUrl: imgUrl },
+        ],
+      }).then(
+        () => { globalThis.__ocrStatus = 'resolved'; },
+        (err) => { globalThis.__ocrStatus = 'rejected:' + String(err?.message ?? err); },
+      );
+    }, tinyPng);
+
+    // 等待第 1 页请求到达服务端
+    for (let i = 0; i < 40; i++) {
+      if (await app.evaluate(() => globalThis.ocrPage1Arrived)) break;
+      await page.waitForTimeout(25);
+    }
+    assert.equal(await app.evaluate(() => globalThis.ocrPage1Arrived), true);
+
+    // 打开设置删密钥 -> 必须识别出 OCR 属于 1 个运行中任务，点击「停止任务并删除」
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    const settings5 = page.getByRole('dialog', { name: '设置' });
+    await settings5.getByRole('button', { name: '模型', exact: true }).click();
+    await settings5.getByRole('button', { name: '删除密钥', exact: true }).click();
+    await settings5.getByText(/1 个运行中任务/).waitFor();
+    await settings5.getByRole('button', { name: '停止任务并删除', exact: true }).click();
+    await settings5.getByText('已删除本机保存的密钥').waitFor();
+    await page.getByTitle('关闭设置').click();
+
+    // 放行迟到的第 1 页响应 -> OCR 必须被拦截拒绝且总 OCR 请求数严格为 1（第 2 页绝未用旧密钥发出）
+    await app.evaluate(() => globalThis.releaseOcrPage1?.());
+    await page.waitForFunction(() => globalThis.__ocrStatus !== 'pending');
+    assert.match(await page.evaluate(() => globalThis.__ocrStatus), /^rejected:/);
+    const ocrLogs = (await app.evaluate(() => globalThis.accountLog)).filter((r) => r.url.endsWith('/v1/tools/ocr'));
+    assert.equal(ocrLogs.length, 1, '删除密钥后绝不得使用旧凭据继续发送第二页 OCR');
+
+    // 删除后新发起的 OCR 不得使用旧密钥
+    const afterDeleteOcr = await page.evaluate(async (imgUrl) => {
+      try {
+        await window.chat.recognizeOcr(crypto.randomUUID(), {
+          confirmed: true,
+          title: 'after.pdf',
+          pages: [{ location: '第 1 页', imageUrl: imgUrl }],
+        });
+        return 'ok';
+      } catch (err) {
+        return 'err:' + String(err?.message ?? err);
+      }
+    }, tinyPng);
+    assert.match(afterDeleteOcr, /^err:.*(设置 → 模型|DEEPSEEK_API_KEY)/);
+    assert.equal((await app.evaluate(() => globalThis.accountLog)).filter((r) => r.url.endsWith('/v1/tools/ocr')).length, 1);
 
     await close();
     await assertNoPlaintextCanary(profile);

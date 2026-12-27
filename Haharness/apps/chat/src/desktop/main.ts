@@ -73,6 +73,7 @@ function openWindow() {
   });
 
   let chats: Conversations;
+  const mediaOps = new Map<string, AbortController>();
   const account = new DeepSeekAccountManager({
     filePath: join(app.getPath('userData'), 'deepseek-account.json'),
     cipher: {
@@ -81,8 +82,12 @@ function openWindow() {
       decrypt: (blob) => safeStorage.decryptString(blob),
     },
     sources: chatSources,
-    activeTasks: () => chats?.activeCount() ?? 0,
-    stopActiveTasks: () => chats?.stopAll(),
+    activeTasks: () => (chats?.activeCount() ?? 0) + mediaOps.size,
+    stopActiveTasks: () => {
+      chats?.stopAll();
+      for (const controller of mediaOps.values()) controller.abort();
+      mediaOps.clear();
+    },
   });
   try {
     chats = new Conversations(join(app.getPath('userData'), 'chats.sqlite'),
@@ -117,12 +122,12 @@ function openWindow() {
     const stopActive = options && 'stopActive' in options && (options as { stopActive?: unknown }).stopActive === true;
     return account.remove(stopActive ? { stopActive: true } : undefined);
   });
-  const mediaOps = new Map<string, AbortController>();
   handle('chat:imageSearch', async (opId, raw) => {
     const id = threadId(opId, '无效操作标识');
     if (!raw || typeof raw !== 'object') throw new Error('无效以图搜图参数');
     const rec = raw as Record<string, unknown>;
     const controller = new AbortController();
+    const delEpoch = account.credentialDeletionEpoch();
     mediaOps.set(id, controller);
     try {
       const res = await runHostImageSearch(account.runtime().core, {
@@ -130,10 +135,10 @@ function openWindow() {
         imageDataUrl: typeof rec.imageDataUrl === 'string' ? rec.imageDataUrl : '',
         ...(typeof rec.query === 'string' && rec.query.trim() && { query: rec.query.trim().slice(0, 500) }),
         ...(typeof rec.count === 'number' && Number.isSafeInteger(rec.count) && { count: rec.count }),
-      }, controller.signal);
+      }, { signal: controller.signal, isRevoked: () => account.credentialDeletionEpoch() !== delEpoch });
       return { results: [...res.results] };
     } finally {
-      mediaOps.delete(id);
+      if (mediaOps.get(id) === controller) mediaOps.delete(id);
     }
   });
   handle('chat:ocr', async (opId, raw) => {
@@ -150,6 +155,7 @@ function openWindow() {
         })
       : [];
     const controller = new AbortController();
+    const delEpoch = account.credentialDeletionEpoch();
     mediaOps.set(id, controller);
     try {
       const res = await runHostOcr(account.runtime().core, {
@@ -159,15 +165,18 @@ function openWindow() {
           ? { purpose: 'rich_layout_recognition' as const }
           : { purpose: 'text_recognition' as const }),
         pages,
-      }, controller.signal);
+      }, { signal: controller.signal, isRevoked: () => account.credentialDeletionEpoch() !== delEpoch });
       return {
         purpose: res.purpose,
         pages: res.pages.map((p) => ({ ...p })),
+        complete: res.complete,
+        okCount: res.okCount,
+        incompleteCount: res.incompleteCount,
         ...(res.inputTokens !== undefined && { inputTokens: res.inputTokens }),
         ...(res.outputTokens !== undefined && { outputTokens: res.outputTokens }),
       };
     } finally {
-      mediaOps.delete(id);
+      if (mediaOps.get(id) === controller) mediaOps.delete(id);
     }
   });
   handle('chat:cancelMedia', (opId) => {
@@ -196,6 +205,7 @@ function openWindow() {
       throw new Error('音频为空或超过 8 MiB 限制');
     }
     const controller = new AbortController();
+    const delEpoch = account.credentialDeletionEpoch();
     mediaOps.set(id, controller);
     try {
       const res = await runHostAsr(account.runtime().core, {
@@ -203,14 +213,14 @@ function openWindow() {
         fileName: typeof rec.fileName === 'string' ? rec.fileName.slice(0, 160) : 'recording.wav',
         mimeType: typeof rec.mimeType === 'string' ? rec.mimeType.slice(0, 80) : 'audio/wav',
         bytes,
-      }, controller.signal);
+      }, { signal: controller.signal, isRevoked: () => account.credentialDeletionEpoch() !== delEpoch });
       return {
         text: res.text,
         ...(res.durationMs !== undefined && { durationMs: res.durationMs }),
         ...(res.requestId && { requestId: res.requestId }),
       };
     } finally {
-      mediaOps.delete(id);
+      if (mediaOps.get(id) === controller) mediaOps.delete(id);
     }
   });
   handle('chat:tts', async (opId, raw) => {
@@ -218,6 +228,7 @@ function openWindow() {
     if (!raw || typeof raw !== 'object') throw new Error('无效语音合成参数');
     const rec = raw as Record<string, unknown>;
     const controller = new AbortController();
+    const delEpoch = account.credentialDeletionEpoch();
     mediaOps.set(id, controller);
     try {
       const res = await runHostTts(account.runtime().core, {
@@ -226,14 +237,14 @@ function openWindow() {
         voiceId: rec.voiceId === 'tide' ? 'tide' : 'stella',
         format: rec.format === 'pcm' ? 'pcm' : 'wav',
         filterMarkdown: rec.filterMarkdown !== false,
-      }, controller.signal);
+      }, { signal: controller.signal, isRevoked: () => account.credentialDeletionEpoch() !== delEpoch });
       return {
         audio: res.audio,
         format: res.format,
         mimeType: res.mimeType,
       };
     } finally {
-      mediaOps.delete(id);
+      if (mediaOps.get(id) === controller) mediaOps.delete(id);
     }
   });
   handle('chat:choices', (query = '') => {
