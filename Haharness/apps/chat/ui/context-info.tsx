@@ -1,26 +1,67 @@
 import { memo, useRef, useState } from 'react';
-import type { Message, Thread } from '../src/desktop/protocol.js';
+import type { Message, ReasoningEffort, Thread } from '../src/desktop/protocol.js';
+
+const effortNames: Record<ReasoningEffort, string> = {
+  off: '关闭',
+  low: '低',
+  high: '高',
+  max: '最高',
+};
+
+function formatModelName(id?: string): string {
+  if (id === 'deepseek-v4-pro') return 'DeepSeek Pro';
+  if (id === 'deepseek-flash') return 'DeepSeek Flash';
+  return id || 'DeepSeek Flash';
+}
 
 function hasReport(message: Message) {
-  return message.role === 'assistant' && (message.context || message.totalTokens !== undefined || !!message.omitted);
+  return message.role === 'assistant' && (
+    message.context || message.totalTokens !== undefined || !!message.omitted || !!message.requestedModel || !!message.model
+  );
 }
 
 function summary(reply: Message) {
   const info = reply.context;
   if (info) return '上下文 · 预计 ' + info.used.toLocaleString() + ' / ' + info.available.toLocaleString();
   if (reply.totalTokens !== undefined) return '用量 · ' + reply.totalTokens.toLocaleString() + ' tokens';
-  return '上下文 · 省略 ' + reply.omitted + ' 轮';
+  if (reply.omitted) return '上下文 · 省略 ' + reply.omitted + ' 轮';
+  return '回答详情 · ' + formatModelName(reply.requestedModel ?? reply.model);
+}
+
+function ModelMeta({ reply }: { reply: Message }) {
+  const requested = reply.requestedModel
+    ? formatModelName(reply.requestedModel)
+    : reply.model
+      ? formatModelName(reply.model)
+      : 'DeepSeek Flash（旧版兼容）';
+  const confirmed = reply.model ? `服务端返回 ${reply.model}` : '服务端未返回模型标识';
+  const requestedThinking = reply.thinkingEffort !== undefined
+    ? effortNames[reply.thinkingEffort]
+    : reply.thinking
+      ? '开启（旧版未记录强度）'
+      : '关闭';
+  const confirmedThinking = reply.thinkingConfirmed
+    ? '已确认思考流'
+    : reply.thinking
+      ? '未确认思考流'
+      : '未开启';
+  return <>
+    <span>模型 · 请求 {requested} · {confirmed}</span>
+    <span>思考 · 请求 {requestedThinking} · {confirmedThinking}</span>
+  </>;
 }
 
 function Report({ reply, jump }: { reply: Message; jump: (id: string) => void }) {
   const info = reply.context;
   if (!info) return <>
+    <ModelMeta reply={reply}/>
     <span>{summary(reply)}</span>
     {!!reply.omitted && <span>本次未带入 {reply.omitted} 轮历史，本地记录仍保留</span>}
   </>;
   const extracted = new Set(info.excerpts.map((e) => e.source));
   const leftOut = info.omitted.filter((id) => !extracted.has(id));
   return <>
+    <ModelMeta reply={reply}/>
     <span>{summary(reply)}</span>
     <meter aria-label="预计上下文用量" max={info.available} value={info.used}/>
     <span>末次请求 · 输入{info.actual !== undefined ? '实测 ' + info.actual.toLocaleString() : '用量未返回'} · 输出预留 {info.reserve.toLocaleString()} tokens</span>

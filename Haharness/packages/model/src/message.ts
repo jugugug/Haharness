@@ -15,11 +15,15 @@ export interface ToolDescription {
 export type ModelMessage = TextMessage |
   { role: 'assistant'; content: string; toolCalls: readonly ToolCall[] } |
   { role: 'tool'; callId: string; content: string };
+export type ReasoningEffort = 'off' | 'low' | 'high' | 'max';
+
 export interface MessageInput extends Omit<GenerateTextInput, 'messages'> {
-  thinking?: boolean;
-  onThinking?: () => void;
-  messages: readonly ModelMessage[];
-  tools: readonly ToolDescription[];
+  readonly model?: string;
+  readonly thinking?: boolean;
+  readonly reasoningEffort?: ReasoningEffort;
+  readonly onThinking?: () => void;
+  readonly messages: readonly ModelMessage[];
+  readonly tools: readonly ToolDescription[];
 }
 export interface GeneratedMessage extends GeneratedText {
   toolCalls?: readonly ToolCall[];

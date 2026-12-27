@@ -4,19 +4,35 @@ import { createPortal } from 'react-dom';
 import { MemoryInfo } from './memory.js';
 import { Body, Link, useAnswer, type Locate } from './answers.js';
 import { Prompt, Question } from './mentions.js';
-import { Materials, payload, type SelectParts, type Draft, type DraftMention } from './drafts.js';
+import { defaultModelId, draftEffort, draftModel, Materials, payload, type SelectParts, type Draft, type DraftMention } from './drafts.js';
 import { ArrowDown, ArrowUp, Check, Copy, Ellipsis, Globe, Lightbulb, ListPlus,
   Pencil, Play, Plus, Quote, RotateCcw, Square } from 'lucide-react';
 import {
   revisionsOf,
   type Annotation,
+  type DeepSeekModelId,
   type Thread,
   type Message,
   type Action,
   type Material,
+  type ModelOption,
   type Progress,
+  type ReasoningEffort,
   type Revision,
 } from '../src/desktop/protocol.js';
+
+const effortLabels: Record<ReasoningEffort, string> = {
+  off: '关闭',
+  low: '低',
+  high: '高',
+  max: '最高',
+};
+
+function modelShortLabel(id?: string): string {
+  if (id === 'deepseek-v4-pro') return 'DeepSeek Pro';
+  if (id === 'deepseek-flash') return 'DeepSeek Flash';
+  return id || 'DeepSeek Flash';
+}
 
 type Change = Exclude<Action, { type: 'send' }>;
 type Run = (action: Action) => Promise<boolean>;
@@ -248,9 +264,14 @@ const Exchange = memo(function Exchange({ user, reply, busy, hasDraft, request, 
       </Fragment>;
     })}
     <div className="reply" id={reply.id} role="group" aria-label="Haharness">
-      {reply.thinking && <div className="thinking">{reply.thinkingConfirmed
-        ? reply.status === 'generating' && !reply.content ? '深度思考中' : '深度思考'
-        : reply.status === 'generating' ? '正在请求深度思考' : '未确认深度思考'}</div>}
+      {(reply.thinking || reply.requestedModel === 'deepseek-v4-pro') && <div className="thinking">
+        {reply.requestedModel === 'deepseek-v4-pro' && <span className="reply-model">{modelShortLabel(reply.requestedModel)}</span>}
+        {reply.thinking && <span>{reply.thinkingConfirmed
+          ? (reply.status === 'generating' && !reply.content ? '深度思考中' : '深度思考') +
+            (reply.thinkingEffort && reply.thinkingEffort !== 'off' ? ' · ' + effortLabels[reply.thinkingEffort] : '')
+          : (reply.status === 'generating' ? '正在请求深度思考' : '未确认深度思考') +
+            (reply.thinkingEffort && reply.thinkingEffort !== 'off' ? ' · ' + effortLabels[reply.thinkingEffort] : '')}</span>}
+      </div>}
       <RunLog reply={reply}/>
       {answer.content}
       {reply.detached ? <small className="omitted">资料已删除，此轮已退出上下文。</small> :
@@ -470,17 +491,24 @@ export function Transcript({ thread, run, quote, detach, annotate, hasDraft, rec
   </div>;
 }
 
-export function QueueCard({ item, hasDraft, toggleThinking, withdraw, discard }: {
+export function QueueCard({ item, hasDraft, modelOptions, changeModel, changeEffort, toggleThinking, withdraw, discard }: {
   item: QueuedItem;
   hasDraft: boolean;
+  modelOptions: readonly ModelOption[];
+  changeModel: (model: DeepSeekModelId) => void;
+  changeEffort: (effort: ReasoningEffort) => void;
   toggleThinking: () => void;
   withdraw: () => void;
   discard: () => void;
 }) {
   const { draft, web, state, reason } = item;
+  const queuedModel = draftModel(draft);
+  const queuedEffort = draftEffort(draft);
   const partsCount = draft.parts.length;
   const mentions = draft.mentions?.map((m) => '@' + m.choice.title) ?? [];
   const meta = [
+    modelShortLabel(queuedModel),
+    queuedEffort !== 'off' && `思考:${effortLabels[queuedEffort]}`,
     web && '联网',
     partsCount > 0 && `${partsCount} 份资料`,
     ...mentions,
@@ -495,12 +523,27 @@ export function QueueCard({ item, hasDraft, toggleThinking, withdraw, discard }:
       <p className="queue-preview" title={draft.text}>{draft.text}</p>
     </div>
     <div className="queue-actions">
+      <select className="queue-select" aria-label="排队消息模型" value={queuedModel}
+        title="仅用于这条排队消息，不影响当前任务"
+        onChange={(e) => changeModel(e.target.value as DeepSeekModelId)}>
+        {modelOptions.map((opt) => (
+          <option key={opt.id} value={opt.id}>{opt.shortLabel}{!opt.available ? '（不可用）' : ''}</option>
+        ))}
+      </select>
       <button type="button" className="web-option think-option queue-think"
-        aria-pressed={!!draft.thinking}
+        aria-pressed={queuedEffort !== 'off'}
         title="仅用于这条排队消息，不影响当前任务"
         onClick={toggleThinking}>
         <Lightbulb/>深度思考
       </button>
+      <select className="queue-select" aria-label="排队消息思考强度" value={queuedEffort}
+        title="选择排队消息的思考强度"
+        onChange={(e) => changeEffort(e.target.value as ReasoningEffort)}>
+        <option value="off">关闭</option>
+        <option value="low">低</option>
+        <option value="high">高</option>
+        <option value="max">最高</option>
+      </select>
       {state === 'queued' ? (
         <button type="button" onClick={withdraw}>撤回到草稿</button>
       ) : <>
@@ -513,36 +556,52 @@ export function QueueCard({ item, hasDraft, toggleThinking, withdraw, discard }:
   </div>;
 }
 
-export function Composer({ shared, options, draft, change, submit, stop, generating, runningThinking, runningSkipFiles, ready, input, empty, web, toggleWeb,
-  add, remove, select, think, last, hasQueued, enqueue, submitError, submitting }: {
+export function Composer({ shared, options, draft, change, submit, stop, generating, runningModel, runningThinking, runningEffort, runningSkipFiles, ready, input, empty, web, toggleWeb,
+  add, remove, select, modelOptions, changeModel, changeEffort, think, last, hasQueued, enqueue, submitError, submitting }: {
   shared: number; options: (values: Pick<Draft, 'once' | 'skipFiles'>) => void;
   web: boolean; toggleWeb: () => void;
   draft: Draft; change: (text: string, mentions: DraftMention[]) => void;
   submit: () => void; stop: () => void;
-  generating: boolean; runningThinking?: boolean | undefined; runningSkipFiles?: boolean | undefined; ready: boolean; empty: boolean;
+  generating: boolean; runningModel?: DeepSeekModelId | undefined; runningThinking?: boolean | undefined; runningEffort?: ReasoningEffort | undefined; runningSkipFiles?: boolean | undefined; ready: boolean; empty: boolean;
   input: React.RefObject<HTMLDivElement | null>;
   select: SelectParts; add: (files: File[]) => void; remove: (key: string) => void;
+  modelOptions: readonly ModelOption[];
+  changeModel: (model: DeepSeekModelId) => void;
+  changeEffort: (effort: ReasoningEffort) => void;
   think: () => void; last: string; hasQueued: boolean; enqueue: () => void;
   submitError?: string | undefined; submitting?: boolean | undefined;
 }) {
-  const { text: value, parts, thinking } = draft;
+  const { text: value, parts } = draft;
+  const currentEffort = draftEffort(draft);
+  const currentModel = draftModel(draft);
   const { selected, issue, size, images } = payload(draft);
   const files = parts.some((p) => !p.message);
   const open = useRef<(() => void) | null>(null);
   const linked = !!draft.mentions?.some(m => m.choice.network);
   web ||= linked;
   const editing = !!value.trim() || parts.length > 0;
-  const invalid = (files && linked) || !!issue || parts.some((p) => !!p.issue) || !value.trim() || !ready;
+  const selectedModelOption = modelOptions.find((m) => m.id === currentModel);
+  const modelUnavailable = !generating && !!selectedModelOption && !selectedModelOption.available;
+  const invalid = (files && linked) || !!issue || parts.some((p) => !!p.issue) || !value.trim() || !ready || modelUnavailable;
   const showStop = generating && !editing;
   const sendDisabled = showStop ? !ready : (invalid || !!submitting);
-  const alertText = linked && files ? '请移除文件或联网提及，再发送。' : submitError;
+  const alertText = linked && files
+    ? '请移除文件或联网提及，再发送。'
+    : modelUnavailable
+      ? `模型 ${selectedModelOption.label} 当前不可用，请切换到可用模型或在“设置 → 模型”刷新。`
+      : submitError;
   const skipSessionFiles = generating ? (draft.skipFiles ?? !!runningSkipFiles) : !!draft.skipFiles;
-  const thinkPressed = generating ? !!runningThinking : !!thinking;
+  const displayEffort: ReasoningEffort = generating ? (runningEffort ?? (runningThinking ? 'high' : 'off')) : currentEffort;
+  const displayModel: DeepSeekModelId = generating ? (runningModel ?? defaultModelId) : currentModel;
+  const thinkPressed = generating ? (runningEffort ? runningEffort !== 'off' : !!runningThinking) : currentEffort !== 'off';
   const thinkTitle = generating
-    ? (runningThinking
-      ? '本轮已固定开启深度思考，追加将沿用当前设置；排队消息可在排队卡片单独设置'
+    ? (thinkPressed
+      ? `本轮已固定开启深度思考（${effortLabels[displayEffort]}），追加将沿用当前设置；排队消息可在排队卡片单独设置`
       : '本轮已固定关闭深度思考，追加将沿用当前设置；排队消息可在排队卡片单独设置')
-    : '本次发送使用深度思考，可能增加用量和等待时间';
+    : '本次发送使用深度思考（不授予联网权限），可能增加用量和等待时间';
+  const modelTitle = generating
+    ? `本轮已固定使用 ${modelShortLabel(displayModel)}，追加将沿用当前模型；排队消息可在排队卡片单独选模`
+    : '选择本次发送的主模型';
   const [dragging, drag] = useState(false);
 
   return <div className="column write-area">
@@ -577,12 +636,29 @@ export function Composer({ shared, options, draft, change, submit, stop, generat
       <div className="tools">
         <button className="icon attach" disabled={!!submitting} title="添加文件或提及"
           onMouseDown={e => e.preventDefault()} onClick={() => open.current?.()}><Plus/></button>
-        <button className="web-option think-option" disabled={generating || !!submitting} aria-pressed={thinkPressed}
-          title={thinkTitle} onClick={think}><Lightbulb/>深度思考</button>
+        <div className="think-group">
+          <button className="web-option think-option" disabled={generating || !!submitting} aria-pressed={thinkPressed}
+            title={thinkTitle} onClick={think}><Lightbulb/>深度思考</button>
+          <select className="effort-select" aria-label="思考强度" value={displayEffort}
+            disabled={generating || !!submitting}
+            title={generating ? thinkTitle : '选择思考强度（关闭 / 低 / 高 / 最高）'}
+            onChange={(e) => changeEffort(e.target.value as ReasoningEffort)}>
+            <option value="off">关</option>
+            <option value="low">低</option>
+            <option value="high">高</option>
+            <option value="max">最高</option>
+          </select>
+        </div>
         <button className="web-option" aria-pressed={web && !files} disabled={!!submitting || linked || files}
           title={files ? '带文件时关闭联网' : linked ? '已由联网提及启用，仅本次发送可搜索和阅读网页，可能额外计费' : '仅本次发送可搜索和阅读网页，可能额外计费'}
           onClick={toggleWeb}><Globe/>联网</button>
-        <span className="model">DeepSeek Flash</span>
+        <select className="model model-select" aria-label="主模型" value={displayModel}
+          disabled={generating || !!submitting} title={modelTitle}
+          onChange={(e) => changeModel(e.target.value as DeepSeekModelId)}>
+          {modelOptions.map((opt) => (
+            <option key={opt.id} value={opt.id}>{opt.label}{!opt.available ? '（不可用）' : ''}</option>
+          ))}
+        </select>
         {generating && !invalid && !submitting && !hasQueued &&
           <button className="icon" title="本轮成功后自动发送" onClick={enqueue}><ListPlus/></button>}
         <button className="send" disabled={sendDisabled}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { FileText, Quote, X } from 'lucide-react';
-import type { Material, Segment, Choice, Mention } from '../src/desktop/protocol.js';
+import type { DeepSeekModelId, Material, Segment, Choice, Mention, ReasoningEffort } from '../src/desktop/protocol.js';
 
 export interface Part extends Material {
   key: string;
@@ -15,16 +15,32 @@ export interface Draft {
   skipFiles?: boolean;
   text: string;
   parts: Part[];
+  model?: DeepSeekModelId;
   thinking?: boolean;
+  thinkingEffort?: ReasoningEffort;
 }
 
+export const defaultModelId: DeepSeekModelId = 'deepseek-flash';
 export const emptyDraft: Draft = { text: '', parts: [] };
+
+export function draftModel(draft: Draft): DeepSeekModelId {
+  return draft.model === 'deepseek-v4-pro' ? 'deepseek-v4-pro' : defaultModelId;
+}
+
+export function draftEffort(draft: Draft): ReasoningEffort {
+  if (draft.thinkingEffort === 'off' || draft.thinkingEffort === 'low' ||
+      draft.thinkingEffort === 'high' || draft.thinkingEffort === 'max') {
+    return draft.thinkingEffort;
+  }
+  return draft.thinking ? 'high' : 'off';
+}
+
 const storageKey = 'haharness.drafts.v1';
 
 export function useDrafts() {
   const [drafts, set] = useState<Record<string, Draft>>(() => {
     try {
-      const saved: Record<string,Draft> = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
+      const saved: Record<string, Draft> = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
       for (const draft of Object.values(saved)) delete draft.mentions;
       return saved;
     }
@@ -33,9 +49,13 @@ export function useDrafts() {
   const [storageError, failed] = useState(false);
   useEffect(() => {
     try {
-      // 只有文字和选中的对话引用跨重启保存。文件和授权必须由用户重新选择。
-      const saved = Object.fromEntries(Object.entries(drafts).map(([id, d]) =>
-        [id, { text: d.text, parts: d.parts.filter((p) => p.message) }]));
+      // 只有文字、选中的对话引用和会话模型/思考偏好跨重启保存。文件和授权必须由用户重新选择。
+      const saved = Object.fromEntries(Object.entries(drafts).map(([id, d]) => [id, {
+        text: d.text,
+        parts: d.parts.filter((p) => p.message),
+        ...(d.model && d.model !== defaultModelId && { model: d.model }),
+        ...(d.thinkingEffort && d.thinkingEffort !== 'off' && { thinkingEffort: d.thinkingEffort, thinking: true }),
+      }]));
       localStorage.setItem(storageKey, JSON.stringify(saved));
       failed(false);
     } catch { failed(true); }
@@ -44,8 +64,13 @@ export function useDrafts() {
   function patch(id: string, change: (draft: Draft) => Draft) {
     set((all) => {
       const next = { ...all }, d = change(all[id] ?? emptyDraft);
-      if (!d.text && !d.parts.length && !d.thinking && !d.once && d.skipFiles === undefined) delete next[id];
-      else next[id] = d;
+      const hasModel = d.model && d.model !== defaultModelId;
+      const hasEffort = d.thinkingEffort && d.thinkingEffort !== 'off';
+      if (!d.text && !d.parts.length && !d.thinking && !hasEffort && !hasModel && !d.once && d.skipFiles === undefined) {
+        delete next[id];
+      } else {
+        next[id] = d;
+      }
       return next;
     });
   }

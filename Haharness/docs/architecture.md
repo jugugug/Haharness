@@ -54,9 +54,9 @@ apps/chat 的运行环境读取本地配置
 
 [Memory](../packages/memory/README.md) 提供固定命名空间内的记录读写和查询。[桌面历史](../apps/chat/src/desktop/history.ts) 持有 SQLite 连接并同步调用 Memory 接口，使用 chat 空间和会话 ID 范围。Chat 未注册四个可选的 Memory 程序契约。Memory 从宿主给出的可见范围中检索、复核并生成候选。Chat 决定哪些消息可用。
 
-[Context](../packages/context/README.md) 提供通用分组选择和用量报告。Chat 将已完成的问答按轮分组，当前请求必须完整保留。续写将原问题、已生成文本和续写指令一起设为必要内容。应用暂用 32768 的估算预算，预留 4096 给输出。这是应用侧选择策略，服务端实际用量由模型报告。Hacore 的 RunContext 只负责能力调用。
+[Context](../packages/context/README.md) 提供通用分组选择和用量报告。Chat 将已完成的问答按轮分组，当前请求必须完整保留。续写将原问题、已生成文本和续写指令一起设为必要内容。应用按所选模型独立设置应用侧估算预算与实测校准系数（Flash `32,768 / 4,096`、Pro `65,536 / 8,192`，不把服务端 1M 窗口上限直接当作应用预算，也不跨模型串用校准）。这是应用侧选择策略，服务端实际用量由模型报告。Hacore 的 RunContext 只负责能力调用。
 
-桌面通过 [installContext](../packages/context/src/index.ts) 同时提供同步计数器和 `context.build`。追加预检和正式构建共用 [Chat 预算](../apps/chat/src/budget.ts)，执行中的回执仍是估算。[Context](../packages/context/src/projection.ts) 处理配对回执与压缩，Chat 负责哪些内容已失效。[Loop](../packages/loop/src/control.ts) 处理暂停、修订信号和确认等待，Chat 保留用户输入、票据及界面状态。见 [TD-004](../../agent/technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。
+桌面通过 [installContext](../packages/context/src/index.ts) 同时提供同步计数器和 `context.build`。追加预检、工具回执试算（[stepRoom](../apps/chat/src/budget.ts)）和正式构建共用 [Chat 预算](../apps/chat/src/budget.ts)与早期历史摘录核对，避免多轮工具回执单独放得下却在加入摘录后报 `CONTEXT_OVERFLOW`（已解决 [TD-004](../../agent/technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)）。[Context](../packages/context/src/projection.ts) 处理配对回执与压缩，Chat 负责哪些内容已失效。[Loop](../packages/loop/src/control.ts) 处理暂停、修订信号和确认等待，Chat 保留用户输入、票据及界面状态。
 
 ### 桌面记忆与身份
 

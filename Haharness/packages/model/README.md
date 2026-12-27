@@ -40,9 +40,11 @@ const reply = await core.run(generateText, {
 });
 ```
 
-### 结构化消息的思考模式
+### 结构化消息的选模与思考强度
 
-`generateMessage` 的 `thinking` 默认关闭。开启后用 `onThinking` 通知收到思考信号，回调不提供原文。适配器遵循 [DeepSeek 思考模式协议](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)，以本轮返回的工具调用数组为弱引用键，在同一个实现内回传工具步骤需要的协议片段。后续步骤要保留原始 `toolCalls` 数组，不要复制或反序列化它。缺失配对时拒绝继续。思考正文不进入普通历史、事件或导出。纯文本和独立网页查询仍关闭思考。
+`generateMessage` 与 `generateText` 均支持可选的 `model`（默认 `deepseek-flash`，产品目录支持 `deepseek-flash` 与 `deepseek-v4-pro`，通过 `resolveDeepSeekModels` 与 `GET /models` 结果保守求交集）。
+
+`generateMessage` 的 `reasoningEffort` 支持 `'off' | 'low' | 'high' | 'max'`（兼容旧版布尔 `thinking`）：关闭时发送 `thinking: { type: 'disabled' }`；开启并指定档位时发送 `thinking: { type: 'enabled' }` 与 `reasoning_effort: 'low' | 'high' | 'max'`。开启后用 `onThinking` 通知收到思考信号，回调不提供原文。适配器遵循 [DeepSeek 思考模式协议](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)，以本轮返回的工具调用数组为弱引用键，在同一个实现内回传工具步骤需要的协议片段。后续步骤要保留原始 `toolCalls` 数组，不要复制或反序列化它。缺失配对时拒绝继续。思考正文不进入普通历史、事件或导出。纯文本和独立网页查询仍关闭思考。
 
 ## 图像与输入用量
 

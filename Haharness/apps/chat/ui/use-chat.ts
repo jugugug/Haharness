@@ -36,9 +36,9 @@ export function useChat() {
     return () => { start(); delta(); };
   }, []);
 
-  const run = useCallback(async (action: Action, destination = active) => {
+  const run = useCallback(async (action: Action, destination = active, createdId?: string) => {
     if (!ready || running.current.has(destination) || (!destination && action.type !== 'send')) return false;
-    const id = destination || crypto.randomUUID();
+    const id = destination || createdId || crypto.randomUUID();
     const token = crypto.randomUUID();
     running.current.set(id, token);
     if (!destination) select(id);
@@ -53,8 +53,9 @@ export function useChat() {
       }
       if (result.notice) setNotice(result.notice);
       return true;
-    } catch {
-      setNotice('无法执行操作，请检查本地存储或稍后重试。');
+    } catch (err) {
+      const raw = err instanceof Error ? err.message.split('Error: ').at(-1)!.trim() : '';
+      setNotice(raw && raw !== 'Error' ? raw : '无法执行操作，请检查本地存储或稍后重试。');
       if (!destination) select((value) => value === id ? '' : value);
       return false;
     } finally {

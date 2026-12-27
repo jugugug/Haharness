@@ -1,16 +1,17 @@
 import { runLoop, type LoopInput } from '@haharness/loop';
-import { buildContext, createBuilder, ContextOverflow, type ContextReport, type Section } from '@haharness/context';
+import { buildContext, createBuilder, ContextOverflow, type ContextReport } from '@haharness/context';
 import type { RunContext } from '@haharness/hacore';
 import { generateText, ModelError, type GenerateTextInput, type TextMessage } from '@haharness/model';
 
-import { chatTaskLimits, intro, boundary, requestBudget, stepHint } from './budget.js';
-export { discoveryHint } from './budget.js';
+import { chatTaskLimits, intro, boundary, planRequest, stepHint, type ContextBudgetLimits } from './budget.js';
+export { discoveryHint, planRequest } from './budget.js';
 
 type Options = Omit<GenerateTextInput, 'messages'>;
 
 export interface Background {
   system: string;
   materials: { id: string; text: string; group: string; priority: number }[];
+  budget?: ContextBudgetLimits;
   fallback?: () => boolean;
   factor?: number;
   excerpt?: (index: number) => string;
@@ -20,7 +21,7 @@ export interface Background {
 // 应用预算，不代表服务商的窗口上限。只裁剪完整问答，不影响保存的历史。
 export async function generateReply(core: RunContext, history: readonly TextMessage[],
   current: readonly TextMessage[], options: Options, background?: Background | (() => Background),
-  agent?: Pick<LoopInput, 'thinking' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'selectTools' | 'projectSteps' | 'onSteps' |
+  agent?: Pick<LoopInput, 'model' | 'thinking' | 'reasoningEffort' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'selectTools' | 'projectSteps' | 'onSteps' |
     'resources' | 'onRevision' | 'onRecovery' | 'onTrace' | 'recover' | 'checkpoint' | 'revisionSignal' | 'revision' | 'onState' | 'onRequest'>) {
   const read = () => typeof background === 'function' ? background() : background;
   if (agent && core.has(runLoop)) {
@@ -39,59 +40,10 @@ export async function generateReply(core: RunContext, history: readonly TextMess
   return core.run(generateText, { ...options, messages });
 }
 
-// 预检和实际构建使用同一组候选及摘录规则。调用方只选择同步或异步构建方式。
-export function planRequest(history: readonly TextMessage[], parts: readonly string[], images: number,
-  background: Background | undefined, working: string[]) {
-  const groups: TextMessage[][] = [];
-  for (const message of history) {
-    const last = groups.at(-1);
-    if (message.role === 'assistant' && last?.length === 1 && last[0]?.role === 'user') last.push(message);
-    else groups.push([message]);
-  }
-  const turns: Section[] = groups.map((group, index) => ({
-    id: 'turn:' + index, parts: group.map((m) => m.content), priority: index >= groups.length - 2 ? 90 : 80,
-    required: group.some((m) => m.role === 'system'),
-  }));
-  const input = requestBudget(background, parts, images, working, turns);
-  const { sections } = input;
-  const excerpts = new Map<number, string>();
-  function summarize(result: ContextReport) {
-    if (background?.excerpt && result.omitted.some((id) => id.startsWith('turn:'))) {
-      // 每个候选只保留原轮或摘录之一，先保护最近完整轮次，再保留起点与近期决定。
-      try {
-        const omitted = new Set(result.omitted);
-        // 小轮次可能恰好填入第一遍的空隙，但第二遍会被摘录挤掉。一起整理整个早期区间。
-        const end = groups.findLastIndex((_, i) => omitted.has('turn:' + i));
-        for (let i = 0; i <= end; i++) {
-          if (sections[i]!.required || i >= groups.length - 2 && !omitted.has('turn:' + i)) continue;
-          const text = background.excerpt(i);
-          if (!text) continue;
-          const priority = i === 0 ? 89 : /决定|只做|确认|就按|按第|选择|作废|最终|改用|改成|改为|必须|待办|因为|下一步|todo|must/i.test(text) ? 88 : 85;
-          sections[i] = { id: 'summary:' + i, group: 'summary', priority,
-            parts: [JSON.stringify({ 早期用户原话摘录: text })] };
-          excerpts.set(i, text);
-        }
-      } catch { throw new ModelError('整理早期对话失败，请缩小范围或新建对话。'); }
-    }
-    return excerpts.size > 0;
-  }
-  function finish(result: ContextReport) {
-    if (excerpts.size) {
-      const kept = new Set(result.included);
-      for (const i of excerpts.keys()) if (!kept.has('summary:' + i)) excerpts.delete(i);
-      if (!excerpts.size) throw new ContextOverflow('摘要超出上下文预算，请缩小材料范围或新建对话。');
-      result.omitted = groups.flatMap((_, i) => kept.has('turn:' + i) ? [] : ['turn:' + i])
-        .concat(result.omitted.filter((id) => !/^(turn|summary):/.test(id)));
-    }
-    return excerpts;
-  }
-  return { input, groups, summarize, finish };
-}
-
 async function prepare(core: RunContext, history: readonly TextMessage[], current: readonly TextMessage[],
   background: Background | undefined, working: string[]): Promise<TextMessage[]> {
   const plan = planRequest(history, current.map(m => m.content),
-    current.reduce((n, m) => n + (m.images?.length ?? 0), 0), background, working);
+    current.reduce((n, m) => n + (m.images?.length ?? 0), 0), background, working, background?.budget);
   const { groups, input } = plan;
   const { sections } = input;
   const materials = background?.materials ?? [];

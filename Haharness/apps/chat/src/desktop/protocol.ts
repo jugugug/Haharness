@@ -1,6 +1,8 @@
 import type { Reference, NotebookState, Mutation } from '@haharness/memory/profile';
+import type { DeepSeekModelId, ReasoningEffort } from '@haharness/model';
 export { categories, suggestedUsage, type Category, type Usage, type Reference, type Note,
   type Preferences, type NotebookState, type Mutation } from '@haharness/memory/profile';
+export type { DeepSeekModelId, ReasoningEffort };
 
 export interface Segment {
   location: string;
@@ -98,7 +100,9 @@ export interface Message {
   reused?: { source: string; revision?: string; index: number; title: string; location?: string }[];
   decision?: string;
   thinking?: boolean;
+  thinkingEffort?: ReasoningEffort;
   thinkingConfirmed?: boolean;
+  requestedModel?: string;
   id: string;
   parent: string | null;
   role: 'user' | 'assistant';
@@ -145,7 +149,7 @@ export interface Thread extends Organization {
 }
 
 export type Action =
-  | { type: 'send'; mentions?: Mention[]; question: string; skipFiles?: boolean; web?: boolean; thinking?: boolean; materials?: Material[] }
+  | { type: 'send'; mentions?: Mention[]; question: string; skipFiles?: boolean; web?: boolean; thinking?: boolean; thinkingEffort?: ReasoningEffort; model?: string; materials?: Material[] }
   | { type: 'edit'; target: string; question: string }
   | { type: 'regenerate' | 'resume' | 'retry' | 'continue'; target: string };
 
@@ -189,6 +193,18 @@ export interface AccountBalanceState {
   balances: AccountBalanceItem[];
 }
 
+export interface ModelOption {
+  id: DeepSeekModelId;
+  label: string;
+  shortLabel: string;
+  available: boolean;
+  verified: boolean;
+  supportsImage: boolean;
+  efforts: ReasoningEffort[];
+  contextWindow?: number;
+  maxOutputTokens?: number;
+}
+
 export interface AccountStatus {
   configured: boolean;
   source: CredentialSource;
@@ -198,6 +214,7 @@ export interface AccountStatus {
   fallbackSource: 'env' | 'dotenv' | 'none';
   encryptionAvailable: boolean;
   models: AccountModelInfo[];
+  availableModels: ModelOption[];
   balance?: AccountBalanceState;
   balanceError?: { code: string; message: string };
   checkedAt?: number;

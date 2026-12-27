@@ -1,4 +1,16 @@
 export { deepSeekModel, deepSeekOrigin, normalizeApiKey } from './transport.js';
+export {
+  deepSeekCatalog,
+  deepSeekModels,
+  getDeepSeekModelSpec,
+  isDeepSeekModelId,
+  isReasoningEffort,
+  reasoningEfforts,
+  resolveDeepSeekModels,
+  type DeepSeekModelId,
+  type ProductModelSpec,
+  type ResolvedModelOption,
+} from './catalog.js';
 export { createDeepSeek, createDeepSeekMessages, createDeepSeekWeb, OutputLimitError } from './chat.js';
 export {
   getDeepSeekBalance,

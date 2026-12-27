@@ -5,9 +5,9 @@ import { Ellipsis, Moon, PanelLeft, SquarePen, Sun, Trash2, X } from 'lucide-rea
 import { Composer, QueueCard, Transcript, type QueuedItem } from './conversation.js';
 import { ContextInfo } from './context-info.js';
 import { MemoryNavigation, Settings } from './memory.js';
-import { effectiveSkipFiles, restoreRecoveredParts, revisionsOf, type Reference, type Revision } from '../src/desktop/protocol.js';
+import { effectiveSkipFiles, restoreRecoveredParts, revisionsOf, type DeepSeekModelId, type ModelOption, type ReasoningEffort, type Reference, type Revision } from '../src/desktop/protocol.js';
 import { Sidebar, useSidebar } from './sidebar.js';
-import { emptyDraft, payload, useDrafts, type Draft, type DraftMention } from './drafts.js';
+import { defaultModelId, draftEffort, draftModel, emptyDraft, payload, useDrafts, type Draft, type DraftMention } from './drafts.js';
 import { useChat } from './use-chat.js';
 import './style.css';
 import './workspace.css';
@@ -57,6 +57,11 @@ function sameDraft(a: Draft, b: Draft) {
   );
 }
 
+const fallbackModelOptions: ModelOption[] = [
+  { id: 'deepseek-flash', label: 'DeepSeek Flash', shortLabel: 'Flash', available: true, verified: false, supportsImage: true, efforts: ['off', 'low', 'high', 'max'] },
+  { id: 'deepseek-v4-pro', label: 'DeepSeek Pro', shortLabel: 'Pro', available: true, verified: false, supportsImage: false, efforts: ['off', 'low', 'high', 'max'] },
+];
+
 function App() {
   const chat = useChat();
   const { threads, current, select } = chat;
@@ -64,9 +69,16 @@ function App() {
   const lastReply = current?.messages.at(-1);
   const busy = lastReply?.status === 'generating';
   const runningSkipFiles = busy ? effectiveSkipFiles(current?.messages.at(-2), lastReply) : undefined;
+  const runningModel: DeepSeekModelId | undefined = busy
+    ? (lastReply?.requestedModel === 'deepseek-v4-pro' ? 'deepseek-v4-pro' : defaultModelId)
+    : undefined;
+  const runningEffort: ReasoningEffort | undefined = busy
+    ? (lastReply?.thinkingEffort ?? (lastReply?.thinking ? 'high' : 'off'))
+    : undefined;
   const { visible, drawer, toggle, showSearch, dismiss } = useSidebar();
   const [dark, setDark] = useState(() => localStorage.dark === 'true');
   const { drafts, patch, attach, storageError } = useDrafts();
+  const [modelOptions, setModelOptions] = useState<ModelOption[]>(fallbackModelOptions);
   const [queue, setQueue] = useState<Record<string, QueuedItem>>({});
   const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({});
   const [submittingThreads, setSubmittingThreads] = useState<Record<string, boolean>>({});
@@ -94,6 +106,12 @@ function App() {
       ...revisionsOf(reply).flatMap((r) => r.materials?.filter((p) => p.reusable && !p.message) ?? []),
     ];
   }) ?? [];
+  const refreshModelOptions = useCallback(() => {
+    void window.chat.accountStatus().then((status) => {
+      if (status.availableModels?.length) setModelOptions(status.availableModels);
+    }).catch(() => {});
+  }, []);
+  useEffect(() => { refreshModelOptions(); }, [refreshModelOptions]);
   useEffect(() => { enableWeb(undefined); }, [id]);
 
   const clearSubmitError = useCallback((destination: string) => {
@@ -150,7 +168,21 @@ function App() {
   }, [choose, drawer, dismiss, toggle, showSearch]);
 
   async function deliver(destination: string, data: Draft, network: boolean) {
-    patch(destination, () => emptyDraft);
+    const chosenModel = draftModel(data);
+    const chosenEffort = draftEffort(data);
+    const matched = modelOptions.find((m) => m.id === chosenModel);
+    if (matched && !matched.available) {
+      chat.setNotice(`当前账户暂不可用模型 ${matched.label}，请重新选择可用模型或在“设置 → 模型”刷新。`);
+      return;
+    }
+    const createdId = destination ? undefined : crypto.randomUUID();
+    const keepModel: Draft = chosenModel !== defaultModelId ? { ...emptyDraft, model: chosenModel } : emptyDraft;
+    if (destination) {
+      patch(destination, () => keepModel);
+    } else {
+      patch('', () => emptyDraft);
+      if (createdId && chosenModel !== defaultModelId) patch(createdId, () => keepModel);
+    }
     clearSubmitError(destination);
     const ok = await chat.run({
       type: 'send',
@@ -158,15 +190,38 @@ function App() {
       mentions: normalizedMentions(data),
       web: network,
       skipFiles: !!data.skipFiles,
-      thinking: !!data.thinking,
+      model: chosenModel,
+      thinkingEffort: chosenEffort,
+      thinking: chosenEffort !== 'off',
       materials: payload(data).materials,
-    }, destination);
-    if (!ok) patch(destination, (d) => d.text || d.parts.length ? d : data);
+    }, destination, createdId);
+    if (!ok) {
+      if (createdId) patch(createdId, () => emptyDraft);
+      patch(destination, (d) => d.text || d.parts.length ? d : data);
+    }
   }
 
-  // 自动发送排队消息时保留冻结的联网、旧文件排除与思考设置，发送前再做冲突校验，绝不覆盖主框另一份草稿。
+  // 自动发送排队消息时保留冻结的模型、联网、旧文件排除与思考设置，出队前再验可用性与冲突，绝不静默换模型或覆盖主草稿。
   async function deliverQueued(destination: string, item: QueuedItem) {
     const { draft: frozen, web: frozenWeb } = item;
+    const chosenModel = draftModel(frozen);
+    const chosenEffort = draftEffort(frozen);
+    let latestOptions = modelOptions;
+    try {
+      const status = await window.chat.accountStatus();
+      if (status.availableModels?.length) {
+        latestOptions = status.availableModels;
+        setModelOptions(status.availableModels);
+      }
+    } catch { /* 查询失败沿用当前缓存选项，主进程仍做最终校验 */ }
+    const matched = latestOptions.find((m) => m.id === chosenModel);
+    if (matched && !matched.available) {
+      setQueue((all) => ({
+        ...all,
+        [destination]: { ...item, replyId: '', runId: '', state: 'held', reason: `模型 ${matched.label} 当前不可用，请重新选择后发送` },
+      }));
+      return;
+    }
     const linked = !!frozen.mentions?.some((m) => m.choice.network);
     const hasFiles = frozen.parts.some((p) => !p.message);
     const built = payload(frozen);
@@ -183,7 +238,9 @@ function App() {
       mentions: normalizedMentions(frozen),
       web: frozenWeb,
       skipFiles: !!frozen.skipFiles || frozenWeb || linked,
-      thinking: !!frozen.thinking,
+      model: chosenModel,
+      thinkingEffort: chosenEffort,
+      thinking: chosenEffort !== 'off',
       materials: built.materials,
     }, destination);
     if (!ok) {
@@ -200,25 +257,50 @@ function App() {
     const hasFiles = draft.parts.some((p) => !p.message);
     const frozenWeb = web && !hasFiles;
     const frozen = structuredClone(draft);
+    const chosenModel = draft.model ?? runningModel ?? defaultModelId;
+    frozen.model = chosenModel;
+    const effort = draftEffort(frozen);
+    frozen.thinkingEffort = effort;
+    frozen.thinking = effort !== 'off';
     const skipSession = draft.skipFiles ?? !!runningSkipFiles;
     if (frozenWeb || linked || skipSession) frozen.skipFiles = true;
     setQueue((all) => ({
       ...all,
       [id]: { replyId: lastReply.id, runId: lastReply.run!.id, draft: frozen, web: frozenWeb, state: 'queued' },
     }));
-    patch(id, () => emptyDraft);
+    patch(id, (d) => d.model && d.model !== defaultModelId ? { ...emptyDraft, model: d.model } : emptyDraft);
     clearSubmitError(id);
     enableWeb(undefined);
     requestAnimationFrame(() => input.current?.focus());
+  }
+
+  function setQueuedModel(key: string, model: DeepSeekModelId) {
+    setQueue((all) => {
+      const item = all[key];
+      if (!item) return all;
+      return { ...all, [key]: { ...item, draft: { ...item.draft, model } } };
+    });
+  }
+
+  function setQueuedEffort(key: string, effort: ReasoningEffort) {
+    setQueue((all) => {
+      const item = all[key];
+      if (!item) return all;
+      return {
+        ...all,
+        [key]: { ...item, draft: { ...item.draft, thinkingEffort: effort, thinking: effort !== 'off' } },
+      };
+    });
   }
 
   function toggleQueuedThinking(key: string) {
     setQueue((all) => {
       const item = all[key];
       if (!item) return all;
+      const next: ReasoningEffort = draftEffort(item.draft) === 'off' ? 'high' : 'off';
       return {
         ...all,
-        [key]: { ...item, draft: { ...item.draft, thinking: !item.draft.thinking } },
+        [key]: { ...item, draft: { ...item.draft, thinkingEffort: next, thinking: next !== 'off' } },
       };
     });
   }
@@ -302,8 +384,10 @@ function App() {
         ...(snapshotWeb && { web: true }),
         ...(shared.length > 0 && effectiveSkip !== undefined ? { skipFiles: effectiveSkip } : effectiveSkip ? { skipFiles: true } : {}),
       });
-      // 提交仅清除已确认的那份内容，避免覆盖用户刚写入的新内容。
-      patch(destination, (currentDraft) => sameDraft(currentDraft, snapshot) ? emptyDraft : currentDraft);
+      // 提交仅清除已确认的那份内容，避免覆盖用户刚写入的新内容，保留会话模型选择。
+      patch(destination, (currentDraft) => sameDraft(currentDraft, snapshot)
+        ? (currentDraft.model && currentDraft.model !== defaultModelId ? { ...emptyDraft, model: currentDraft.model } : emptyDraft)
+        : currentDraft);
       if (webFor === destination) enableWeb(undefined);
       if (activeRef.current === destination) requestAnimationFrame(() => input.current?.focus());
     } catch (err) {
@@ -388,7 +472,7 @@ function App() {
   }
 
   return <MemoryNavigation.Provider value={{ threads, visit, open }}>
-    {settings && <Settings initial={settings} close={() => open(undefined)} dark={dark} toggleTheme={() => setDark(!dark)}/>}
+    {settings && <Settings initial={settings} close={() => { open(undefined); refreshModelOptions(); }} dark={dark} toggleTheme={() => setDark(!dark)}/>}
     <header className="bar">
       <div className="identity">
         <span className="brand">Haharness</span>
@@ -430,12 +514,21 @@ function App() {
           <h1 className="intro">Haharness</h1>}
         {current && busy && lastReply?.run?.approval && <ApprovalBar key={lastReply.run.id} thread={id} reply={lastReply}/>}
         {queuedItem && <QueueCard item={queuedItem} hasDraft={hasDraft}
+          modelOptions={modelOptions}
+          changeModel={(model) => setQueuedModel(id, model)}
+          changeEffort={(effort) => setQueuedEffort(id, effort)}
           toggleThinking={() => toggleQueuedThinking(id)}
           withdraw={() => withdrawQueue(id)} discard={() => discardQueue(id)}/>}
         <Composer key={'composer-' + id} shared={shared.length}
           options={(options) => { clearSubmitError(id); patch(id, (d) => ({ ...d, ...options })); }}
           input={input} empty={!current} draft={draft} change={change}
-          think={() => patch(id, (d) => ({ ...d, thinking: !d.thinking }))}
+          modelOptions={modelOptions}
+          changeModel={(model) => { clearSubmitError(id); patch(id, (d) => ({ ...d, model })); }}
+          changeEffort={(effort) => patch(id, (d) => ({ ...d, thinkingEffort: effort, thinking: effort !== 'off' }))}
+          think={() => patch(id, (d) => {
+            const next: ReasoningEffort = draftEffort(d) === 'off' ? 'high' : 'off';
+            return { ...d, thinkingEffort: next, thinking: next !== 'off' };
+          })}
           last={lastAsked} hasQueued={!!queuedItem}
           enqueue={enqueueCurrent}
           add={(files) => {
@@ -458,7 +551,8 @@ function App() {
             patch(id, (d) => ({ ...d, parts: d.parts.filter((p) => p.key !== key) }));
           }}
           web={web} toggleWeb={() => { clearSubmitError(id); enableWeb(web ? undefined : id); }}
-          generating={busy} runningThinking={busy ? !!lastReply?.thinking : undefined}
+          generating={busy} runningModel={runningModel} runningThinking={busy ? !!lastReply?.thinking : undefined}
+          runningEffort={runningEffort}
           runningSkipFiles={runningSkipFiles} ready={chat.ready} submit={submit} stop={stopRunning}
           submitError={submitErrors[id]} submitting={!!submittingThreads[id]}/>
         {current && <ContextInfo key={lastReply?.id} thread={current}

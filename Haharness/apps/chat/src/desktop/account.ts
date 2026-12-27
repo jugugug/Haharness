@@ -3,7 +3,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, join } from 'node:path';
 import { assemble, type Runtime, type Source } from '@haharness/hacore';
 import {
+  getDeepSeekModelSpec,
+  isDeepSeekModelId,
   ModelError,
+  resolveDeepSeekModels,
   verifyDeepSeekAccount,
   type AccountBalance,
   type AccountVerification,
@@ -16,6 +19,7 @@ import type {
   AccountStatus,
   CredentialSource,
   DeleteKeyResult,
+  ModelOption,
   SaveKeyResult,
   VerifyKeyResult,
 } from './protocol.js';
@@ -118,6 +122,7 @@ export class DeepSeekAccountManager {
   private savedMasked = '';
   private cachedFingerprint = '';
   private models: AccountModelInfo[] = [];
+  private modelsVerified = false;
   private balance: AccountBalanceState | undefined;
   private balanceError: { code: string; message: string } | undefined;
   private checkedAt: number | undefined;
@@ -186,7 +191,10 @@ export class DeepSeekAccountManager {
         const fp = fingerprint(decrypted);
         if (rec.fingerprint === fp) {
           this.cachedFingerprint = fp;
-          if (Array.isArray(rec.models)) this.models = rec.models;
+          if (Array.isArray(rec.models) && rec.models.length > 0) {
+            this.models = rec.models;
+            this.modelsVerified = true;
+          }
           if (rec.balance) this.balance = rec.balance;
           if (typeof rec.checkedAt === 'number') this.checkedAt = rec.checkedAt;
         }
@@ -254,6 +262,7 @@ export class DeepSeekAccountManager {
     if (activeFp !== this.cachedFingerprint) {
       this.cachedFingerprint = activeFp;
       this.models = [];
+      this.modelsVerified = false;
       this.balance = undefined;
       this.balanceError = undefined;
       this.checkedAt = undefined;
@@ -264,6 +273,27 @@ export class DeepSeekAccountManager {
   runtime(): Runtime {
     this.syncExternalIfNeeded();
     return this.currentRuntime;
+  }
+
+  availableModels(): ModelOption[] {
+    this.syncExternalIfNeeded();
+    return resolveDeepSeekModels(this.modelsVerified ? this.models : undefined).map((item) => ({
+      ...item,
+      efforts: [...item.efforts],
+    }));
+  }
+
+  checkModel(modelId: string): { ok: boolean; reason?: string } {
+    if (!isDeepSeekModelId(modelId)) {
+      return { ok: false, reason: `不支持的模型「${modelId}」，请重新选择可用模型。` };
+    }
+    const list = this.availableModels();
+    const matched = list.find((item) => item.id === modelId);
+    if (!matched || !matched.available) {
+      const label = getDeepSeekModelSpec(modelId).label;
+      return { ok: false, reason: `当前账户暂不可用模型 ${label}，请重新选择可用模型或在“设置 → 模型”刷新模型列表。` };
+    }
+    return { ok: true };
   }
 
   status(): AccountStatus {
@@ -277,6 +307,7 @@ export class DeepSeekAccountManager {
       fallbackSource: active.fallbackSource,
       encryptionAvailable: this.cipher.isAvailable(),
       models: structuredClone(this.models),
+      availableModels: this.availableModels(),
       ...(this.balance && { balance: structuredClone(this.balance) }),
       ...(this.balanceError && { balanceError: { ...this.balanceError } }),
       ...(this.checkedAt !== undefined && { checkedAt: this.checkedAt }),
@@ -370,6 +401,7 @@ export class DeepSeekAccountManager {
     this.savedMasked = maskApiKey(key);
     this.cachedFingerprint = fingerprint(key);
     this.models = models;
+    this.modelsVerified = true;
     this.balance = balance;
     this.balanceError = balanceError;
     this.checkedAt = checkedAt;
@@ -405,6 +437,7 @@ export class DeepSeekAccountManager {
       }
       this.cachedFingerprint = activeFp;
       this.models = toModelInfo(result.models);
+      this.modelsVerified = true;
       this.balance = result.balance ? toBalanceState(result.balance) : undefined;
       this.balanceError = result.balanceError ? { ...result.balanceError } : undefined;
       this.checkedAt = Date.now();
@@ -455,6 +488,7 @@ export class DeepSeekAccountManager {
     this.savedMasked = '';
     this.cachedFingerprint = '';
     this.models = [];
+    this.modelsVerified = false;
     this.balance = undefined;
     this.balanceError = undefined;
     this.checkedAt = undefined;

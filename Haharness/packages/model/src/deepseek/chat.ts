@@ -1,11 +1,35 @@
 import { Calls, encode, object as isObject } from '../functions.js';
-import type { GeneratedMessage, MessageInput, WebRequest, WebResponse } from '../message.js';
+import type { GeneratedMessage, MessageInput, ReasoningEffort, WebRequest, WebResponse } from '../message.js';
 import type { Handler } from '@haharness/hacore';
 import { ModelError, type GeneratedText, type GenerateTextInput } from '../generate-text.js';
 import { readEvents } from '../sse.js';
+import { isReasoningEffort } from './catalog.js';
 import { deepSeekFetch, deepSeekModel, normalizeApiKey } from './transport.js';
 
-const model = deepSeekModel;
+const defaultModel = deepSeekModel;
+
+function resolveModel(raw?: string): string {
+  if (raw === undefined) return defaultModel;
+  const clean = typeof raw === 'string' ? raw.trim() : '';
+  if (!clean || /\s/.test(clean) || clean.length > 128) {
+    throw new ModelError('模型标识无效。', 'MODEL_ERROR');
+  }
+  return clean;
+}
+
+function resolveThinking(thinking?: boolean, reasoningEffort?: ReasoningEffort): { enabled: boolean; effort?: Exclude<ReasoningEffort, 'off'> } {
+  if (reasoningEffort !== undefined) {
+    if (!isReasoningEffort(reasoningEffort)) {
+      throw new ModelError('不支持的思考强度配置。', 'MODEL_ERROR');
+    }
+    if (thinking === false && reasoningEffort !== 'off') {
+      throw new ModelError('思考开关与思考强度配置冲突。', 'MODEL_ERROR');
+    }
+    if (reasoningEffort === 'off') return { enabled: false };
+    return { enabled: true, effort: reasoningEffort };
+  }
+  return { enabled: !!thinking };
+}
 
 export class OutputLimitError extends ModelError {}
 
@@ -103,21 +127,30 @@ function transport(options: { apiKey: string }) {
   const key = normalizeApiKey(options.apiKey);
 
   return async function request<T>(input: unknown[], tools: unknown[], cancel: AbortSignal | undefined,
-    stream: boolean, decode: (response: Response) => Promise<T>, thinking = false): Promise<T> {
+    stream: boolean, decode: (response: Response) => Promise<T>,
+    config: { model?: string; thinking?: boolean; effort?: Exclude<ReasoningEffort, 'off'> } = {}): Promise<T> {
     if (!input.length) throw new ModelError('至少需要一条消息。');
+    const targetModel = resolveModel(config.model);
+    const thinking = !!config.thinking;
+    const body: Record<string, unknown> = {
+      model: targetModel,
+      messages: input,
+      thinking: { type: thinking ? 'enabled' : 'disabled' },
+      stream,
+      ...(thinking && config.effort ? { reasoning_effort: config.effort } : {}),
+      ...(tools.length ? { tools } : {}),
+    };
     return deepSeekFetch({
       apiKey: key,
       path: '/chat/completions',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model, messages: input, thinking: { type: thinking ? 'enabled' : 'disabled' }, stream, ...(tools.length ? { tools } : {}),
-      }),
+      body: JSON.stringify(body),
       timeoutMs: stream ? 180_000 : 60_000,
       ...(cancel ? { signal: cancel } : {}),
     }, decode, (status) => {
       if (thinking && [400, 422].includes(status)) {
-        return new ModelError('DeepSeek 未接受本轮深度思考请求，可关闭后重新发送。');
+        return new ModelError('DeepSeek 未接受本轮深度思考或强度配置，请调整档位或关闭后重新发送。');
       }
       return undefined;
     });
@@ -126,7 +159,7 @@ function transport(options: { apiKey: string }) {
 
 export function createDeepSeek(options: { apiKey: string }): Handler<GenerateTextInput, GeneratedText> {
   const request = transport(options);
-  return ({ messages, signal, onDelta }) => {
+  return ({ model: requestedModel, messages, signal, onDelta }) => {
     if (messages.some((m) => m.images?.length)) throw new ModelError('请通过结构化消息发送图片。');
     const input = messages.map(({ role, content }) => {
       if (!['system', 'user', 'assistant'].includes(role) || typeof content !== 'string' || !content.trim()) {
@@ -135,7 +168,8 @@ export function createDeepSeek(options: { apiKey: string }): Handler<GenerateTex
       return { role, content };
     });
     return request(input, [], signal, !!onDelta, async (response) =>
-      onDelta ? streamReply(response, onDelta) : readReply(await response.json()));
+      onDelta ? streamReply(response, onDelta) : readReply(await response.json()),
+      { ...(requestedModel !== undefined && { model: requestedModel }) });
   };
 }
 
@@ -144,8 +178,10 @@ export function createDeepSeekMessages(options: { apiKey: string }): Handler<Mes
   // 以本次执行持有的调用数组为键。协议片段只在同一工具链回传，不进入通用消息或持久化记录。
   const traces = new WeakMap<object, string>();
   return (message) => {
+    const targetModel = resolveModel(message.model);
+    const { enabled: thinkingEnabled, effort } = resolveThinking(message.thinking, message.reasoningEffort);
     const { input, functions, names } = encode(message);
-    const trace = message.thinking ? [] as string[] : undefined;
+    const trace = thinkingEnabled ? [] as string[] : undefined;
     const capture = (part: string) => {
       if (!trace || !part) return;
       if (!trace.length) message.onThinking?.();
@@ -165,7 +201,7 @@ export function createDeepSeekMessages(options: { apiKey: string }): Handler<Mes
         readReply(await response.json(), calls, capture);
       if (trace && result.toolCalls) traces.set(result.toolCalls, trace.join(''));
       return result;
-    }, message.thinking);
+    }, { model: targetModel, thinking: thinkingEnabled, ...(effort && { effort }) });
   };
 }
 

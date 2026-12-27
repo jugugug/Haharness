@@ -15,12 +15,15 @@ export async function checkLayout(page) {
   assert.match(await page.locator('.brand').evaluate((el) => getComputedStyle(el).fontFamily), /^Consolas/);
   assert.match(await page.locator('aside').evaluate((el) => getComputedStyle(el).fontFamily), /^"?Noto Sans SC/);
   const tools = await page.locator('.tools').evaluate((el) =>
-    [...el.querySelectorAll('button, .model')].map((b) => ({
-      name: b.textContent || b.title, x: b.getBoundingClientRect().left,
+    [...el.querySelectorAll('button, select')].map((b) => ({
+      name: b.tagName === 'SELECT'
+        ? (b.getAttribute('aria-label') === '主模型' ? b.options[b.selectedIndex]?.textContent : b.getAttribute('aria-label'))
+        : (b.textContent || b.title),
+      x: b.getBoundingClientRect().left,
     })));
-  assert.deepEqual(tools.map((b) => b.name), ['添加文件或提及', '深度思考', '联网', 'DeepSeek Flash', '发送消息 (Enter)']);
+  assert.deepEqual(tools.map((b) => b.name), ['添加文件或提及', '深度思考', '思考强度', '联网', 'DeepSeek Flash', '发送消息 (Enter)']);
   assert.ok(tools.every((b, i) => !i || b.x > tools[i - 1].x));
-  assert.ok(tools[1].x - tools[0].x > tools[4].x - tools[1].x);
+  assert.ok(tools[1].x - tools[0].x > 160);
 
   const divider = page.getByRole('separator');
   await page.bringToFront();
@@ -47,7 +50,7 @@ export async function checkLayout(page) {
   const text = '窄窗草稿，换行不应挡住工具栏。'.repeat(20);
   await draft.fill(text);
   await page.setViewportSize({ width: 761, height: 480 });
-  await page.locator('.tools .model').waitFor({ state: 'hidden' });
+  await page.locator('.tools .model').waitFor({ state: 'visible' });
   assert.ok(await draft.evaluate((e) => e.clientHeight > 40));
   assert.ok(await page.locator('.tools').evaluate((el) =>
     el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight));

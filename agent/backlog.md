@@ -6,15 +6,15 @@
 
 ## MODEL-001 DeepSeek API 接入与能力完善
 
-**开发中 · 第二阶段 · 基线 592038f · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [交接基线](handoff.md#下一项工作)
+**开发中 · 第三阶段 · 基线 592038f · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [交接基线](handoff.md#下一项工作)
 
-**现状与目标**　已完成第一阶段账户、密钥验证、分币种余额查询、Electron `safeStorage` 安全存储与 Runtime 原子切换（离线与桌面回归通过，实测待授权）。当前开始第二阶段：输入框选模（Flash / Pro）、四档思考强度、会话与队列隔离，并同步解决 [TD-004](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径) 多轮工具回执与历史摘录预算冲突。
+**现状与目标**　已完成第一阶段（账户与凭据）和第二阶段（输入框 Flash / Pro 选模、四档思考强度、会话与队列配置隔离、双模型独立预算与校准，并同步修复 [TD-004](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径) 多轮工具回执与历史摘录冲突；均已离线与桌面验收，实测待授权）。当前进入第三阶段：双模型工具与能力贯通、Pro 调用 Flash 辅助识图。
 
 | 阶段 | 交付与验收入口 | 状态 |
 | --- | --- | --- |
 | 1 | [账户、密钥验证、余额与安全存储](plans/MODEL-001-deepseek.md#第一阶段-账户与凭据) | 已验收（离线） |
-| 2 | [Flash / Pro 与思考强度、草稿和运行配置隔离](plans/MODEL-001-deepseek.md#第二阶段-输入框选模与思考强度) | 开发中 |
-| 3 | [双模型贯通、Pro 使用 Flash 辅助识图](plans/MODEL-001-deepseek.md#第三阶段-双模型贯通与辅助识图) | 待开发 |
+| 2 | [Flash / Pro 与思考强度、草稿和运行配置隔离](plans/MODEL-001-deepseek.md#第二阶段-输入框选模与思考强度) | 已验收（离线） |
+| 3 | [双模型贯通、Pro 使用 Flash 辅助识图](plans/MODEL-001-deepseek.md#第三阶段-双模型贯通与辅助识图) | 开发中 |
 | 4 | [独立搜索、网页抓取、图片搜索与 OCR](plans/MODEL-001-deepseek.md#第四阶段-独立搜索抓取图片搜索与-ocr) | 待开发 |
 | 5 | [语音识别与合成、JSON 输出、前缀续写及缓存统计](plans/MODEL-001-deepseek.md#第五阶段-语音与其他模型能力) | 待开发 |
 

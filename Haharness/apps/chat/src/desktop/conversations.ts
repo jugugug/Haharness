@@ -8,7 +8,7 @@ import { researchLimits, research, mentionChoices, normalizeTasks, resolveMentio
 import { chatTools, markCitations } from './tools.js';
 import { calibrate, excerptText as excerptDraft, ContextOverflow, createBuilder } from '@haharness/context';
 import type { RunContext, Runtime } from '@haharness/hacore';
-import { ModelError, OutputLimitError, type ModelMessage, type TextMessage } from '@haharness/model';
+import { deepSeekModel, isDeepSeekModelId, ModelError, OutputLimitError, type ModelMessage, type TextMessage } from '@haharness/model';
 import { generateReply, planRequest } from '../chat.js';
 import { chatTaskLimits, stepHint, stepRoom } from '../budget.js';
 import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
@@ -28,7 +28,7 @@ import {
   type Revision,
   type Thread,
 } from './protocol.js';
-import { maxQuestionLength, requireText, validateMaterials, validateMentionsField } from './validate.js';
+import { maxQuestionLength, requireText, validateEffortField, validateMaterials, validateMentionsField, validateModelField } from './validate.js';
 export { restoreRecoveredParts, validateMaterials };
 export { chatSources } from './sources.js';
 export { DeepSeekAccountManager, maskApiKey, type SafeCipher } from './account.js';
@@ -122,11 +122,31 @@ function visiblePartialOf(reply: Message): string {
   return '';
 }
 
-function prepare(previous: Thread | undefined, id: string, action: Action, allowed: (q: Message, a: Message) => boolean, abilities: Discovery) {
+function modelOfMessage(reply?: Pick<Message, 'requestedModel' | 'model'>): string {
+  if (reply?.requestedModel && isDeepSeekModelId(reply.requestedModel)) return reply.requestedModel;
+  if (reply?.model && isDeepSeekModelId(reply.model)) return reply.model;
+  return deepSeekModel;
+}
+
+function prepare(
+  previous: Thread | undefined,
+  id: string,
+  action: Action,
+  allowed: (q: Message, a: Message) => boolean,
+  abilities: Discovery,
+  checkModel?: (modelId: string) => { ok: boolean; reason?: string },
+) {
   const old = previous?.messages ?? [];
   const index = action.type === 'send' ? old.length : old.findIndex((m) => m.id === action.target);
   if (index < 0 || index % 2 || (!previous && action.type !== 'send')) throw new Error('问题不存在');
   const prior = old[index + 1];
+  const requestedModel = action.type === 'send'
+    ? (validateModelField(action.model) ?? deepSeekModel)
+    : modelOfMessage(prior);
+  const availability = checkModel?.(requestedModel);
+  if (availability && !availability.ok) {
+    throw new Error(availability.reason ?? '所选模型当前不可用，请重新选择可用模型。');
+  }
   let sendMaterials: Material[] = [];
   const user = action.type === 'send'
     ? message('user', requireText(action.question, maxQuestionLength), old.at(-1)?.id ?? null)
@@ -159,7 +179,24 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
     action.type === 'retry' && prior?.resumeLength ? prior.content.slice(0, prior.resumeLength) : '';
   if (prefix && prior && (prior.detached || !allowed(user, prior))) throw new Error('原回答使用的资料已失效，请重新生成。');
   const answer = message('assistant', prefix, user.id);
-  if (action.type === 'send' ? action.thinking : prior?.thinking) answer.thinking = true;
+  answer.requestedModel = requestedModel;
+  if (action.type === 'send') {
+    const effort = validateEffortField(action.thinkingEffort);
+    if (effort !== undefined) {
+      if (action.thinking === false && effort !== 'off') throw new Error('思考设置冲突，请重新选择。');
+      answer.thinkingEffort = effort;
+      if (effort !== 'off') answer.thinking = true;
+    } else if (action.thinking) {
+      answer.thinking = true;
+    }
+  } else if (prior) {
+    if (prior.thinkingEffort !== undefined) {
+      answer.thinkingEffort = prior.thinkingEffort;
+      if (prior.thinkingEffort !== 'off') answer.thinking = true;
+    } else if (prior.thinking) {
+      answer.thinking = true;
+    }
+  }
   const earlier = old.slice(0, index);
   if (action.type === 'resume' && (!prior || prior.status === 'complete' || prior.detached || !allowed(user, prior)
       || !reusedStillValid(earlier, prior.reused)))
@@ -288,12 +325,23 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
     messages: [...earlier, user, answer] };
   // 替换成功前保留原回答和后续消息，失败或退出时恢复，用户始终只有一条时间线。
   const rollback = action.type === 'regenerate' && prior?.status === 'complete' ? prior : undefined;
-  const last = earlier.at(-1)?.context;
-  const factor = last?.actual && last.used && !earlier.at(-1)?.reused?.length && !earlier.at(-2)?.materials?.length
+  // 按模型隔离上下文校准系数，不把一个模型的实测校准误用于另一个模型。
+  let prevSameModel: { q: Message; reply: Message } | undefined;
+  for (let i = earlier.length - 1; i >= 1; i -= 2) {
+    const reply = earlier[i]!;
+    const q = earlier[i - 1]!;
+    if (reply.status !== 'complete' || reply.detached) continue;
+    if (modelOfMessage(reply) === requestedModel) {
+      prevSameModel = { q, reply };
+      break;
+    }
+  }
+  const last = prevSameModel?.reply.context;
+  const factor = last?.actual && last.used && !prevSameModel?.reply.reused?.length && !prevSameModel?.q.materials?.length
     ? calibrate(last.factor, last.actual, last.used) : last?.factor ?? 1;
   const checkpoint = action.type === 'resume' ? prior : undefined;
   return {
-    checkpoint, thread, user, answer, sources, eligible, unfinishedTurns, unfinished, shelf, refresh,
+    requestedModel, checkpoint, thread, user, answer, sources, eligible, unfinishedTurns, unfinished, shelf, refresh,
     getPrefix: () => activePrefix,
     clearPrefix: () => { activePrefix = ''; },
     getDraftTier: () => draftTier,
@@ -327,8 +375,12 @@ export class Conversations {
 
   private readonly resolveModules = moduleResolver();
 
-  constructor(path: string, private readonly runtime: () => RunContext | Runtime,
-    private readonly discovery: DiscoveryMode = 'search') {
+  constructor(
+    path: string,
+    private readonly runtime: () => RunContext | Runtime,
+    private readonly discovery: DiscoveryMode = 'search',
+    private readonly options: { checkModel?: (modelId: string) => { ok: boolean; reason?: string } } = {},
+  ) {
     this.history = new History(path);
   }
 
@@ -515,9 +567,9 @@ export class Conversations {
     const allowed = (q: Message, a: Message) => !excluded.has(q.id) && !excluded.has(a.id) &&
       (state.history || !a.references?.some((r) => r.thread !== id)) && (state.enabled || !a.usedNotes?.length);
     const {
-      checkpoint, thread, user, answer, sources, eligible, unfinishedTurns, unfinished, shelf,
+      requestedModel, checkpoint, thread, user, answer, sources, eligible, unfinishedTurns, unfinished, shelf,
       getPrefix, clearPrefix, getDraftTier, setDraftTier, factor, rollback, history, current, discarded,
-    } = prepare(previous, id, action, allowed, abilities);
+    } = prepare(previous, id, action, allowed, abilities, this.options.checkModel);
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -641,24 +693,26 @@ export class Conversations {
         { steps: execution.progress.step, calls: totalCallsSoFar });
       const nextHasTools = stepsLeft > 1 && callsLeft > 0;
       const budget = { remaining: nextHasTools ? stepsLeft - 1 : 0, calls: callsLeft, summary: false, stalled: false, excess: 0 };
-      const previewRoom = stepRoom(modules.counter, previewBg, [previewPromptTier0], previewImagesTier0, budget);
+      const previewRoom = stepRoom(modules.counter, previewBg, [previewPromptTier0], previewImagesTier0, budget, history, previewBg.budget);
       const nextTools = nextHasTools
         ? tools.select(tools.previewTools(mentionIds, wantsWeb, effectiveSkip, newLocalFiles, extraPrivate),
           budget.remaining, callsLeft, previewRoom.forTool)
         : [];
       const previewSystem = previewBg.system + stepHint(nextTools, latestSteps.length, budget);
       const minTask = tools.previewTask(true);
-      const previewStepBudget = previewRoom.forResults(nextTools);
+      const materials = previewBg.materials.map(m => m.id === 'task' && minTask
+        ? { ...m, text: JSON.stringify({ 当前任务清单: minTask }) } : m);
+      const previewDegradedRoom = stepRoom(modules.counter, { ...previewBg, materials },
+        [previewPrompt], previewImages, budget, history, previewBg.budget);
+      const previewStepBudget = previewDegradedRoom.forResults(nextTools);
       const projectedPreviewSteps = latestSteps.length
         ? tools.projectSteps(latestSteps, previewStepBudget, nextTools,
           { research: willHaveResearch, excludeAttachments: effectiveSkip === true })
         : [];
       const previewWorking = [...nextTools, ...projectedPreviewSteps].map((item) => JSON.stringify(item));
-      const materials = previewBg.materials.map(m => m.id === 'task' && minTask
-        ? { ...m, text: JSON.stringify({ 当前任务清单: minTask }) } : m);
       try {
         const plan = planRequest(history, [previewPrompt], previewImages,
-          { ...previewBg, system: previewSystem, materials }, previewWorking);
+          { ...previewBg, system: previewSystem, materials }, previewWorking, previewBg.budget);
         const build = createBuilder(modules.counter);
         const first = build(plan.input);
         plan.finish(plan.summarize(first) ? build(plan.input) : first);
@@ -733,7 +787,7 @@ export class Conversations {
         : tools.catalog.list();
       const ids = new Set(visible.map(t => t.id));
       const bg = chatBackground(tools.snapshot(), previewAnswer, ids, simOnline, sources,
-        (source) => this.extracts.read(source), factor, eligible, unfinished);
+        (source) => this.extracts.read(source), factor, eligible, unfinished, requestedModel);
       const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet) : tools.access.context();
       if (abilityInfo) bg.system += '\n' + abilityInfo;
       if (modules.planner && tools.task && core.has(runLoop) && ids.has(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;
@@ -800,8 +854,11 @@ export class Conversations {
     this.active.set(id, { execution, controller, flush });
     try {
       start(thread);
-      const room = (budget: StepBudget) => stepRoom(modules.counter, background(), current.map(m => m.content),
-        current.reduce((n, m) => n + (m.images?.length ?? 0), 0), budget);
+      const room = (budget: StepBudget) => {
+        const bg = background();
+        return stepRoom(modules.counter, bg, current.map(m => m.content),
+          current.reduce((n, m) => n + (m.images?.length ?? 0), 0), budget, history, bg.budget);
+      };
       const reply = await generateReply(core, history, current, {
         signal,
         onDelta: (text) => {
@@ -843,7 +900,10 @@ export class Conversations {
           if (trace.length > 64) trace.shift();
           if (event.kind === 'model' && event.mode !== 'normal') run.recovery = event.mode;
         },
-        thinking: !!answer.thinking, catalog: tools.catalog,
+        model: requestedModel,
+        thinking: !!answer.thinking,
+        ...(answer.thinkingEffort !== undefined && { reasoningEffort: answer.thinkingEffort }),
+        catalog: tools.catalog,
         onState: execution.state, onRequest: execution.request, checkpoint: execution.checkpoint, revision: execution.revision, revisionSignal: execution.revisionSignal,
         onThinking() {
           if (!signal.aborted && !answer.thinkingConfirmed) {

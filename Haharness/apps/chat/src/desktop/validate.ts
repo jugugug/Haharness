@@ -1,3 +1,4 @@
+import { isDeepSeekModelId, isReasoningEffort, type DeepSeekModelId, type ReasoningEffort } from '@haharness/model';
 import type { Material, Mention } from './protocol.js';
 
 export const maxQuestionLength = 100_000;
@@ -69,4 +70,16 @@ export function checkMaterialCapacity(all: readonly Material[]) {
   if (all.length > maxMaterialItems) throw new Error('本任务累计资料超过 16 个片段，请减少勾选范围。');
   if (all.filter((p) => p.imageUrl).length > maxMaterialImages) throw new Error('本任务累计图片超过 4 张，请减少图片数量。');
   if (all.reduce((n, p) => n + p.text.length, 0) > maxMaterialText) throw new Error('本任务累计资料超过 12,000 字，请减少勾选范围。');
+}
+
+export function validateModelField(value: unknown): DeepSeekModelId | undefined {
+  if (value === undefined) return undefined;
+  if (!isDeepSeekModelId(value)) throw new Error('不支持的模型选择，请重新选择可用模型。');
+  return value;
+}
+
+export function validateEffortField(value: unknown): ReasoningEffort | undefined {
+  if (value === undefined) return undefined;
+  if (!isReasoningEffort(value)) throw new Error('不支持的思考强度，请重新选择。');
+  return value;
 }

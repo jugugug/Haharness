@@ -1,6 +1,6 @@
 import { untilAbort } from './control.js';
 import { defineCapability, type Handler, type RunContext } from '@haharness/hacore';
-import { generateMessage, ModelError, type GeneratedText, type ModelMessage, type ToolDescription } from '@haharness/model';
+import { generateMessage, ModelError, type GeneratedText, type ModelMessage, type ReasoningEffort, type ToolDescription } from '@haharness/model';
 import type { ToolCatalog, ToolEvent, ToolResult } from '@haharness/ability';
 
 export { RunControl } from './control.js';
@@ -65,7 +65,9 @@ export interface LoopInput {
   messages: readonly ModelMessage[];
   catalog: ToolCatalog;
   signal: AbortSignal;
+  model?: string;
   thinking?: boolean;
+  reasoningEffort?: ReasoningEffort;
   onThinking?: () => void;
   maxCalls?: number;
   maxSteps?: number;
@@ -292,9 +294,13 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
     let reply;
     try {
       inference.throwIfAborted();
+      const thinkingEnabled = input.reasoningEffort !== undefined ? input.reasoningEffort !== 'off' : !!input.thinking;
       reply = await untilAbort(core.run(generateMessage, {
-        messages: [...base, ...working], tools, signal: inference, ...(input.thinking && { thinking: true }),
-        ...(input.thinking && input.onThinking && { onThinking: () => {
+        ...(input.model && { model: input.model }),
+        messages: [...base, ...working], tools, signal: inference,
+        ...(thinkingEnabled && { thinking: true }),
+        ...(input.reasoningEffort !== undefined && { reasoningEffort: input.reasoningEffort }),
+        ...(thinkingEnabled && input.onThinking && { onThinking: () => {
           if (!inference.aborted && !changed()) input.onThinking?.();
         } }), ...(onDelta ? { onDelta: (value: string) => {
           if (!inference.aborted && !changed()) onDelta(value);

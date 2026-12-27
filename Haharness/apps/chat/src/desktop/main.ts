@@ -8,7 +8,7 @@ import { DeepSeekAccountManager } from './account.js';
 import type { Action, Annotation, Mutation } from './protocol.js';
 import { publicUrl } from './protocol.js';
 import { Conversations } from './conversations.js';
-import { maxQuestionLength, requireText, requireUuid, validateMaterials, validateMentionsField } from './validate.js';
+import { maxQuestionLength, requireText, requireUuid, validateEffortField, validateMaterials, validateMentionsField, validateModelField } from './validate.js';
 
 app.setName('Haharness');
 if (process.platform === 'win32') app.setAppUserModelId('Haharness.Chat');
@@ -24,14 +24,18 @@ function parseAction(value: unknown): Action {
     case 'send': {
       const materials = validateMaterials('materials' in value ? value.materials : [], { strictImage: true, strictMessageId: true });
       const mentions = validateMentionsField('mentions' in value ? value.mentions : undefined);
+      const model = validateModelField('model' in value ? value.model : undefined);
+      const thinkingEffort = validateEffortField('thinkingEffort' in value ? value.thinkingEffort : undefined);
       return {
         type,
         ...(mentions && { mentions }),
+        ...(model && { model }),
+        ...(thinkingEffort !== undefined && { thinkingEffort }),
         ...('skipFiles' in value && value.skipFiles === true && { skipFiles: true }),
         question: text(question, maxQuestionLength),
         materials,
         web: 'web' in value && value.web === true,
-        thinking: 'thinking' in value && value.thinking === true,
+        thinking: thinkingEffort !== undefined ? thinkingEffort !== 'off' : ('thinking' in value && value.thinking === true),
       };
     }
     case 'edit': return { type, target: threadId(target), question: text(question, maxQuestionLength) };
@@ -75,7 +79,7 @@ function openWindow() {
   });
   try {
     chats = new Conversations(join(app.getPath('userData'), 'chats.sqlite'),
-      () => account.runtime());
+      () => account.runtime(), 'search', { checkModel: (id) => account.checkModel(id) });
   } catch {
     dialog.showErrorBox('无法打开本地会话', '无法读取或升级 chats.sqlite。请先备份数据库，再检查文件权限、可用空间和数据完整性。');
     window.destroy();
