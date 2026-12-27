@@ -10,10 +10,10 @@ export const research: ToolBundle = {
   tools: ['web.search', 'web.read', 'research.record', 'research.sources', 'research.list', 'research.verify'],
 };
 
-export const researchLimits = {
-  revision: { steps: 40, calls: 80, duration: 1_200_000 },
-  task: { steps: 100, calls: 200, duration: 2_700_000, recoveries: 5 },
-} as const;
+export const researchLimits = Object.freeze({
+  revision: Object.freeze({ steps: 40, calls: 80, duration: 1_200_000 }),
+  task: Object.freeze({ steps: 100, calls: 200, duration: 2_700_000, recoveries: 5 }),
+});
 
 export function researchWorkspace(active: () => boolean, report: (state: ResearchProgress) => void) {
   let progress: ResearchProgress | undefined;

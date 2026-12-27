@@ -1,3 +1,4 @@
+import { projectResults } from '@haharness/context';
 import type { ChatModules } from './sources.js';
 import { recallTools, type RecallEntry } from '@haharness/memory';
 import { validateToolNames, ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
@@ -374,93 +375,31 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     preview?: { research: boolean; excludeAttachments: boolean }) {
     const dryRun = !!preview;
     const active = activeTools && new Set(activeTools.map(t => t.id));
-    const stubOverhead = 192;
-    const minMessageBytes = (step: ModelMessage) =>
-      (step.role === 'tool' ? stubOverhead : Buffer.byteLength(JSON.stringify(step))) + 8;
-    let first = 0;
-    if (preview?.research ?? research?.active()) {
-      const cap = maxBytes !== undefined ? Math.min(20_000, maxBytes) : 20_000;
-      let bytes = 0;
-      for (let i = steps.length - 1; i >= 0; i--) {
-        bytes += Buffer.byteLength(JSON.stringify(steps[i]));
-        if (steps[i]!.role !== 'assistant') continue;
-        if (bytes > cap && first > i) break;
-        first = i;
-      }
-    }
-    if (maxBytes !== undefined) {
-      let minTotal = 0;
-      for (let i = first; i < steps.length; i++) minTotal += minMessageBytes(steps[i]!);
-      while (minTotal > maxBytes) {
-        const nextAssistant = steps.findIndex((s, idx) => idx > first && s.role === 'assistant');
-        if (nextAssistant < 0) break;
-        for (let i = first; i < nextAssistant; i++) minTotal -= minMessageBytes(steps[i]!);
-        first = nextAssistant;
-      }
-    }
-    const projected = steps.slice(first);
-    const fixedBytes = projected.reduce((n, s) => n + (s.role === 'tool' ? 8 : Buffer.byteLength(JSON.stringify(s)) + 8), 0);
-    let remaining = maxBytes !== undefined ? Math.min(14_000, Math.max(0, maxBytes - fixedBytes)) : 14_000;
-    let earlierTools = projected.filter((s) => s.role === 'tool').length;
-    let compressedCount = steps.slice(0, first).filter(s => s.role === 'tool').length;
     let stale = false;
-    const names = new Map<string, string>();
-    for (const step of steps) if ('toolCalls' in step) {
-      for (const call of step.toolCalls) names.set(call.id, call.name);
-    }
     let seenLatestTask = false;
-    for (let i = projected.length - 1; i >= 0; i--) {
-      let step = projected[i]!;
-      if (step.role !== 'tool') continue;
-      earlierTools--;
-      const reserve = earlierTools * stubOverhead;
-      const available = Math.max(0, remaining - reserve);
-      const name = names.get(step.callId)!;
-      const safe = agent.project(name, step.callId, step.content, active, dryRun);
-      if (safe !== step.content) projected[i] = step = { ...step, content: safe };
-      if (excludedAttachments.has(step.callId) || (preview?.excludeAttachments && (attachmentCalls.has(step.callId) || fileIds.has(name)))) {
-        const next = { ...step, content: JSON.stringify({ status: 'omitted', reason: '用户已取消本轮使用会话资料，旧资料结果已移除' }) };
-        projected[i] = next;
-        remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
-        compressedCount++;
-        continue;
-      }
-      if (superseded.has(step.callId) || (preview && (taskCalls.has(step.callId) || name === task?.tool.id))) {
-        const next = { ...step, content: JSON.stringify({status:'superseded', message:'要求已变化，旧清单回执已过期，请以最新清单状态为准'}) };
-        projected[i] = next;
-        remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
-        continue;
-      }
-      if (name === task?.tool.id) {
-        // 当前有效清单已通过上下文独立注入，折叠较早快照以节省预算。
-        if (seenLatestTask) {
-          const next = { ...step, content: JSON.stringify({ status: 'omitted', reason: '较早的清单快照已折叠，请以当前任务清单为准' }) };
-          projected[i] = next;
-          remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
-          compressedCount++;
-          continue;
+    const omitted = (reason: string) => ({
+      content: JSON.stringify({ status: 'omitted', reason }), fixed: true, compressed: true,
+    });
+    const { projected, compressedCount } = projectResults(steps, {
+      maxBytes,
+      ...((preview?.research ?? research?.active()) && { windowBytes: 20_000 }),
+      project(name, callId, content) {
+        if (excludedAttachments.has(callId) ||
+          (preview?.excludeAttachments && (attachmentCalls.has(callId) || fileIds.has(name)))) {
+          return omitted('用户已取消本轮使用会话资料，旧资料结果已移除');
         }
-        seenLatestTask = true;
-      }
-      const outdated = stale && hasMemoryResult.has(name);
-      if (memory.modified.size && memoryInvalidates(name)) stale = true;
-      const size = Buffer.byteLength(JSON.stringify(step));
-      const omittedContent = JSON.stringify({ status: 'omitted',
-        reason: outdated ? '记忆已变化，旧结果已移除' : '旧结果超出预算，必要时按页读取' });
-      if (!outdated && size > 6_000 && available > 4_000) {
-        const content = JSON.stringify({ status: 'partial', excerpt: step.content.slice(0, 900),
-          message: '仅保留开头，请按需缩小范围或分页读取。' });
-        const next = { ...step, content };
-        projected[i] = next;
-        remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
-        compressedCount++;
-      } else if (outdated || (size > available && Buffer.byteLength(omittedContent) < Buffer.byteLength(step.content))) {
-        compressedCount++;
-        const next = { ...step, content: omittedContent };
-        projected[i] = next;
-        remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
-      } else remaining = Math.max(0, remaining - size);
-    }
+        if (superseded.has(callId) || (preview && (taskCalls.has(callId) || name === task?.tool.id))) {
+          return { content: JSON.stringify({ status: 'superseded', message: '要求已变化，旧清单回执已过期，请以最新清单状态为准' }), fixed: true };
+        }
+        if (name === task?.tool.id) {
+          if (seenLatestTask) return omitted('较早的清单快照已折叠，请以当前任务清单为准');
+          seenLatestTask = true;
+        }
+        if (stale && hasMemoryResult.has(name)) return omitted('记忆已变化，旧结果已移除');
+        if (memory.modified.size && memoryInvalidates(name)) stale = true;
+        return { content: agent.project(name, callId, content, active, dryRun) };
+      },
+    });
     if (!dryRun) answer.compressed = compressedCount;
     return projected;
   }

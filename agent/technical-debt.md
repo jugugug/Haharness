@@ -30,12 +30,8 @@
 
 ## TD-004 运行中追加的容量预检、工具结果预估与最终请求的预算口径
 
-**维护风险 · Chat / Loop / Context · 暂缓，未排期**　截至 `dac3514`，已修复[收尾时省略工具原文（CHAT-004）](completed.md#chat-004-收尾时省略刚读取的原文)和[追加研究能力时预检漏算（CHAT-014）](completed.md#chat-014-新增研究能力时容量预检漏算)。本轮复验未发现新的预算失配，保留现有实现，不阻塞验收。
+**维护风险 · Chat / Loop / Context · 已部分消除，剩余暂缓**　[CORE-008](completed.md#core-008-上下文与执行预算) 已合并容量、输出预留、分组和步骤提示。桌面通过 [installContext](../Haharness/packages/context/src/index.ts) 复用同一估算器。[追加预检](../Haharness/apps/chat/src/desktop/conversations.ts)与[正式请求](../Haharness/apps/chat/src/chat.ts)共用 [Chat 预算](../Haharness/apps/chat/src/budget.ts)和 [Loop 剩余额度](../Haharness/packages/loop/src/index.ts)。
 
-**现状**　2026-12-27 接入按需发现时，[桌面会话](../Haharness/apps/chat/src/desktop/conversations.ts) 已将追加预检和实际步骤的剩余预算统一到 `stepRoom`。两处共用工具筛选、查找提示、固定材料和当前输入的计量规则。预检和[最终请求组装](../Haharness/apps/chat/src/chat.ts)仍各自声明容量、输出预留和必要内容。只改一处可能误拒可容纳的追加，或在接受追加、中断原推理后才发现超限。
+**剩余边界**　工具仍在执行时只有占位回执，预检也无法预知真实模型用量。旧宿主若绕过 `installContext` 只注册自定义构建器，或仅提供调用视图，同步预检仍使用默认字节计数。预检不得执行工具、变更授权或中断原任务。正式请求仍须检查是否溢出。
 
-**优化方向**　按需要共用预算参数、必要内容的组装和压缩规则。[Loop](../Haharness/packages/loop/src/index.ts) 中尚未完成的工具调用只能暂估，保留占位回执与真实回执的区别。预检不得为获取准确结果而执行工具、变更授权或中断原任务。
-
-**何时值得做**　接入不同上下文窗口的模型、调整预算接口或新增需要复用预检的入口时，若同一规则又要在多处同步修改，随该任务评估提取共用逻辑。若再次复现误拒、受理后溢出或关键工具结果被错误省略，按实际缺陷转入待办。仅有代码相似、现有行为正确时，暂不单独重构。
-
-**届时验证**　沿用[运行中修订回归](../Haharness/apps/chat/test/running-revisions.test.ts)，覆盖新增能力、活跃 Task、等待授权及工具执行中。动态探测容量临界值两侧，确认拒绝时原任务和授权票据仍有效，受理后下一请求实际发出。另复验收尾时已读取的关键原文仍可用。
+**重评条件**　有新增计数器或宿主时验证其是否走同一装配入口。若复现误拒、受理后溢出或关键结果被错误省略，按实际缺陷转待办。保留[运行中修订回归](../Haharness/apps/chat/test/running-revisions.test.ts)、[自定义计数器集成测试](../Haharness/apps/chat/test/discovery.test.ts)和[临界值测试](../Haharness/packages/context/test/projection.test.ts)。既有 [CHAT-004](completed.md#chat-004-收尾时省略刚读取的原文) 和 [CHAT-014](completed.md#chat-014-新增研究能力时容量预检漏算) 继续按原标准回归。

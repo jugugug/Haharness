@@ -52,13 +52,11 @@ export type Diagnostic = { revision?: number } & ((import('@haharness/loop').Tra
 import type { Mention, Choice, TaskSnapshot } from '@haharness/ability';
 export type { Mention, Choice, TaskSnapshot };
 export interface Progress {
-  research?: { records: number; matched: number; domains: number };
+  research?: import('@haharness/ability').ResearchProgress;
   excess?: { requested: number; remaining: number }[];
   trace?: Diagnostic[];
-  rounds?: (import('@haharness/loop').RevisionBudget & {
-    applied: number; startAction: number; firstStep: number; started: number;
-    recovery?: 'summary' | 'retry'; knownTokens: number; incomplete?: boolean;
-    ended?: number; recoveryInterrupted?: boolean;
+  rounds?: (import('@haharness/loop').RoundUsage & {
+    applied: number; startAction: number; firstStep: number; started: number; ended?: number;
   })[];
   failure?: string;
   recovery?: 'summary' | 'retry';

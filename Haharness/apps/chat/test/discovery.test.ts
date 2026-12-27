@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assemble, type Source } from '@haharness/hacore';
 import { abilityPoint } from '@haharness/ability';
+import { installContext } from '@haharness/context';
 import { boundedLoop, runLoop } from '@haharness/loop';
 import { generateMessage, lookupWeb, type MessageInput } from '@haharness/model';
 import { Conversations, chatSources } from '@haharness/chat/conversations';
@@ -108,4 +109,41 @@ test('记忆工具来源独立于历史工具，能力描述不授予陌生操�
   await db.ask('history', { type: 'send', question: '@记录', mentions: [{ id: 'demo.notes', offset: 0 }] }, noop, noop);
   assert.deepEqual(requests[0]!.tools.map(t => t.id),
     ['task.manage', 'history.search', 'history.list', 'history.read', 'agent.find']);
+});
+
+test('修订预检与实际请求共用装配的计数器，拒绝超限修订不打断旧推理', async t => {
+  const started = Promise.withResolvers<void>();
+  const requests: MessageInput[] = [];
+  const runtime = assemble([...chatSources, { id: 'metered', install(api) {
+    installContext(api, { estimated: true, count: ({ id, parts }) =>
+      id === 'current' && parts.join('').includes('拒绝标志') ? 40_000 : 1 });
+    api.register(runLoop, boundedLoop);
+    api.register(generateMessage, async input => {
+      requests.push(input);
+      if (requests.length === 1) {
+        started.resolve();
+        return new Promise<never>((_, reject) =>
+          input.signal!.addEventListener('abort', () => reject(input.signal!.reason), { once: true }));
+      }
+      return { model: 'mock', text: '完成' };
+    });
+  } }]);
+  const db = new Conversations(':memory:', () => runtime);
+  t.after(() => db.close());
+  let runId = '';
+  const job = db.ask('a', { type: 'send', question: '初始' }, thread => {
+    runId = thread.messages.at(-1)!.run!.id;
+  }, noop);
+  await started.promise;
+  assert.throws(() => db.control('a', runId, { type: 'supplement', text: '拒绝标志' }), /容量/);
+  assert.equal(requests[0]!.signal!.aborted, false);
+  // 这段文本超过默认字节估算的可用量，注入计数器应当允许。
+  const text = 'x'.repeat(30_000);
+  db.control('a', runId, { type: 'supplement', text });
+  const reply = (await job).thread.messages.at(-1)!;
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0]!.signal!.aborted, true);
+  assert.ok(requests[1]!.messages.some(m => m.content.includes(text)));
+  assert.equal(reply.status, 'complete');
+  assert.deepEqual(reply.revisions?.map(r => r.text), [text]);
 });

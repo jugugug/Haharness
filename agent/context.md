@@ -30,6 +30,8 @@
 
 **为什么要跨模块发现。** 负责人希望工程按 Model、Memory、Ability 等业务归属组织，Agent 按目的找到对象，无须了解包路径或预知工具名。Hacore 用 Capability 调用单个实现，用 Point 发现多个声明。对象不必都能执行，目录中存在也不产生权限。[决定 0019](../Haharness/docs/decisions/0019-discovery.md)
 
+**工具随谁维护。** 记忆工具过去依赖 Chat 的回答对象，另一个应用复用记忆时也要理解这些对象。现在 Memory 自带个人记忆、统一召回与工具，Ability 管理研究、申请和发现状态。宿主传入授权范围和回调，Context 与 Loop 提供共享的计量、压缩与运行控制。Chat 未注册四个可选的 Memory 程序契约。见[决定 0020](../Haharness/docs/decisions/0020-components.md)。
+
 ## 接手时容易误解的地方
 
 - 能力已经注册，不代表模型有权使用。工具可见也不代表本次操作已获授权。

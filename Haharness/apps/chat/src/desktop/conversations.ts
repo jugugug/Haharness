@@ -3,13 +3,14 @@ import { Extracts } from './summary.js';
 import { memoryIds, noRetention } from '@haharness/memory';
 import { Execution } from './execution.js';
 import { moduleResolver, type DiscoveryMode } from './sources.js';
-import { runLoop } from '@haharness/loop';
-import { research, mentionChoices, normalizeTasks, resolveMentions, type Discovery } from '@haharness/ability';
+import { runLoop, remainingBudget, recordUsage, revisionDefaults } from '@haharness/loop';
+import { researchLimits, research, mentionChoices, normalizeTasks, resolveMentions, type Discovery } from '@haharness/ability';
 import { chatTools, markCitations } from './tools.js';
-import { ContextOverflow, createBuilder, type Section } from '@haharness/context';
+import { calibrate, excerptText as excerptDraft, ContextOverflow, createBuilder } from '@haharness/context';
 import type { RunContext, Runtime } from '@haharness/hacore';
-import { ModelError, OutputLimitError, type ModelMessage, type TextMessage, type ToolDescription } from '@haharness/model';
-import { discoveryHint, generateReply } from '../chat.js';
+import { ModelError, OutputLimitError, type ModelMessage, type TextMessage } from '@haharness/model';
+import { generateReply } from '../chat.js';
+import { chatTaskLimits, requestBudget, stepHint, stepRoom } from '../budget.js';
 import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
 import { History, message } from './history.js';
 import {
@@ -36,15 +37,6 @@ const titleOf = (question: string) => question.trim().split(/\r?\n/).map((line) 
 
 function withRevisions(text: string, reply?: Message) {
   return text + revisionsOf(reply).map((r) => '\n\n用户补充要求：\n' + r.text).join('');
-}
-
-function excerptDraft(text: string, limit: number): string {
-  const clean = text.trim();
-  if (clean.length <= limit) return clean;
-  const head = Math.ceil(limit * 0.55);
-  const tail = Math.floor(limit * 0.45);
-  const skipped = clean.length - head - tail;
-  return `${clean.slice(0, head)}\n…（中间省略 ${skipped} 字）…\n${clean.slice(-tail)}`;
 }
 
 // 按预算挑选与当前修订最相关的用户可见旧稿，优先保留最新被中断的正文，不无限重放较早旧稿。
@@ -297,7 +289,7 @@ function prepare(previous: Thread | undefined, id: string, action: Action, allow
   const rollback = action.type === 'regenerate' && prior?.status === 'complete' ? prior : undefined;
   const last = earlier.at(-1)?.context;
   const factor = last?.actual && last.used && !earlier.at(-1)?.reused?.length && !earlier.at(-2)?.materials?.length
-    ? Math.min(1.5, Math.max(0.75, last.factor * (0.7 + 0.3 * last.actual / last.used))) : last?.factor ?? 1;
+    ? calibrate(last.factor, last.actual, last.used) : last?.factor ?? 1;
   const checkpoint = action.type === 'resume' ? prior : undefined;
   return {
     checkpoint, thread, user, answer, sources, eligible, unfinishedTurns, unfinished, shelf, refresh,
@@ -542,22 +534,6 @@ export class Conversations {
       timer ??= setTimeout(flush, 250);
     };
 
-    const sectionCost = (parts: readonly string[], extra = 0) =>
-      Math.ceil(parts.reduce((n, part) => n + Buffer.byteLength(part) + 8, 0) * factor) + extra;
-
-    // 修订试算与每次请求按同一算法保留必要材料和工具协议空间。
-    const stepRoom = (bg: ReturnType<typeof chatBackground>, parts: readonly string[], images: number) => {
-      const reserved = bg.materials
-        .filter(m => ['decision', 'task', 'research', 'resume'].includes(m.id))
-        .reduce((n, m) => n + sectionCost([m.text]), 0);
-      const identity = sectionCost([bg.system, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n']) + Math.ceil(360 * factor);
-      const left = 32768 - 4096 - identity - sectionCost(parts, images * 2048) - reserved - 240;
-      return (schemas: readonly ToolDescription[]) => {
-        const cost = (schemas.length ? sectionCost(schemas.map(t => JSON.stringify(t))) : 0) +
-          Math.ceil(Buffer.byteLength(discoveryHint(schemas)) * factor);
-        return Math.max(0, Math.floor((left - cost) / factor));
-      };
-    };
     let tools!: ReturnType<typeof chatTools>;
     let latestSteps: readonly ModelMessage[] = [];
     interface BgPreview {
@@ -602,11 +578,8 @@ export class Conversations {
 
       // 4. 核对任务累计总步数预算（若本次选中深度研究则按研究上限判断）
       const willHaveResearch = !!tools.research && (tools.research.active() || mentionIds.includes(research.id));
-      const maxTotalSteps = willHaveResearch ? 100 : 40;
-      const maxTotalCalls = willHaveResearch ? 200 : 60;
-      const maxRevSteps = willHaveResearch ? 40 : 8;
-      const maxRevCalls = willHaveResearch ? 80 : 12;
-      if (execution.progress.step >= maxTotalSteps) {
+      const limits = willHaveResearch ? researchLimits : { revision: revisionDefaults, task: chatTaskLimits };
+      if (execution.progress.step >= limits.task.steps) {
         throw new Error('任务总步数已用尽，无法继续追加，请等待完成或停止后继续任务。');
       }
 
@@ -657,21 +630,17 @@ export class Conversations {
         execution.progress.rounds?.at(-1)?.totalCalls ?? 0,
         latestSteps.filter((s) => s.role === 'tool').length,
       );
-      const stepsLeft = Math.min(maxRevSteps, maxTotalSteps - execution.progress.step);
-      const callsLeft = Math.min(maxRevCalls, maxTotalCalls - totalCallsSoFar);
+      const { steps: stepsLeft, calls: callsLeft } = remainingBudget(limits.revision, limits.task,
+        { steps: execution.progress.step, calls: totalCallsSoFar });
       const nextHasTools = stepsLeft > 1 && callsLeft > 0;
-      const previewRoom = stepRoom(previewBg, [previewPromptTier0], previewImagesTier0);
+      const previewRoom = stepRoom(modules.counter, previewBg, [previewPromptTier0], previewImagesTier0);
       const nextTools = nextHasTools
         ? tools.select(tools.previewTools(mentionIds, wantsWeb, effectiveSkip, newLocalFiles, extraPrivate),
           stepsLeft - 1, callsLeft, previewRoom)
         : [];
-      const previewSystem = previewBg.system + discoveryHint(nextTools) + (
-        !nextTools.length && latestSteps.length
-          ? '\n本轮已经到最后一步。当前没有任何工具，直接用文字给出已有结果和未完成事项，禁止输出调用格式。'
-          : nextTools.length && latestSteps.length
-            ? '\n含本步可使用工具的推理还剩 ' + (stepsLeft - 1) + ' 步，最多再调用 ' + callsLeft + ' 个工具。概览无需遍历全部记录，说明覆盖范围。'
-            : ''
-      );
+      const previewSystem = previewBg.system + stepHint(nextTools, latestSteps.length, {
+        remaining: stepsLeft - 1, calls: callsLeft, summary: false, stalled: false, excess: 0,
+      });
       const minTask = tools.previewMinimalTask();
       const previewStepBudget = previewRoom(nextTools);
       const projectedPreviewSteps = latestSteps.length
@@ -679,24 +648,11 @@ export class Conversations {
           { research: willHaveResearch, excludeAttachments: effectiveSkip === true })
         : [];
       const previewWorking = [...nextTools, ...projectedPreviewSteps].map((item) => JSON.stringify(item));
-      const requiredSections: Section[] = [
-        { id: 'identity', parts: [previewSystem, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n'], required: true },
-        { id: 'current', parts: [previewPrompt], required: true, extra: previewImages * 2048 },
-      ];
-      if (previewWorking.length) requiredSections.push({ id: 'tools', parts: previewWorking, required: true });
-      for (const m of previewBg.materials) {
-        if (m.id !== 'decision' && m.id !== 'task') continue;
-        const text = m.id === 'task' && minTask ? JSON.stringify({ 当前任务清单: minTask }) : m.text;
-        requiredSections.push({ id: m.id, parts: [text], group: m.group, priority: m.priority, required: true, dedupeKey: text });
-      }
+      const materials = previewBg.materials.map(m => m.id === 'task' && minTask
+        ? { ...m, text: JSON.stringify({ 当前任务清单: minTask }) } : m);
       try {
-        createBuilder()({
-          capacity: 32768,
-          reserve: 4096,
-          sections: requiredSections,
-          limits: { about: 6800, summary: 2400 },
-          factor,
-        });
+        createBuilder(modules.counter)(requestBudget({ system: previewSystem, materials, factor },
+          [previewPrompt], previewImages, previewWorking));
       } catch (err) {
         if (err instanceof ContextOverflow) {
           throw new Error('追加内容超出当前任务上下文容量，请缩短内容或减少资料后重试。');
@@ -840,7 +796,7 @@ export class Conversations {
     this.active.set(id, { execution, controller, flush });
     try {
       start(thread);
-      const room = () => stepRoom(background(), current.map(m => m.content),
+      const room = () => stepRoom(modules.counter, background(), current.map(m => m.content),
         current.reduce((n, m) => n + (m.images?.length ?? 0), 0));
       const reply = await generateReply(core, history, current, {
         signal,
@@ -878,20 +834,7 @@ export class Conversations {
           const round = run.rounds?.at(-1);
           if (event.kind === 'model' && event.requested)
             (run.excess ??= []).push({ requested: event.requested, remaining: round?.remainingCalls ?? 0 });
-          if (round) {
-            round.knownTokens += event.tokens ?? 0;
-            if (event.kind === 'tool') {
-              round.calls++;
-              round.totalCalls++;
-              round.remainingCalls = Math.max(0, round.remainingCalls - 1);
-            } else {
-              if (event.mode !== 'normal') {
-                round.recovery = event.mode;
-                if (event.code === 'REVISED') round.recoveryInterrupted = true;
-              }
-              if (event.tokens === undefined) round.incomplete = true;
-            }
-          }
+          if (round) recordUsage(round, event);
           trace.push({ ...event, revision: round?.revision ?? 0, ...(answer.context && { context: answer.context.used }), compressed: answer.compressed ?? 0 });
           if (trace.length > 64) trace.shift();
           if (event.kind === 'model' && event.mode !== 'normal') run.recovery = event.mode;

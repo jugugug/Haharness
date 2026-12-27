@@ -24,3 +24,9 @@ const report = await core.run(buildContext, {
 used 表示选中组的总计量。默认每段按 UTF-8 字节数加 8 估算，estimated 为 true。宿主可传入 `createBuilder({ estimated, count })` 提供适用的计数器，count 接收完整分组，应计入目标格式的额外开销。估算不能保证服务端接受请求，实际推理用量由模型返回。
 
 调用方可传入正数 `factor` 校准文本计数，默认 1。每组先将计数乘以系数并向上取整，再加上可选的非负整数 `extra`（例如图片的估算用量）。两项都参与容量和分组上限检查。应用持有历史、来源、估算策略和实际用量，Context 本身不访问聊天库或模型。
+
+## 预检与压缩
+
+使用 `assemble` 的宿主可以在同一个来源中调用 `installContext(api, counter)`。该函数注册 `buildContext`，并向目录提供与该实现配套的同步计数器。用 `createBuilder(contextCounter(runtime))(input)` 预检，再用 `runtime.core.run(buildContext, input)` 正式构建。计数器应是稳定、无副作用的函数。旧式单独注册不会发布计数器，目录缺项时预检使用默认字节估算。
+
+`sectionCost` 计算单组成本。`calibrate` 根据已知输入用量校准系数。`excerptText` 保留原文首尾。`projectResults` 接收配对的调用和回执，按整组移除早期记录，逆序对剩余回执应用宿主提供的失效策略，再按字节预算摘录或省略。`fixed` 可保留宿主给出的替换文本。最近一组和必要回执可能超出软预算，仍须对整个请求执行最终构建。见[边界测试](test/projection.test.ts)。

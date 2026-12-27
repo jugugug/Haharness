@@ -1,14 +1,18 @@
 // 仅隔离的虚构消息。旧请求用固定 SSE 驱动真实适配器，保留思考协议的配对关系。
 import assert from 'node:assert/strict';
-import { Conversations } from '@haharness/chat/conversations';
-import { createRuntime } from '../dist/runtime.js';
+import { assemble } from '@haharness/hacore';
+import { chatSources, Conversations } from '@haharness/chat/conversations';
+import { createRuntime, runtimeSource } from '../dist/runtime.js';
 
 if (process.argv[2] !== '--live') throw Error('请确认授权后使用 --live');
-const natural = process.argv[3] === '--natural';
+const natural = process.argv.includes('--natural');
+const assembled = process.argv.includes('--assembled');
 const transport = globalThis.fetch;
 let paid = 0, failed = 0;
 for (const thinking of [false,true]) for (const interrupt of natural ? [0] : [8,9]) {
-  const db = new Conversations(':memory:', () => createRuntime());
+  // 桌面入口共享同一次装配的目录和计数器，旧宿主仍可单独复验。
+  const runtime = assembled ? assemble([runtimeSource, ...chatSources]) : undefined;
+  const db = new Conversations(':memory:', () => runtime ?? createRuntime());
   let seed = true, revised = false, step = 0, run;
   const calls = [];
   function supplement() {
@@ -59,5 +63,5 @@ for (const thinking of [false,true]) for (const interrupt of natural ? [0] : [8,
   } catch(e) { failed++; console.log(String(e).slice(0,150)); }
   finally { globalThis.fetch = transport; db.close(); }
 }
-console.log({paid,failed});
+console.log({assembled,natural,paid,failed});
 if(failed) process.exitCode=1;

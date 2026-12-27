@@ -1,6 +1,9 @@
+import { untilAbort } from './control.js';
 import { defineCapability, type Handler, type RunContext } from '@haharness/hacore';
 import { generateMessage, ModelError, type GeneratedText, type ModelMessage, type ToolDescription } from '@haharness/model';
 import type { ToolCatalog, ToolEvent, ToolResult } from '@haharness/ability';
+
+export { RunControl } from './control.js';
 
 export type RunState = 'thinking' | 'calling_tool' | 'waiting_approval' | 'completed' | 'cancelled' | 'failed' | 'limited';
 export class LoopLimit extends ModelError {
@@ -22,6 +25,41 @@ export type TraceEvent =
       requested?: number; remaining: number; mode: 'normal' | 'retry' | 'summary' }
   | { kind: 'tool'; step: number; tokens?: number; tool: string; ms: number; code: string; results?: number; offset?: number; limit?: number; added: number };
 
+export const revisionDefaults = Object.freeze({ steps: 8, calls: 12, duration: 180_000 });
+type Limits = Pick<TaskLimits, 'steps' | 'calls'>;
+
+// 在请求之前计算，steps 包含即将进行的这一步。修订只重置局部消耗。
+export function remainingBudget(revision: Limits, task: Limits | undefined, total: Limits,
+  local: Limits = { steps: 0, calls: 0 }, recovered = false) {
+  return {
+    steps: Math.min(revision.steps + Number(recovered) - local.steps, (task?.steps ?? Infinity) - total.steps),
+    calls: Math.min(revision.calls - local.calls, (task?.calls ?? Infinity) - total.calls),
+  };
+}
+
+export interface RoundUsage extends RevisionBudget {
+  knownTokens: number;
+  incomplete?: boolean;
+  recovery?: 'summary' | 'retry';
+  recoveryInterrupted?: boolean;
+}
+
+export function recordUsage(round: RoundUsage, event: TraceEvent) {
+  round.knownTokens += event.tokens ?? 0;
+  if (event.kind === 'tool') {
+    round.calls++;
+    round.totalCalls++;
+    round.remainingCalls = Math.max(0, round.remainingCalls - 1);
+  } else {
+    if (event.mode !== 'normal') {
+      round.recovery = event.mode;
+      if (event.code === 'REVISED') round.recoveryInterrupted = true;
+    }
+    if (event.tokens === undefined) round.incomplete = true;
+  }
+}
+
+export interface StepBudget { excess: number; remaining: number; calls: number; stalled: boolean; summary: boolean }
 
 export interface LoopInput {
   messages: readonly ModelMessage[];
@@ -52,7 +90,7 @@ export interface LoopInput {
   /** 宿主只能从当前目录缩减本步工具。参数分别为剩余可用工具的步骤数与调用次数。 */
   selectTools?: (tools: readonly ToolDescription[], remaining: number, calls: number) => ReadonlySet<string>;
   /** 在发出下一次请求之前可重做上下文预算，或拒绝继续。 */
-  prepare?: (core: RunContext, tools: readonly ToolDescription[], steps: readonly ModelMessage[], budget: { excess: number; remaining: number; calls: number; stalled: boolean; summary: boolean }) =>
+  prepare?: (core: RunContext, tools: readonly ToolDescription[], steps: readonly ModelMessage[], budget: StepBudget) =>
     Promise<readonly ModelMessage[]>;
   /** 在预算计量前由宿主屏蔽过期数据，保留调用和结果配对。第二参数为本次请求实际提供的工具描述列表（收尾与总结恢复为空）。 */
   projectSteps?: (steps: readonly ModelMessage[], tools: readonly ToolDescription[]) => readonly ModelMessage[];
@@ -85,7 +123,7 @@ function resources(input: LoopInput) {
 }
 
 export const boundedLoop: Handler<LoopInput, GeneratedText> = async (input, core) => {
-  const { maxDuration = 180_000, onState } = input;
+  const { maxDuration = revisionDefaults.duration, onState } = input;
   const limits = input.taskLimits;
   if (limits && [limits.steps, limits.calls, limits.recoveries, limits.duration].some(n => !Number.isSafeInteger(n) || n < 0))
     throw new RangeError('无效任务上限');
@@ -152,20 +190,8 @@ export const boundedLoop: Handler<LoopInput, GeneratedText> = async (input, core
   }
 };
 
-// 即使底层实现未及时响应取消，也不能让迟到的响应推进已终止的循环。
-async function untilAbort<T>(job: Promise<T>, signal: AbortSignal) {
-  let abort!: () => void;
-  const cancelled = new Promise<never>((_, reject) => {
-    abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    if (signal.aborted) abort();
-  });
-  try { return await Promise.race([job, cancelled]); }
-  finally { signal.removeEventListener('abort', abort); }
-}
-
 async function run(input: LoopInput, core: RunContext, signal: AbortSignal, renew: () => void, waiting: (active: boolean) => void): Promise<GeneratedText> {
-  const { catalog, maxCalls = 12, maxSteps = 8, maxTokens, onDelta, onState } = input;
+  const { catalog, maxCalls = revisionDefaults.calls, maxSteps = revisionDefaults.steps, maxTokens, onDelta, onState } = input;
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 ||
       (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens < 1))) {
     throw new RangeError('无效运行预算');
@@ -214,9 +240,11 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
       for (const key of attempts.keys()) if (!protectedAttempts.has(key)) attempts.delete(key);
       input.onRevision?.(revision);
     }
-    const left = Math.min((policy?.revision.steps ?? maxSteps) + Number(recovered) - localStep, (limits?.steps ?? Infinity) - step);
+    const remaining = remainingBudget(policy?.revision ?? { steps: maxSteps, calls: maxCalls }, limits,
+      { steps: step, calls: seen.size }, { steps: localStep, calls: seen.size - callBase }, recovered);
+    const left = remaining.steps;
     if (left <= 0) throw new LoopLimit('本轮推理次数已达上限。');
-    const callLimit = Math.min(callBase + (policy?.revision.calls ?? maxCalls), limits?.calls ?? Infinity);
+    const callLimit = seen.size + remaining.calls;
     const changed = () => version !== input.revision?.();
     const mode = recovery ?? 'normal';
     if (mode !== 'normal') input.onRecovery?.(mode);

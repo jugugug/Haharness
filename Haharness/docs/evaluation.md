@@ -2,6 +2,32 @@
 
 [开发计划](roadmap.md) · [指令版本](../apps/chat/src/desktop/instructions.ts) · [场景与评分](../apps/chat/test/behavior.mjs) · [反例](../apps/chat/test/behavior.test.mjs)
 
+## Harness 组件归属验收
+
+2026-12-27 · [决定 0020](decisions/0020-components.md) · CORE-004 至 008 · `chat-4.8.0`。针对组件迁移，核查同一任务在原范围内仍能读写、确认、查找及修订。不能因迁移扩大可见性，或在拒绝追加后中断旧任务。
+
+### 离线与桌面
+
+- [Memory](../packages/memory/test/personal.test.ts) 独立运行个人记忆、引用、历史撤权、确认与遗忘回滚。[Ability](../packages/ability/test/session.test.ts) 独立验证申请、拒绝、研究状态隔离与发现结果失效。[来源与预算](../apps/chat/test/discovery.test.ts) 验证可选来源缺失、未知工具和自定义计数器。注入计数器故意拒绝短标记、放行 30,000 字符，检查前者未取消正在运行的请求，后者实际进入新请求。
+- [Context](../packages/context/test/projection.test.ts) 对照预检与正式构建临界值、校准、压缩和调用配对。[Loop](../packages/loop/test/control.test.ts) 验证暂停、取消、撤销确认、双层额度与用量。最后强制重编译 TypeScript，`npm run check` 通过 226/226 和本地示例，`npm run test:desktop` 通过。Electron 用临时用户目录与模拟网络，未写系统剪贴板，未复验原生中文输入法和 150% 系统缩放。
+- 另以 `cc6bc4c` 为基线做一次性对照。内存库放入同一条虚构基础记忆，日期固定为 2026-12-27 UTC。对默认与开启历史引用两种设置，各发送普通问题、显式研究、可复用文本附件及其追问，再对关闭个人记忆和缺少网页实现各发一个普通问题。10 组完整 `tools` 与 `messages` 序列化结果的 SHA-256 均一致，未执行真实网页查询。该对照覆盖这些输入的初始请求。
+
+### DeepSeek Flash 实测
+
+本轮单独授权最多 500 次。以下命令在工程目录构建后运行，均以 `node apps/chat/test/` 为命令前缀。合计 **176 次请求，62/62 个场景通过脚本断言**。包括中断的推理和通过 DeepSeek 发起的真实网页请求。用内存库、虚构记录和生成的测试资料，研究专项使用公开的 SQLite 文档。未读取日常会话。以后实测需另行确认费用。
+
+| 脚本与参数 | 通过 | 请求 | 观测 |
+| --- | ---: | ---: | --- |
+| [behavior.mjs](../apps/chat/test/behavior.mjs) `--live` | 22/22 | 43 | `memory-v2.6`。无未授权操作或意外写入尝试，网页为测试替身 |
+| [discovery-live.mjs](../apps/chat/test/discovery-live.mjs) `--live`，另跑 `--live --variants` | 11/11、6/6 | 24 + 16 | 直接提供和查找对照、隐藏来源、指南、拒批与新问法 |
+| [research-live.mjs](../apps/chat/test/research-live.mjs) `--live --explicit 35` | 3/3 | 16 | 拒绝后无网页操作，批准和直接提及各记录并核对一条摘要 |
+| [revision-live.mjs](../apps/chat/test/revision-live.mjs) `--live`，另跑 `--live --assembled` | 4/4、4/4 | 11 + 8 | 旧宿主与桌面装配分别在第 8 步和恢复步修订。此前由模拟流驱动，修订后真实读取历史原文 |
+| 同一脚本 `--live --assembled --natural` | 2/2 | 23 | 普通与思考模式从首次真实正文增量开始修订，均读到文末验收代号 |
+| [running-revisions-live.mjs](../apps/chat/test/running-revisions-live.mjs) `--live --cap=65` | 8/8 | 33 | 旧稿、图文、Task 转向、研究提及与粘贴、停止续写、写入防重，含 1 次真实网页请求 |
+| [context-live.mjs](../apps/chat/test/context-live.mjs) `--live` | 2/2 | 2 | 长记录压缩后仍能复述决定，编辑后只采用新决定 |
+
+`--assembled` 使用与桌面相同的 `assemble([runtimeSource, ...chatSources])`，覆盖共享计数器路径。自然修订的思考模式样本正确取回了“月桐 832”，但额外把同一句原文的 17 次重复说成了 18 次。脚本验证修订生效、原文阅读和目标答案，未校验所有附带陈述。研究核对也只说明摘录与返回摘要一致。
+
 ## 跨模块发现验收
 
 2026-12-27，`chat-4.8.0`。离线执行 `npm run check` 和 `npm run test:desktop`。覆盖[内核装配](../packages/hacore/test/directory.test.ts)、[来源迁移](../apps/chat/test/discovery.test.ts)、[排序与缓存](../packages/ability/test/agent.test.ts)和[任务执行](../apps/chat/test/agent.test.ts)。最后一组覆盖跨来源查询、同批猜名、授权、拒绝、撤权、附件、修订、容量不足、协议冲突和策略回退。真实 Electron 采用临时目录及模拟网络，没有写入系统剪贴板。

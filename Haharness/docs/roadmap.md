@@ -4,7 +4,7 @@
 
 ## Harness 组件归属 · 2026-12-27
 
-负责人确认 Memory 是完整的记忆组件。依次推进个人记忆、统一召回、Ability 的研究与授权、来源装配、上下文与执行预算（CORE-004 至 008）。以脱离 Chat 的组件验收和原有桌面行为回归为准。DeepSeek 专项和独立文档解析组件未纳入本轮。
+[CORE-004 至 008](../../agent/completed.md#core-008-上下文与执行预算) 已完成开发与验收，未发布。个人记忆和统一召回由 Memory 提供，Ability 管研究、授权与发现状态。Chat 按来源装配工具，预检和执行共享 Context、Loop 的计量与控制逻辑。见[组件边界与示例](decisions/0020-components.md)和[验证记录](evaluation.md#harness-组件归属验收)。DeepSeek 专项和独立文档解析组件未纳入本轮。
 
 ## 跨模块发现 · 2026-12-27
 

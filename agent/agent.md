@@ -39,10 +39,10 @@
 | `packages/<name>/` | 可复用的实现或跨包共享的契约，按实际需求建包 |
 | `packages/hacore/` | 与产品无关的能力契约、本地调用、声明和按类型查询 |
 | `packages/memory/` | 分区记录、个人记忆管理、召回、记忆工具与 SQLite 实现 |
-| `packages/context/` | 通用预算、分组选择与上下文报告，产品定义组织策略 |
+| `packages/context/` | 计量、分组选择、回执压缩与用量报告，产品定义组织策略 |
 | `packages/model/` | 文本、结构化消息、联网查询契约与 DeepSeek 请求实现 |
-| `packages/ability/` | 公开用途匹配、Ability 发现、行内提及、任务权限、工具定义与执行 |
-| `packages/loop/` | 独立于产品的多步工具调用与终止条件 |
+| `packages/ability/` | 用途匹配、提及、授权与发现、Task、研究工作区、工具协议与执行 |
+| `packages/loop/` | 多步工具调用、运行控制、修订与累计预算、用量统计 |
 | `apps/chat/src/` | CLI 和桌面共用的 Chat 逻辑、运行环境装配与 CLI 入口 |
 | `apps/chat/src/desktop/` | Electron 主进程、受限预加载桥、SQLite 会话记录 |
 | `apps/chat/ui/` | React + TypeScript 渲染进程，使用 esbuild 打包，负责窗口内的交互和外观 |
@@ -73,6 +73,7 @@
 ## 实现与验收
 
 - 使用 npm workspaces、TypeScript 严格模式和 ESM。目录和文件采用小写短横线命名，类型采用 PascalCase，函数和变量采用 camelCase。相对模块导入写编译后的 `.js` 扩展名。
+- 具体工具、业务规则和任务状态随提供方维护。宿主决定来源、开放范围和确认方式。见[组件归属](../Haharness/docs/decisions/0020-components.md)。
 - 应用负责选择和装配实现。组合能力通过本次运行的上下文调用依赖。外部输入的校验、权限和资源释放放在拥有这些边界的模块。
 - 新包在自身的 `package.json` 声明依赖，更新根锁文件及 TypeScript 项目引用。构建输出、缓存、密钥不得入库。保留用户已有修改。
 - 变更公开契约时同步更新包文档、类型用例和行为测试。修复缺陷时补充能复现问题的测试。并发测试使用明确的同步条件，避免靠延时猜测完成顺序。

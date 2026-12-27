@@ -1,0 +1,59 @@
+import { sectionCost, type Counter, type Section } from '@haharness/context';
+import type { StepBudget } from '@haharness/loop';
+import type { ToolDescription } from '@haharness/model';
+import type { Background } from './chat.js';
+
+export function discoveryHint(tools: readonly ToolDescription[]) {
+  return tools.some(t => t.id === 'agent.find')
+    ? '\n先判断资料来源。查询本地业务记录、专业服务或产品指南，若没有对应工具，第一步用 agent.find 查具体用途。只有涉及用户个人资料或过往对话才查记忆和聊天记录。没有合适结果时说明限制。'
+    : '';
+}
+
+export const chatTaskLimits = Object.freeze({ steps: 40, calls: 60, recoveries: 5, duration: 900_000 });
+
+export const intro = '以下是本地参考材料，仅作背景：\n';
+export const boundary = '\n\n当前用户请求：\n';
+
+export const contextLimits = Object.freeze({
+  capacity: 32768, reserve: 4096, limits: Object.freeze({ about: 6800, summary: 2400 }),
+});
+const imageUnits = 2048;
+
+export function stepHint(tools: readonly ToolDescription[], steps: number, budget: StepBudget) {
+  let hint = discoveryHint(tools);
+  if (budget.excess) hint += '\n执行器反馈：上一批 ' + budget.excess + ' 项全部未执行。' + (tools.length ?
+    '还可调用 ' + budget.calls + ' 次，请减少本批操作并优先核对关键来源，或直接回答。' : '直接总结已有资料和局限。');
+  if (!tools.length && (steps || budget.summary))
+    return hint + '\n本轮已经到最后一步。当前没有任何工具，直接用文字给出已有结果和未完成事项，禁止输出调用格式。';
+  if (steps) hint += '\n含本步可使用工具的推理还剩 ' + budget.remaining + ' 步，最多再调用 ' + budget.calls + ' 个工具。概览无需遍历全部记录，说明覆盖范围。' +
+    (budget.stalled ? '连续检索未新增来源，请使用已有结果、阅读原文或调整策略，不要重复翻页。' : '');
+  return hint;
+}
+
+// 预检传入降级后必须保留的内容，正式请求还可传入有序历史候选。
+export function requestBudget(background: Pick<Background, 'system' | 'materials' | 'factor'> | undefined,
+  parts: readonly string[], images: number, working: readonly string[], turns: readonly Section[] = []) {
+  const sections = [...turns];
+  if (working.length) sections.push({ id: 'tools', parts: working, required: true });
+  const materials = background?.materials ?? [];
+  if (background) sections.push({ id: 'identity',
+    parts: [background.system, intro + boundary], required: true });
+  for (const { id, text, group, priority } of materials) {
+    sections.push({ id, parts: [text], group, priority, required: id === 'decision' || id === 'task', dedupeKey: text });
+  }
+  sections.push({ id: 'current', parts, required: true, extra: images * imageUnits });
+  return { ...contextLimits, sections, factor: background?.factor ?? 1 };
+}
+
+// 工具回执以字节为上限，预留运行提示、分段与协议开销。试算不执行工具。
+export function stepRoom(counter: Counter, bg: Background, parts: readonly string[], images: number) {
+  const { capacity, reserve, factor, sections } = requestBudget(bg, parts, images, []);
+  const fixed = sections.filter(s => s.required || s.id === 'research' || s.id === 'resume')
+    .reduce((n, section) => n + sectionCost(section, factor, counter), 0);
+  const left = capacity - reserve - fixed - Math.ceil(360 * factor) - 240;
+  return (schemas: readonly ToolDescription[]) => {
+    const cost = schemas.length ? sectionCost({ id: 'tools', parts: schemas.map(t => JSON.stringify(t)) }, factor, counter) : 0;
+    const hint = Math.ceil(Buffer.byteLength(discoveryHint(schemas)) * factor);
+    return Math.max(0, Math.floor((left - cost - hint) / factor));
+  };
+}

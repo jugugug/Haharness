@@ -10,7 +10,7 @@
 
 ## 声明与调用
 
-[Hacore](../packages/hacore/README.md) 的 Capability 连接输入输出与单个实现。可选的 `assemble` 同时收集多来源 `Point<T>` 声明。来源负责定义，使用方持共享契约查询。目录和调用视图按宿主隔离。应用按任务装配，原始目录不进入模型请求。见 [0019](decisions/0019-discovery.md)。
+[Hacore](../packages/hacore/README.md) 的 Capability 连接输入输出与单个实现。可选的 `assemble` 同时收集多来源 `Point<T>` 声明。来源负责定义，使用方持共享契约查询。目录和调用视图按宿主隔离。应用按任务装配，原始目录不进入模型请求。见 [0019](decisions/0019-discovery.md) 和[组件归属与运行示例](decisions/0020-components.md)。
 
 从 [桌面入口](../apps/chat/src/desktop/main.ts) 追踪一次请求时，先看 [来源装配](../apps/chat/src/desktop/sources.ts) 选了哪些能力，再看 [Chat 任务策略](../apps/chat/src/desktop/tools.ts) 和 [Agent 可见范围](../packages/ability/src/session.ts)。提及、预检和实际操作绑定同一任务。旧的程序式调用入口仍可用。
 
@@ -22,9 +22,9 @@ Chat 在 [sources.ts](../apps/chat/src/desktop/sources.ts) 选择受信任来源
 
 应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、runLoop 和 buildContext。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
 
-1. [Chat 工具](../apps/chat/src/desktop/tools.ts) 复用历史过滤函数。memory.search 和 memory.read 可读取关于你和已保存记忆，memory.save、memory.update、memory.forget 执行单条变更。history.list、history.search 和 history.read 只访问其他会话可引用的问答。阅读引用只在本轮有效。
+1. [Chat](../apps/chat/src/desktop/tools.ts) 绑定本轮权限与数据来源。[Memory 工具](../packages/memory/src/memory-tools.ts) 管理个人记忆。memory.search 和 memory.read 可读取关于你和已保存记忆，memory.save、memory.update、memory.forget 执行单条变更。history.list、history.search 和 history.read 只访问其他会话可引用的问答。阅读引用只在本轮有效。
 2. [Ability](../packages/ability/README.md) 在每次执行前检查参数和权限。web.search 和 web.read 通过可替换查询函数使用 lookupWeb，单独按需请求 DeepSeek。本次发送选择联网或明确授予深度研究后才允许联网。
-3. [Loop](../packages/loop/README.md) 通过同一 Hacore 运行上下文调用模型和工具。每步由 Chat 重新构建上下文，将工具描述和完整调用、结果序列计入必要预算。只传回工具结果的公开数据。工具请求前的临时输出会清除，最终回答仍占单个位置。
+3. [Loop](../packages/loop/README.md) 经 Hacore 调用模型，将同一运行上下文交给工具目录执行获准操作。每步由 Chat 重新构建上下文，将工具描述和完整调用、结果序列计入必要预算。只传回工具结果的公开数据。工具请求前的临时输出会清除，最终回答仍占单个位置。
 4. 本地回答元数据保存执行摘要、相关记忆标识、历史引用和网页来源。原始工具参数和工具响应不会单独写入时间线。退出时取消，启动不会恢复执行。
 
 ### 连续追问与运行中修订
@@ -33,7 +33,7 @@ Chat 在 [sources.ts](../apps/chat/src/desktop/sources.ts) 选择受信任来源
 
 [附件](../apps/chat/src/desktop/attachments.ts)按原消息、可选修订标识（`revision`）和片段索引回查，合并计算首轮、修订与已复用材料的累计容量（最多 16 片段 / 4 图 / 12,000 字）。自动重发只延续上一轮直接附带的文件，后续由 attachment.list 与 attachment.read 按需选取。同一任务内的会话资料复用状态由共享 `effectiveSkipFiles(user, reply)` 按「用户最后一次明确选择」判定：运行中取消「可用会话资料」（`skipFiles: true`）会立即清空已复用集合、隐藏 `attachment.*` 工具并屏蔽旧工具回执，且在同一任务连续追加、继续生成、继续任务、重试、重新生成与重开 SQLite 后持续生效（直至用户显式重新勾选），同时不永久关闭原文件在独立新一轮中的复用许可。删除附件时同时为受影响修订旧稿标记 `beforeDetached` 并保留 `localOnly`，本地仍可查看，但重建请求、重新生成、重试与跨会话检索均不再带入。获准重用的片段进入当前用户消息，回答仅存来源位置。单轮限制、双向文件↔联网互斥和删除后的排除仍生效。详见 [0011](decisions/0011-continuity.md) 与 [0018](decisions/0018-running-messages.md)。
 
-运行中修订与首次发送共用 [validate.ts](../apps/chat/src/desktop/validate.ts) 校验，支持文字、文件片段、图片、引用与明确选中的行内 Ability 提及；文件片段在草稿装配与持久化链路中携带可选内部随机 UUID 分组标识 `Material.attachment`（严格模式限制为 UUID，绝不泄露本地路径且不发送给模型）。[Loop](../packages/loop/src/index.ts) 通过可选 `onSteps` 在每次发出工具调用后及子组完成后实时向宿主暴露含待完成调用占位回执的步骤快照，生效前宿主按候选修订后的系统提示、能力说明、实际工具目录、最小任务快照与经 `projectSteps` 投影的完整工作步骤（含等待授权与执行中调用）直接运行 `@haharness/context` 的 `createBuilder()` 做一致预检，全部通过才更新权限、中断当前修订推理、取消过期确认并记录用户已看到的旧稿 `before`（结构化 `Revision` 挂载于回答记录，兼容旧 `additions`），按 4 级预算降级与首尾摘录送入下一请求。重新生成停止、失败回滚或运行中关闭重开时，通过 `mergeRolledBackRevisions` 保留原完整回答与后续历史并将本次新增追加按真实 `submitted` 状态脱权持久化到 `rolledBackRevisions`（不污染后续模型请求，再次成功重新生成亦不丢弃未处理恢复卡），界面展示资料与图片预览并通过共享 `restoreRecoveredParts` 按内部 `attachment` 分组标识严格保序还原文字、独立同名文件、同文件多片段、图片与引用（对缺少 `attachment` 的旧版记录采取保守独立保序恢复，默认仅本轮且不恢复联网/Ability/复用授权）。停止中止整轮。工具调用与结果仍成对保留。界面的请求标识负责过滤迟到通知，运行标识用于主进程的干预校验。复制走独立的纯文本 IPC，页面无剪贴板读取权限。
+运行中修订与首次发送共用 [validate.ts](../apps/chat/src/desktop/validate.ts) 校验，支持文字、文件片段、图片、引用与明确选中的行内 Ability 提及；文件片段在草稿装配与持久化链路中携带可选内部随机 UUID 分组标识 `Material.attachment`（严格模式限制为 UUID，绝不泄露本地路径且不发送给模型）。[Loop](../packages/loop/src/index.ts) 通过可选 `onSteps` 在每次发出工具调用后及子组完成后实时向宿主暴露含待完成调用占位回执的步骤快照，生效前宿主按候选修订后的系统提示、能力说明、实际工具目录、最小任务快照与经 `projectSteps` 投影的完整工作步骤（含等待授权与执行中调用）通过[共享预算](../apps/chat/src/budget.ts)和 `createBuilder(modules.counter)` 预检，全部通过才更新权限、中断当前修订推理、取消过期确认并记录用户已看到的旧稿 `before`（结构化 `Revision` 挂载于回答记录，兼容旧 `additions`），按 4 级预算降级与首尾摘录送入下一请求。重新生成停止、失败回滚或运行中关闭重开时，通过 `mergeRolledBackRevisions` 保留原完整回答与后续历史并将本次新增追加按真实 `submitted` 状态脱权持久化到 `rolledBackRevisions`（不污染后续模型请求，再次成功重新生成亦不丢弃未处理恢复卡），界面展示资料与图片预览并通过共享 `restoreRecoveredParts` 按内部 `attachment` 分组标识严格保序还原文字、独立同名文件、同文件多片段、图片与引用（对缺少 `attachment` 的旧版记录采取保守独立保序恢复，默认仅本轮且不恢复联网/Ability/复用授权）。停止中止整轮。工具调用与结果仍成对保留。界面的请求标识负责过滤迟到通知，运行标识用于主进程的干预校验。复制走独立的纯文本 IPC，页面无剪贴板读取权限。
 
 ## 纯文本路径
 
@@ -52,17 +52,19 @@ apps/chat 的运行环境读取本地配置
 
 ### 信息与上下文
 
-[Memory](../packages/memory/README.md) 提供固定命名空间内的记录读写和查询。[桌面历史](../apps/chat/src/desktop/history.ts) 持有 SQLite 连接并同步调用 Memory 接口，使用 chat 空间和会话 ID 范围。宿主也可以在 Hacore 注册相同的读写能力。Memory 不解析消息角色或选择要发给模型的材料。
+[Memory](../packages/memory/README.md) 提供固定命名空间内的记录读写和查询。[桌面历史](../apps/chat/src/desktop/history.ts) 持有 SQLite 连接并同步调用 Memory 接口，使用 chat 空间和会话 ID 范围。Chat 未注册四个可选的 Memory 程序契约。Memory 从宿主给出的可见范围中检索、复核并生成候选。Chat 决定哪些消息可用。
 
 [Context](../packages/context/README.md) 提供通用分组选择和用量报告。Chat 将已完成的问答按轮分组，当前请求必须完整保留。续写将原问题、已生成文本和续写指令一起设为必要内容。应用暂用 32768 的估算预算，预留 4096 给输出。这是应用侧选择策略，服务端实际用量由模型报告。Hacore 的 RunContext 只负责能力调用。
+
+桌面通过 [installContext](../packages/context/src/index.ts) 同时提供同步计数器和 `context.build`。追加预检和正式构建共用 [Chat 预算](../apps/chat/src/budget.ts)，执行中的回执仍是估算。[Context](../packages/context/src/projection.ts) 处理配对回执与压缩，Chat 负责哪些内容已失效。[Loop](../packages/loop/src/control.ts) 处理暂停、修订信号和确认等待，Chat 保留用户输入、票据及界面状态。见 [TD-004](../../agent/technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。
 
 ### 桌面记忆与身份
 
 宿主绑定两个固定的 Memory 空间。chat 保存原始消息，personal 保存当前本机用户的偏好、可编辑的自由文本与长期记忆。用户无需建立档案。Memory 管理记录、个人记忆、检索和工具，Context 负责选择与预算。两者均不导入产品或模型。
 
 - [Notebook](../packages/memory/src/notebook.ts) 负责设置与记忆修改，分别保存事实类型、使用方式、来源与时间。旧版按原来的可见性补齐默认值，详见[记忆分层决定](decisions/0007-memory-usage.md)。修订号防止慢请求覆盖用户刚改过的记录。删除时只保留需排除的消息 ID，原始会话独立管理。
-- [记忆工具](../packages/memory/src/memory-tools.ts) 由主模型在 Loop 中按需调用，没有预先分类或独立学习请求。新增时模型选择事实类型。写入需能追溯到本轮用户原话。更正保留用户指定的用途。宿主校验开关、敏感内容、修订号和本轮引用。仅发送或编辑可写。关闭自动了解且无明确写入指令时隐藏新增和更新工具，授权检查在执行时再次生效，单条遗忘必须有用户原话中的唯一目标，并在桌面接受本次删除。批量清空只在设置中确认。每次成功操作都会刷新本轮修订号，外部修改导致旧运行中止。已提交操作不随生成失败回滚。
-- [对话背景](../apps/chat/src/desktop/recall.ts) 按使用方式挑选基础资料，由 Context 在独立分组预算内选择，首选称呼优先。开启个人记忆时可提示仍有按需资料，正文需查阅后才提供。每步通过[运行时指令](../apps/chat/src/desktop/instructions.ts)组织产品与模型身份、本地时间、读写与联网边界、当前目标和长期指令。UI 与请求复用长期指令格式。行为回归见[评估说明](evaluation.md)。不会预先检索其他会话。历史工具只在开关开启后读取允许引用的问答，支持日期和分页，按实际结果记录来源。Loop 再次调用模型前会移除过期查询内容，保留配对 ID。记忆操作与联网权限独立，联网只限当次发送。
+- [记忆工具](../packages/memory/src/memory-tools.ts) 由主模型在 Loop 中按需调用，没有预先分类或独立学习请求。新增时模型选择事实类型。写入需能追溯到本轮用户原话。更正保留用户指定的用途。Memory 复核开关、敏感内容、修订号和本轮引用，宿主限定写入场景。仅发送或编辑可写。关闭自动了解且无明确写入指令时隐藏新增和更新工具，授权检查在执行时再次生效，单条遗忘必须有用户原话中的唯一目标，并在桌面接受本次删除。批量清空只在设置中确认。每次成功操作都会刷新本轮修订号，外部修改导致旧运行中止。已提交操作不随生成失败回滚。
+- [对话背景](../apps/chat/src/desktop/recall.ts) 使用 Memory 按用途给出的基础候选，由 Context 在独立分组预算内选择，首选称呼优先。开启个人记忆时可提示仍有按需资料，正文需查阅后才提供。每步通过[运行时指令](../apps/chat/src/desktop/instructions.ts)组织产品与模型身份、本地时间、读写与联网边界、当前目标和长期指令。UI 与请求复用长期指令格式。行为回归见[评估说明](evaluation.md)。不会预先检索其他会话。历史工具只在开关开启后读取允许引用的问答，支持日期和分页，按实际结果记录来源。Loop 再次调用模型前会移除过期查询内容，保留配对 ID。记忆操作与联网权限独立，联网只限当次发送。
 - 命令行提供产品身份和当前模型信息，不读取桌面记忆或数据库。
 
 ### 第二阶段的桌面状态

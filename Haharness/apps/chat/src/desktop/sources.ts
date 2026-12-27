@@ -1,3 +1,4 @@
+import { contextCounter } from '@haharness/context';
 import { assemble, definePoint, type Directory, type RunContext, type Runtime, type Source } from '@haharness/hacore';
 import { abilityDirectory, abilityPoint, createTaskManager, guidePoint, localOperationPoint, taskAbility, taskInstructions,
   toolset, webOperations, webTools, type TaskManager, type Tool, type Toolset } from '@haharness/ability';
@@ -95,7 +96,7 @@ export function chatModules(directory: Directory, core: RunContext, discovery: D
   });
   const enabled = groups.filter(group => hasWeb || !group.value.needsWeb);
   return {
-    abilities, hasWeb, planner: planner[0]?.value, workspace: hasWeb ? study[0]?.value : undefined,
+    counter: contextCounter(directory), abilities, hasWeb, planner: planner[0]?.value, workspace: hasWeb ? study[0]?.value : undefined,
     discovery, guides: directory.all(guidePoint), local: directory.all(localOperationPoint),
     bind(input: Bindings) {
       const policies = new Map<string, Group['visible']>();

@@ -1,4 +1,4 @@
-import { defineCapability } from '@haharness/hacore';
+import { defineCapability, definePoint, type Directory, type Install } from '@haharness/hacore';
 
 export interface Section {
   readonly id: string;
@@ -37,10 +37,34 @@ export interface Counter {
 
 // 按 UTF-8 字节数加分段开销保守估算。宿主可提供目标模型的计数器。
 const encoder = new TextEncoder();
-const fallback: Counter = {
+const fallback = Object.freeze<Counter>({
   estimated: true,
   count: ({ parts }) => parts.reduce((n, part) => n + encoder.encode(part).length + 8, 0),
-};
+});
+
+// 同一次装配共享计数器。同步预检不能通过异步 run 发起实际请求。
+const counters = definePoint<Counter>('context.counter');
+export function installContext({ register, offer }: Pick<Install, 'register'> & Partial<Pick<Install, 'offer'>>,
+  counter: Counter) {
+  const fixed = Object.freeze({ estimated: counter.estimated, count: counter.count.bind(counter) });
+  register(buildContext, createBuilder(fixed));
+  offer?.(counters, buildContext.id, fixed);
+}
+
+export function contextCounter(directory: Directory): Counter {
+  return directory.all(counters)[0]?.value ?? fallback;
+}
+
+export function sectionCost(section: Section, factor = 1, counter: Counter = fallback) {
+  if (!Number.isFinite(factor) || factor <= 0) throw new RangeError('无效的校准系数');
+  const extra = section.extra ?? 0;
+  if (!Number.isSafeInteger(extra) || extra < 0) throw new RangeError('无效的额外用量');
+  const base = counter.count(section);
+  if (!Number.isSafeInteger(base) || base < 0) throw new RangeError('无效的分组用量');
+  const cost = Math.ceil(base * factor) + extra;
+  if (!Number.isSafeInteger(cost) || cost < 0) throw new RangeError('无效的分组用量');
+  return cost;
+}
 
 export function createBuilder(counter: Counter = fallback) {
   return ({ capacity, reserve, sections, limits = {}, factor = 1 }: ContextInput): ContextReport => {
@@ -62,12 +86,7 @@ export function createBuilder(counter: Counter = fallback) {
       if (!id.trim() || seen.has(id) || !Number.isFinite(priority) || !parts.length ||
           parts.some((s) => typeof s !== 'string')) throw new TypeError('无效或重复的上下文分组');
       seen.add(id);
-      const extra = section.extra ?? 0;
-      if (!Number.isSafeInteger(extra) || extra < 0) throw new RangeError('无效的额外用量');
-      const base = counter.count(section);
-      if (!Number.isSafeInteger(base) || base < 0) throw new RangeError('无效的分组用量');
-      const cost = Math.ceil(base * factor) + extra;
-      if (!Number.isSafeInteger(cost) || cost < 0) throw new RangeError('无效的分组用量');
+      const cost = sectionCost(section, factor, counter);
       return { id, index, priority, cost, group: section.group, key: section.dedupeKey, required: Boolean(section.required) };
     });
     ranked.sort((a, b) => Number(b.required) - Number(a.required) ||
@@ -91,3 +110,4 @@ export function createBuilder(counter: Counter = fallback) {
       ...(totals.size && { groups: Object.fromEntries(totals) }) };
   };
 }
+export * from './projection.js';

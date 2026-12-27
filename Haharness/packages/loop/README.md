@@ -40,3 +40,9 @@ onTrace 回传模型步骤和工具事件。只包含工具标识、耗时、用
 ### 执行中变更上限
 
 在 taskLimits 基础上，宿主可提供 resources 回调返回 task 与 revision 上限。变更保留次数和时间，等待用户批准期间冻结双时钟。普通暂停仍计时。开启 recover 和 replanExcess 时，超额批次不执行，prepare 收到 excess 和剩余次数，可提示模型重排。连续超额关闭工具，保留最后回答机会。TraceEvent 用 BATCH_OVER_BUDGET 和 requested 表示被拒批次。
+
+## 宿主复用运行控制
+
+每次运行创建一个 `RunControl`。将 `checkpoint` 与 `revisionSignal` 交给 Loop。宿主验证运行标识、票据和输入，接受修订后先更新版本与内容，再调用 `revise()`。它会撤下旧确认、中断上次推理，保持暂停状态。`pause()`、`resume()` 与检查点配合，任务取消信号可中止等待。运行结束调用 `finish()` 释放等待。
+
+`waitForDecision` 同时返回是否接受、是否由用户明确决定。只有宿主核验票据后才能用 `decide` 提交用户选择。取消、结束和修订不计为明确拒绝。`remainingBudget` 计算局部与累计上限共同允许的额度，`recordUsage` 将每个事件记到当前轮次一次。见[控制与记账测试](test/control.test.ts)。

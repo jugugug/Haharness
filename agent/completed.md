@@ -4,25 +4,29 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-008 上下文与执行预算
+
+**已完成 · 2026-12-27 · 未发布**　[Chat 预算](../Haharness/apps/chat/src/budget.ts) 复用 [Context](../Haharness/packages/context/test/projection.test.ts) 的计数器与回执压缩、[Loop](../Haharness/packages/loop/test/control.test.ts) 的控制与剩余额度。离线 226/226、本地示例、Electron 回归通过。五阶段[合并实测](../Haharness/docs/evaluation.md#harness-组件归属验收)共 176 次 DeepSeek 请求，62 个场景断言通过，另记录一处模型附带计数偏差。工具未完成时仍依赖估算，见 [TD-004](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。
+
 ## CORE-007 来源声明与装配
 
-**已完成 · 2026-12-27 · 未发布**　[Chat 装配](../Haharness/apps/chat/src/desktop/sources.ts)以绑定工具和宿主策略决定可见性。Task 与研究可缺省，未声明开放策略的工具不会自动出现。[来源回归](../Haharness/apps/chat/test/discovery.test.ts)、219 项离线测试、示例及 Electron 通过。
+**已完成 · 2026-12-27 · 未发布**　`d8b3233`　[Chat 装配](../Haharness/apps/chat/src/desktop/sources.ts)以绑定工具和宿主策略决定可见性。Task 与研究可缺省，未声明开放策略的工具不会自动出现。[来源回归](../Haharness/apps/chat/test/discovery.test.ts)、219 项离线测试、示例及 Electron 通过。
 
 ## CORE-006 研究与能力申请
 
-**已完成 · 2026-12-27 · 未发布**　[Ability](../Haharness/packages/ability/README.md) 提供研究工作区、申请与发现状态。Chat 注入确认、可见范围和进度回调。新增[独立用例](../Haharness/packages/ability/test/session.test.ts)，217 项离线测试及示例通过。
+**已完成 · 2026-12-27 · 未发布**　`f83df98`　[Ability](../Haharness/packages/ability/README.md) 提供研究工作区、申请与发现状态。Chat 注入确认、可见范围和进度回调。新增[独立用例](../Haharness/packages/ability/test/session.test.ts)，217 项离线测试及示例通过。
 
 ## CORE-005 统一召回与来源
 
-**已完成 · 2026-12-27 · 未发布**　[统一召回](../Haharness/packages/memory/src/recall-tools.ts)接收 Chat 筛选的可见前缀、未完成稿和历史。概览遵守历史开关。新增[撤权、引用和遗忘原子性回归](../Haharness/packages/memory/test/personal.test.ts)，214 项离线测试及示例通过。
+**已完成 · 2026-12-27 · 未发布**　`03c83a8`　[统一召回](../Haharness/packages/memory/src/recall-tools.ts)接收 Chat 筛选的可见前缀、未完成稿和历史。概览遵守历史开关。新增[撤权、引用和遗忘原子性回归](../Haharness/packages/memory/test/personal.test.ts)，214 项离线测试及示例通过。
 
 ## CORE-004 个人记忆归位
 
-**已完成 · 2026-12-27 · 未发布**　[个人记忆](../Haharness/packages/memory/README.md)接管 Notebook、五个工具、基础候选与使用说明。宿主提供关联标识和确认回调。新增[无 Chat 测试](../Haharness/packages/memory/test/personal.test.ts)，离线 212 项及示例通过。
+**已完成 · 2026-12-27 · 未发布**　`e8e6c36`　[个人记忆](../Haharness/packages/memory/README.md)接管 Notebook、五个工具、基础候选与使用说明。宿主提供关联标识和确认回调。新增[无 Chat 测试](../Haharness/packages/memory/test/personal.test.ts)，离线 212 项及示例通过。
 
 ## CORE-003 Agent 按用途查找
 
-**已完成 · 2026-12-27 · 未发布**　原先模型需要提前收到所有可调用工具。现在 [Ability](../Haharness/packages/ability/src/agent.ts) 支持按用途找工具、公开说明和可申请项。[Chat](../Haharness/packages/ability/src/session.ts) 先筛权限、保留常用操作，下一步按预算提供新定义。用户拒绝、修订或撤权后重新过滤。默认用本地词法匹配，新增只读操作以虚构来源验证，查找可能增加一次或多次模型请求。
+**已完成 · 2026-12-27 · 未发布**　原先模型需要提前收到所有可调用工具。现在 [Ability](../Haharness/packages/ability/src/agent.ts) 支持按用途找工具、公开说明和可申请项。[任务发现](../Haharness/packages/ability/src/session.ts) 按 Chat 的开放范围先筛权限、保留常用操作，下一步按预算提供新定义。用户拒绝、修订或撤权后重新过滤。默认用本地词法匹配，新增只读操作以虚构来源验证，查找可能增加一次或多次模型请求。
 
 [专项用例](../Haharness/apps/chat/test/agent.test.ts) 和 `npm run check` 211/211、本地示例及 Electron 模拟网络回归通过。真实 Flash 最终对照 11/11，新问法 6/6。调试与验收累计 114 次模型请求，未使用真实网页或日常资料。见[验证记录](../Haharness/docs/evaluation.md#跨模块发现验收)与[回退方式](../Haharness/docs/decisions/0019-discovery.md#代价与回退)。
 

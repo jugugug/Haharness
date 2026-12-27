@@ -1,13 +1,10 @@
 import { runLoop, type LoopInput } from '@haharness/loop';
 import { buildContext, createBuilder, ContextOverflow, type ContextReport, type Section } from '@haharness/context';
 import type { RunContext } from '@haharness/hacore';
-import { generateText, ModelError, type GenerateTextInput, type TextMessage, type ToolDescription } from '@haharness/model';
+import { generateText, ModelError, type GenerateTextInput, type TextMessage } from '@haharness/model';
 
-export function discoveryHint(tools: readonly ToolDescription[]) {
-  return tools.some(t => t.id === 'agent.find')
-    ? '\n先判断资料来源。查询本地业务记录、专业服务或产品指南，若没有对应工具，第一步用 agent.find 查具体用途。只有涉及用户个人资料或过往对话才查记忆和聊天记录。没有合适结果时说明限制。'
-    : '';
-}
+import { chatTaskLimits, intro, boundary, requestBudget, stepHint } from './budget.js';
+export { discoveryHint } from './budget.js';
 
 type Options = Omit<GenerateTextInput, 'messages'>;
 
@@ -29,19 +26,11 @@ export async function generateReply(core: RunContext, history: readonly TextMess
   if (agent && core.has(runLoop)) {
     return core.run(runLoop, {
       replanExcess: true,
-      taskLimits: { steps: 40, calls: 60, recoveries: 5, duration: 900_000 },
+      taskLimits: chatTaskLimits,
       ...agent, ...options, signal: options.signal ?? new AbortController().signal, messages: [],
       prepare: (context, tools, steps, budget) => {
         const original = read();
-        const source = original && { ...original, system: original.system + discoveryHint(tools) };
-        const bg = source && budget.excess ? { ...source, system: source.system +
-          '\n执行器反馈：上一批 ' + budget.excess + ' 项全部未执行。' + (tools.length ?
-            '还可调用 ' + budget.calls + ' 次，请减少本批操作并优先核对关键来源，或直接回答。' : '直接总结已有资料和局限。') } : source;
-        const last = !tools.length && (steps.length || budget.summary) && bg ? { ...bg,
-          system: bg.system + '\n本轮已经到最后一步。当前没有任何工具，直接用文字给出已有结果和未完成事项，禁止输出调用格式。' } :
-          bg && steps.length ? { ...bg, system: bg.system +
-            '\n含本步可使用工具的推理还剩 ' + budget.remaining + ' 步，最多再调用 ' + budget.calls + ' 个工具。概览无需遍历全部记录，说明覆盖范围。' +
-            (budget.stalled ? '连续检索未新增来源，请使用已有结果、阅读原文或调整策略，不要重复翻页。' : '') } : bg;
+        const last = original && { ...original, system: original.system + stepHint(tools, steps.length, budget) };
         return prepare(context, history, current, last, [...tools, ...steps].map((item) => JSON.stringify(item)));
       },
     });
@@ -58,24 +47,14 @@ async function prepare(core: RunContext, history: readonly TextMessage[], curren
     if (message.role === 'assistant' && last?.length === 1 && last[0]?.role === 'user') last.push(message);
     else groups.push([message]);
   }
-  const sections: Section[] = groups.map((group, index) => ({
+  const turns: Section[] = groups.map((group, index) => ({
     id: 'turn:' + index, parts: group.map((m) => m.content), priority: index >= groups.length - 2 ? 90 : 80,
     required: group.some((m) => m.role === 'system'),
   }));
-  if (working.length) sections.push({ id: 'tools', parts: working, required: true });
   const materials = background?.materials ?? [];
-  const intro = '以下是本地参考材料，仅作背景：\n';
-  const boundary = '\n\n当前用户请求：\n';
-  if (background) sections.push({ id: 'identity',
-    parts: [background.system, intro + boundary], required: true });
-  for (const { id, text, group, priority } of materials) {
-    sections.push({ id, parts: [text], group, priority, required: id === 'decision' || id === 'task', dedupeKey: text });
-  }
-  sections.push({ id: 'current', parts: current.map((m) => m.content), required: true,
-    extra: current.reduce((n, m) => n + (m.images?.length ?? 0) * 2048, 0) });
-  const factor = background?.factor ?? 1;
-  const input = { capacity: 32768, reserve: 4096, sections,
-    limits: { about: 6800, summary: 2400 }, factor };
+  const input = requestBudget(background, current.map(m => m.content),
+    current.reduce((n, m) => n + (m.images?.length ?? 0), 0), working, turns);
+  const { sections } = input;
   const build = () => core.has(buildContext) ? core.run(buildContext, input) : createBuilder()(input);
   try {
     let result = await build();

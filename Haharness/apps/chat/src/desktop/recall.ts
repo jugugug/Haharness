@@ -1,3 +1,4 @@
+import { contextLimits } from '../budget.js';
 import { compactTask, normalizeTasks } from '@haharness/ability';
 import { deepSeekModel } from '@haharness/model';
 import { instructions } from './instructions.js';
@@ -75,7 +76,7 @@ export function chatBackground(state: NotebookState, answer: Message, canSave: b
   }, report(result, excerpts) {
     const omitted = result.omitted.filter((id) => id.startsWith('turn:')).map((id) => sources[Number(id.slice(5))]!.id);
     answer.context = { ...(decision && result.included.includes('decision') && { decision: decision.id }),
-      ...(result.included.includes('plan') && { plan: true }), used: result.used, available: result.available, reserve: 4096, factor, omitted,
+      ...(result.included.includes('plan') && { plan: true }), used: result.used, available: result.available, reserve: contextLimits.reserve, factor, omitted,
       excerpts: [...excerpts].map(([i, text]) => ({ source: sources[i]!.id, text })) };
     answer.omitted = result.omitted.filter((s) => s.startsWith('turn:')).length;
     answer.references ??= [];
