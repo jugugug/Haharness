@@ -78,7 +78,7 @@ function App() {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const [settings, open] = useState<'记忆' | '个性化' | '通用'>();
+  const [settings, open] = useState<'记忆' | '个性化' | '模型' | '通用'>();
   const draft = drafts[id] ?? emptyDraft;
   const activeRef = useRef(id);
   activeRef.current = id;

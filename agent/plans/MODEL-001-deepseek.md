@@ -12,7 +12,7 @@
 
 | 从哪里看 | 已有行为与本次影响 |
 | --- | --- |
-| [模型实现](../../Haharness/packages/model/src/deepseek.ts)和[契约](../../Haharness/packages/model/src/message.ts) | 共用固定 `deepseek-flash`，思考为布尔值。已有流式、工具调用、图片和独立发起的联网请求。当前联网内部使用 Chat Completions 服务端工具 |
+| [模型实现](../../Haharness/packages/model/src/deepseek/chat.ts)和[契约](../../Haharness/packages/model/src/message.ts) | 共用固定 `deepseek-flash`，思考为布尔值。已有流式、工具调用、图片和独立发起的联网请求。当前联网内部使用 Chat Completions 服务端工具 |
 | [运行时](../../Haharness/apps/chat/src/runtime.ts)和[桌面入口](../../Haharness/apps/chat/src/desktop/main.ts) | 环境变量优先于 `.env`，首次读取后由加载器共享。只写设置文件不能更新已经装配的调用实现 |
 | [设置](../../Haharness/apps/chat/ui/memory.tsx)、[输入框](../../Haharness/apps/chat/ui/conversation.tsx)、[草稿](../../Haharness/apps/chat/ui/drafts.tsx)和[队列](../../Haharness/apps/chat/ui/main.tsx) | 设置尚无模型账户页。已有思考开关、草稿、运行中追加及独立排队。凭据不能存进 Notebook |
 | [来源](../../Haharness/apps/chat/src/desktop/sources.ts)、[任务绑定](../../Haharness/apps/chat/src/desktop/tools.ts)、[会话](../../Haharness/apps/chat/src/desktop/conversations.ts)和[背景](../../Haharness/apps/chat/src/desktop/recall.ts) | 保留声明、权限、来源和修订语义。检查系统说明中的模型身份、请求中的模型、界面显示三者是否一致 |

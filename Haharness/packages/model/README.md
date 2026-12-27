@@ -50,4 +50,12 @@ const reply = await core.run(generateText, {
 
 DeepSeek 结构化调用只认工具协议字段。适配器检查混入普通回答的 DSML 调用标记，包含跨流式片段的标记。遇到异常时中止并提示重试，不把正文解析为可执行操作。
 
-ModelError.code 提供可机器识别的协议、网络、超时、服务端、限流、认证或额度、空输出及截断等分类。单次适配器不重试，恢复由调用方在任务预算内选择。协议泄漏不传给正文，也不执行。
+ModelError.code 提供可机器识别的协议、网络、超时、服务端、限流、认证、余额不足（`MODEL_BALANCE`）、空输出及截断等分类。单次适配器不重试，恢复由调用方在任务预算内选择。协议泄漏不传给正文，也不执行。
+
+## 账户验证与余额查询
+
+DeepSeek 厂商实现归入 `src/deepseek/`，通过包公开入口导出 `listDeepSeekModels`、`getDeepSeekBalance` 与 `verifyDeepSeekAccount`：
+
+- `listDeepSeekModels` 请求 `GET /models`，保守解析可用模型与可选元数据（窗口大小、输入输出模态等），不发送对话或试聊。
+- `getDeepSeekBalance` 请求 `GET /user/balance`，返回账户是否可用与分币种余额明细（总额、赠金、充值）。字段缺失或格式异常时显式报 `MODEL_PROTOCOL_INVALID`，绝不把缺失值显示为零。
+- `verifyDeepSeekAccount` 依次验证模型列表与余额；若余额查询单独出现非鉴权失败，保留已验证模型并带回错误详情。这些管理函数仅供宿主使用，不注册到 Agent 工具目录。

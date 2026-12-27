@@ -121,7 +121,7 @@
 
 以下为早期单模型交付记录。新增档位与选模的验收见[MODEL-001 第二阶段](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善)。
 
-**第二阶段已实现**　[协议适配](../packages/model/src/deepseek.ts) · [回传与拒绝测试](../packages/model/test/message.test.ts) · [真实模型验证](../apps/chat/test/thinking.mjs)。按发送选择，默认关闭，思考与联网权限独立。状态以真实响应片段确认。[决策 0008](decisions/0008-chat-turns.md)
+**第二阶段已实现**　[协议适配](../packages/model/src/deepseek/chat.ts) · [回传与拒绝测试](../packages/model/test/message.test.ts) · [真实模型验证](../apps/chat/test/thinking.mjs)。按发送选择，默认关闭，思考与联网权限独立。状态以真实响应片段确认。[决策 0008](decisions/0008-chat-turns.md)
 
 **为什么做**　简单问答和复杂任务对响应速度、推理时间与费用的要求不同。旧版请求固定关闭思考。项目仍在开发期，只需要控制当前 DeepSeek 的这一项行为。
 

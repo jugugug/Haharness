@@ -31,6 +31,7 @@ import {
 import { maxQuestionLength, requireText, validateMaterials, validateMentionsField } from './validate.js';
 export { restoreRecoveredParts, validateMaterials };
 export { chatSources } from './sources.js';
+export { DeepSeekAccountManager, maskApiKey, type SafeCipher } from './account.js';
 
 const titleOf = (question: string) => question.trim().split(/\r?\n/).map((line) =>
   line.replace(/^[#>*\s]+/, '').trim()).find(Boolean)?.slice(0, 60) || '新对话';
@@ -496,6 +497,12 @@ export class Conversations {
 
   stop(id: string) { this.active.get(id)?.controller.abort(); }
 
+  activeCount() { return this.active.size; }
+
+  stopAll() {
+    for (const { controller } of this.active.values()) controller.abort();
+  }
+
   async ask(id: string, action: Action, start: (thread: Thread) => void, emit: (text: string) => void): Promise<Result> {
     this.ensureIdle(id);
     const { core, modules } = this.resolveModules(this.runtime(), this.discovery);
@@ -876,10 +883,13 @@ export class Conversations {
         markCitations(answer);
       }
     } catch (error) {
-      answer.status = error instanceof OutputLimitError ? 'truncated' : 'error';
-      execution.progress.failure = error instanceof ModelError ? error.code : 'EXECUTION_ERROR';
+      const modelError = error instanceof ModelError
+        ? error
+        : error instanceof Error && error.cause instanceof ModelError ? error.cause : undefined;
+      answer.status = modelError instanceof OutputLimitError ? 'truncated' : 'error';
+      execution.progress.failure = modelError ? modelError.code : 'EXECUTION_ERROR';
       if (execution.progress.failure === 'MODEL_PROTOCOL_INVALID') answer.content = getPrefix();
-      answer.error = error instanceof ModelError ? error.message : '生成失败，请检查模型配置。';
+      answer.error = modelError ? modelError.message : '生成失败，请检查模型配置。';
     } finally {
       const pfx = getPrefix();
       if (pending && answer.status !== 'complete') answer.content = pfx + continuation(pfx, pending)!;

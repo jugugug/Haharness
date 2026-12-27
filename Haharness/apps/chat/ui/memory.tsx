@@ -3,9 +3,10 @@ import { BookOpen, Bookmark, Check, ChevronRight, Layers, Search, SlidersHorizon
 import type { Message, Mutation, NotebookState, Reference, Thread } from '../src/desktop/protocol.js';
 import { categories, suggestedUsage, type Usage, type Category } from '../src/desktop/protocol.js';
 import { customInstruction } from '../src/desktop/instructions.js';
+import { ModelSettings } from './model-settings.js';
 import './memory.css';
 
-type Tab = '个性化' | '记忆' | '通用';
+type Tab = '个性化' | '记忆' | '模型' | '通用';
 interface Navigation {
   threads: Thread[];
   open: (tab: Tab) => void;
@@ -56,7 +57,7 @@ export function MemoryInfo({ reply }: { reply: Message }) {
   </div>;
 }
 
-const tabs: Tab[] = ['个性化', '记忆', '通用'];
+const tabs: Tab[] = ['个性化', '记忆', '模型', '通用'];
 const shortcuts = [
   ['新对话', 'Ctrl', 'N'], ['搜索对话', 'Ctrl', 'K'], ['显示或隐藏侧栏', 'Ctrl', 'B'],
   ['发送消息', 'Enter'], ['输入时换行', 'Shift', 'Enter'], ['空输入框中调出上次提问', '↑'],
@@ -75,6 +76,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
   const [edit, setEdit] = useState<{ text: string; category: Category; usage: Usage; id?: string }>();
   const [view, setView] = useState<Usage | 'all'>('all');
   const [removing, remove] = useState('');
+  const [modelDirty, setModelDirty] = useState(false);
   const [error, warn] = useState('');
   const [saving, save] = useState(false);
   function sync(s: NotebookState) {
@@ -128,11 +130,14 @@ export function Settings({ initial, close, dark, toggleTheme }: {
   return <dialog className="settings" ref={dialog} onClose={close} aria-label="设置">
     <div className="settings-top"><h2>设置</h2><button className="icon" title="关闭设置" onClick={close}><X/></button></div>
     <nav>{tabs.map((name) => <button key={name} aria-pressed={tab === name} onClick={() => {
-      if ((dirty || edit) && name !== tab) { warn('请先保存或取消当前修改。'); return; }
+      if ((dirty || edit || modelDirty) && name !== tab) { warn('请先保存或取消当前修改。'); return; }
       select(name); warn(''); remove('');
     }}>{name}</button>)}</nav>
     {error && <p role="alert" className="error">{error}</p>}
-    {state && <div className="settings-content" key={tab}>
+    {tab === '模型' && <div className="settings-content" key="模型">
+      <ModelSettings onDirtyChange={setModelDirty}/>
+    </div>}
+    {state && tab !== '模型' && <div className="settings-content" key={tab}>
       {tab === '个性化' && <>
         <label>关于你<small>每行一条基础资料。其他基础记忆可在「记忆」中管理。</small>
           <textarea value={about} maxLength={2000} rows={3} aria-label="关于你" placeholder="你也可以随时补充或修改…"

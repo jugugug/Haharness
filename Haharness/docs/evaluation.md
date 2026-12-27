@@ -2,6 +2,12 @@
 
 [开发计划](roadmap.md) · [指令版本](../apps/chat/src/desktop/instructions.ts) · [场景与评分](../apps/chat/test/behavior.mjs) · [反例](../apps/chat/test/behavior.test.mjs)
 
+## MODEL-001 阶段验收
+
+2026-12-27 · [MODEL-001](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) · [决定 0021](decisions/0021-deepseek.md)。以下为离线与模拟网络验证结论；真实 DeepSeek API 实测未执行（需另行申请当轮授权）。
+
+- **第一阶段（账户与凭据）**：`npm run check` **243/243** 与本地示例通过（新增 [model/account.test.ts](../packages/model/test/account.test.ts) 4 组与 [chat/account.test.ts](../apps/chat/test/account.test.ts) 5 组），`npm run test:desktop` 全量通过（含 [account-desktop.mjs](../apps/chat/test/account-desktop.mjs) 独立 `--account` 入口）。覆盖 `GET /models` 与 `GET /user/balance` 协议解析、有效/无效/零余额/缺失字段（绝不伪造成零）/限流/服务错误/网络失败、Electron `safeStorage` 加密存储与不可加密拒写明文、本机保存 > 环境变量 > `.env` 优先级、并发刷新/更换防串用、Runtime 原子切换、有活动任务时删密钥阻断与停止后彻底失效、重启复验、金丝雀密钥零泄露扫描，以及验证与余额操作不触发推理接口且不进入 Agent 工具目录。
+
 ## 组件收尾回归
 
 2026-12-27 · [CORE-009 至 011](../../agent/completed.md#core-011-追加预检与回执容量) · `chat-4.8.1`。本轮新增 8 项离线测试。`npm run check` 234/234 与本地示例通过，`npm run test:desktop` 通过。使用内存库、临时用户目录及模拟模型，未调用真实 DeepSeek，未验证原生剪贴板写入。

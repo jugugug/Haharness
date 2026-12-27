@@ -1,11 +1,10 @@
-import { Calls, encode, object as isObject } from './functions.js';
-import type { GeneratedMessage, MessageInput, WebRequest, WebResponse } from './message.js';
+import { Calls, encode, object as isObject } from '../functions.js';
+import type { GeneratedMessage, MessageInput, WebRequest, WebResponse } from '../message.js';
 import type { Handler } from '@haharness/hacore';
-import { ModelError, type GeneratedText, type GenerateTextInput } from './generate-text.js';
-import { readEvents } from './sse.js';
+import { ModelError, type GeneratedText, type GenerateTextInput } from '../generate-text.js';
+import { readEvents } from '../sse.js';
+import { deepSeekFetch, deepSeekModel, normalizeApiKey } from './transport.js';
 
-const endpoint = 'https://api.deepseek.com/chat/completions';
-export const deepSeekModel = 'deepseek-flash';
 const model = deepSeekModel;
 
 export class OutputLimitError extends ModelError {}
@@ -99,59 +98,29 @@ async function streamReply(response: Response, emit: (text: string) => void, cal
   throw new ModelError('流式回复不完整，请重新发送。', stopped === 'stop' ? 'MODEL_EMPTY' : 'MODEL_NETWORK');
 }
 
-function httpError(status: number): ModelError {
-  const hints: Record<number, string> = {
-    401: '请检查 API Key。',
-    402: 'API 账户余额不足，请在 DeepSeek 开放平台检查余额。',
-    429: '请求频率超过限制，请稍后再试。',
-  };
-  return new ModelError(`DeepSeek 请求失败（HTTP ${status}）。${hints[status] ?? ''}`,
-    status === 429 ? 'MODEL_RATE_LIMIT' : status >= 500 ? 'MODEL_SERVER' : [401,402,403].includes(status) ? 'MODEL_AUTH' : 'MODEL_ERROR');
-}
-
 /** 一次调用只发送一次请求。密钥保留在实现内部，不进入契约或消息历史。 */
 function transport(options: { apiKey: string }) {
-  const key = options.apiKey.trim();
-  if (!key || /\s/.test(key)) {
-    throw new ModelError('请在工程目录的 .env 或环境变量中设置 DEEPSEEK_API_KEY。');
-  }
+  const key = normalizeApiKey(options.apiKey);
 
   return async function request<T>(input: unknown[], tools: unknown[], cancel: AbortSignal | undefined,
     stream: boolean, decode: (response: Response) => Promise<T>, thinking = false): Promise<T> {
     if (!input.length) throw new ModelError('至少需要一条消息。');
-    const timeout = AbortSignal.timeout(stream ? 180_000 : 60_000);
-    const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout;
-    const failure = (fallback: string) => new ModelError(
-      cancel?.aborted ? '已停止生成。' : timeout.aborted ? 'DeepSeek 请求超时。' : fallback,
-      timeout.aborted ? 'MODEL_TIMEOUT' : 'MODEL_NETWORK',
-    );
-    if (signal.aborted) throw failure('请求已取消。');
-    let response: Response;
-    try {
-      response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model, messages: input, thinking: { type: thinking ? 'enabled' : 'disabled' }, stream, ...(tools.length ? { tools } : {}),
-        }),
-        redirect: 'error',
-        signal,
-      });
-    } catch {
-      throw failure('无法连接 DeepSeek，请检查网络。');
-    }
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      if (thinking && [400, 422].includes(response.status))
-        throw new ModelError('DeepSeek 未接受本轮深度思考请求，可关闭后重新发送。');
-      throw httpError(response.status);
-    }
-    try {
-      return await decode(response);
-    } catch (error) {
-      if (!signal.aborted && error instanceof ModelError) throw error;
-      throw failure('无法解析 DeepSeek 响应。');
-    }
+    return deepSeekFetch({
+      apiKey: key,
+      path: '/chat/completions',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model, messages: input, thinking: { type: thinking ? 'enabled' : 'disabled' }, stream, ...(tools.length ? { tools } : {}),
+      }),
+      timeoutMs: stream ? 180_000 : 60_000,
+      ...(cancel ? { signal: cancel } : {}),
+    }, decode, (status) => {
+      if (thinking && [400, 422].includes(status)) {
+        return new ModelError('DeepSeek 未接受本轮深度思考请求，可关闭后重新发送。');
+      }
+      return undefined;
+    });
   };
 }
 

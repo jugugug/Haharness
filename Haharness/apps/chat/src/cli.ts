@@ -39,6 +39,9 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof ModelError ? error.message : 'Chat 运行失败，请检查本地配置。');
+  const modelError = error instanceof ModelError
+    ? error
+    : error instanceof Error && error.cause instanceof ModelError ? error.cause : undefined;
+  console.error(modelError ? modelError.message : 'Chat 运行失败，请检查本地配置。');
   process.exitCode = 1;
 });

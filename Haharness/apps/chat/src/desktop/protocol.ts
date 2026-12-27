@@ -167,7 +167,70 @@ export type Annotation = { type: 'reuse'; index: number; enabled: boolean; revis
   { type: 'decision'; text: string } |
   { type: 'clearRollback'; revision?: string };
 
+export type CredentialSource = 'saved' | 'env' | 'dotenv' | 'none';
+
+export interface AccountModelInfo {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  inputModalities?: string[];
+}
+
+export interface AccountBalanceItem {
+  currency: string;
+  totalBalance: string;
+  grantedBalance?: string;
+  toppedUpBalance?: string;
+}
+
+export interface AccountBalanceState {
+  isAvailable: boolean;
+  balances: AccountBalanceItem[];
+}
+
+export interface AccountStatus {
+  configured: boolean;
+  source: CredentialSource;
+  masked?: string;
+  savedExists: boolean;
+  savedCorrupted?: boolean;
+  fallbackSource: 'env' | 'dotenv' | 'none';
+  encryptionAvailable: boolean;
+  models: AccountModelInfo[];
+  balance?: AccountBalanceState;
+  balanceError?: { code: string; message: string };
+  checkedAt?: number;
+  activeTasks: number;
+}
+
+export interface VerifyKeyResult {
+  ok: boolean;
+  masked?: string;
+  models?: AccountModelInfo[];
+  balance?: AccountBalanceState;
+  balanceError?: { code: string; message: string };
+  error?: { code: string; message: string };
+}
+
+export interface SaveKeyResult {
+  ok: boolean;
+  error?: { code: string; message: string };
+  status: AccountStatus;
+}
+
+export interface DeleteKeyResult {
+  deleted: boolean;
+  blockedByActiveTasks?: number;
+  status: AccountStatus;
+}
+
 export interface Desktop {
+  accountStatus(): Promise<AccountStatus>;
+  accountVerify(apiKey: string): Promise<VerifyKeyResult>;
+  accountSave(apiKey: string): Promise<SaveKeyResult>;
+  accountRefresh(): Promise<AccountStatus & { refreshError?: { code: string; message: string } }>;
+  accountDelete(options?: { stopActive?: boolean }): Promise<DeleteKeyResult>;
   choices(query?: string): Promise<Choice[]>;
   diagnostic(run: string): Promise<string | undefined>;
   copyText(text: string): Promise<void>;
