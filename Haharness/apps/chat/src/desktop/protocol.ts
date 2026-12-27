@@ -207,6 +207,11 @@ export function revisionsOf(reply?: Pick<Message, 'id' | 'updated' | 'revisions'
   }));
 }
 
+// 修订保存在回答上，跨会话检索和遗忘都把追加正文归给原问题。
+export function historyQuestion(question: string, reply: Message) {
+  return [question, ...revisionsOf(reply).map(r => r.text)].join('\n');
+}
+
 /** 返回某轮次最近一次明确的会话资料排除选择：优先采用最后一条带显式 skipFiles 的修订，否则沿用首问设置。 */
 export function effectiveSkipFiles(
   user?: Pick<Message, 'skipFiles'>,

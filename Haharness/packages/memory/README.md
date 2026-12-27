@@ -47,7 +47,7 @@ db.close();
 
 [Notebook](src/notebook.ts) 管理来源、分类、基础与按需用途、修订和遗忘。宿主传入个人空间与同步的关联来源查询，排除标识与记忆变更在同一批次提交。原文解释与原始记录管理留给宿主。历史开关与长期指令沿用既有设置格式，不因关闭个人记忆而失效。
 
-每个任务调用一次 `memoryTools(book, task)`，注入本轮用户原话、来源、引用表和变更回调。宿主限制可见性与写入范围，删除用工具目录的确认流程调用 `approveDeletion`，确认后复查同一修订和目标。见[无 Chat 的调用示例](test/personal.test.ts)。`baseMemories` 提供候选，`memoryInstructions` 生成使用说明。渲染端可从 `@haharness/memory/profile` 导入纯数据契约和说明。
+每个任务调用一次 `memoryTools(book, task)`，注入本轮用户原话、来源、引用表和变更回调。组件在列举与执行时检查个人记忆开关。原话明确要求不记住时，即使绕过工具筛选也无法新增或更新。宿主叠加后续追加、附件等写入限制，删除用工具目录的确认流程调用 `approveDeletion`，确认后复查同一修订和目标。见[无 Chat 的调用示例](test/personal.test.ts)。`baseMemories` 提供候选，`memoryInstructions` 生成使用说明。渲染端可从 `@haharness/memory/profile` 导入纯数据契约和说明。
 
 ## 统一召回
 

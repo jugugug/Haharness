@@ -3,7 +3,7 @@ import { compactTask, normalizeTasks } from '@haharness/ability';
 import { deepSeekModel } from '@haharness/model';
 import { instructions } from './instructions.js';
 import { baseMemories } from '@haharness/memory';
-import { revisionsOf } from './protocol.js';
+import { historyQuestion, revisionsOf } from './protocol.js';
 import type { Background } from '../chat.js';
 import type { Message, NotebookState, Thread } from './protocol.js';
 
@@ -23,7 +23,7 @@ export function historyCandidates(threads: Thread[], excluded: Set<string>, useN
       // 排除的首条问题可能也出现在自动标题中。
       const title = excluded.has(thread.messages[0]!.id) || thread.messages[1]?.privateTurn || thread.messages[1]?.memoryEvent ? '' : thread.title;
       const response = excluded.has(a.id) || (!useNotes && a.usedNotes?.length) ? '' : a.content;
-      const asked = [q.content, ...revisionsOf(a).map((r) => r.text)].join('\n');
+      const asked = historyQuestion(q.content, a);
       candidates.push({ id: q.id, scope: thread.id, updated: q.updated, title,
         text: asked + '\n' + response, q: asked === q.content ? q : { ...q, content: asked }, response });
     }

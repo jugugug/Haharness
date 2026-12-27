@@ -4,6 +4,10 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-009 记忆写入与召回一致性
+
+**已完成 · 2026-12-27 · 未发布**　[Chat](../Haharness/apps/chat/src/desktop/history.ts) 按检索使用的用户正文排除遗忘关联轮次，含旧版追加。新增记忆使旧概览失效，更新和删除同时遮蔽旧读取，未写入不触发。见[跨会话与同轮测试](../Haharness/apps/chat/test/memory.test.ts)。[Memory 独立测试](../Haharness/packages/memory/test/personal.test.ts)覆盖明确禁止记忆时直接保存与更新失败。未删除原聊天，无法从已删除的记忆重建过去漏记的关联。
+
 ## CORE-008 上下文与执行预算
 
 **已完成 · 2026-12-27 · 未发布**　[Chat 预算](../Haharness/apps/chat/src/budget.ts) 复用 [Context](../Haharness/packages/context/test/projection.test.ts) 的计数器与回执压缩、[Loop](../Haharness/packages/loop/test/control.test.ts) 的控制与剩余额度。离线 226/226、本地示例、Electron 回归通过。五阶段[合并实测](../Haharness/docs/evaluation.md#harness-组件归属验收)共 176 次 DeepSeek 请求，62 个场景断言通过，另记录一处模型附带计数偏差。工具未完成时仍依赖估算，见 [TD-004](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。

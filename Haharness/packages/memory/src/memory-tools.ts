@@ -55,6 +55,7 @@ export interface MemoryTask {
 
 export function memoryTools(book: Notebook, task: MemoryTask) {
   const { question, source, issue, refs } = task;
+  const privateTurn = noRetention(question);
   let approved: string | undefined;
   const read = { writes: false, network: false, independent: true };
   const write = { writes: true, network: false };
@@ -89,6 +90,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
   }
   function remember(value: string, type: string | undefined, old?: Note) {
     const state = enabled();
+    if (privateTurn) throw new ToolError('本轮用户要求不保存记忆');
     const quote = value.trim();
     const fromUser = question.split(/`{3}/).some((part, i) => i % 2 === 0 && part.includes(quote));
     if (!fromUser) throw new ToolError('未写入，摘录与本轮用户原文不符。请逐字复制一段连续原文，勿改写。');
@@ -167,8 +169,9 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     return true;
   }
   function available(id: string, writable: boolean) {
+    if (!book.read().enabled) return false;
     if (id === memoryIds.search || id === memoryIds.read) return true;
-    if (!writable) return false;
+    if (!writable || privateTurn) return false;
     return id === memoryIds.forget || ((id === memoryIds.save || id === memoryIds.update) && canSave());
   }
   return { tools, current, modified, available, approveDeletion };

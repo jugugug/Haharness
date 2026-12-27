@@ -203,6 +203,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     }),
   );
   const fileIds = new Set(files.map(tool => tool.id));
+  const committedMemory = new Set<string>();
   const personalIds = new Set(memory.tools.map(tool => tool.id));
   const hasMemoryResult = new Set([...memory.tools, ...unified.tools, searchHistory, ...historyTools]
     .filter(t => !t.effects.writes).map(t => t.id));
@@ -326,7 +327,10 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     if (entry && result) {
       const action = log[entry.index]!;
       if (result.status === 'success' && personalIds.has(id) && result.data &&
-          typeof result.data === 'object' && 'changed' in result.data && result.data.changed === true) action.committed = true;
+          typeof result.data === 'object' && 'changed' in result.data && result.data.changed === true) {
+        action.committed = true;
+        committedMemory.add(callId);
+      }
       action.summary = result.summary;
       action.elapsed = Math.round(performance.now() - entry.start);
       action.status = result.status === 'success' ? 'success' : 'failed';
@@ -376,6 +380,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     const dryRun = !!preview;
     const active = activeTools && new Set(activeTools.map(t => t.id));
     let stale = false;
+    let outdatedOverview = false;
     let seenLatestTask = false;
     const omitted = (reason: string) => ({
       content: JSON.stringify({ status: 'omitted', reason }), fixed: true, compressed: true,
@@ -395,8 +400,12 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
           if (seenLatestTask) return omitted('较早的清单快照已折叠，请以当前任务清单为准');
           seenLatestTask = true;
         }
-        if (stale && hasMemoryResult.has(name)) return omitted('记忆已变化，旧结果已移除');
-        if (memory.modified.size && memoryInvalidates(name)) stale = true;
+        if ((stale && hasMemoryResult.has(name)) || (outdatedOverview && name === unified.overview.id))
+          return omitted('记忆已变化，旧结果已移除');
+        if (committedMemory.has(callId)) {
+          outdatedOverview = true;
+          if (memoryInvalidates(name)) stale = true;
+        }
         return { content: agent.project(name, callId, content, active, dryRun) };
       },
     });

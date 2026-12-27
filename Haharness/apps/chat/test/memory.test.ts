@@ -259,3 +259,41 @@ test('统一检索也必须遵守临时信息、附件派生隔离和旧问题�
   assert.equal(a.answer.evidence?.length ?? 0, 0);
   assert.doesNotMatch(a.prompt(-1), /661|662|663|664/);
 });
+
+test('概览仅在写入成功后失效，保留最新统计和未变更的读取', async t => {
+  const { ask, change } = fixture(t);
+  change({ type: 'options', key: 'history', value: true });
+  const overview: Call = ['recall.overview', {}];
+  const add = await ask('add', '记住项目云帆', [overview, save('项目云帆', 'project'), overview]);
+  assert.match(add.prompt(-1), /旧结果已移除/);
+  assert.doesNotMatch(add.prompt(-1), /"memories":0/);
+  assert.match(add.prompt(-1), /"memories":1/);
+  const same = await ask('same', '记住项目云帆', [overview, save('项目云帆', 'project')]);
+  assert.doesNotMatch(same.prompt(-1), /旧结果已移除/);
+  const del = await ask('del', '忘掉项目云帆', [overview, search('云帆'), forget, overview]);
+  assert.doesNotMatch(del.prompt(-1), /"memories":1/);
+  assert.match(del.prompt(-1), /"memories":0/);
+});
+
+test('遗忘排除只在追加中出现的原文，使用过基础记忆时同样排除用户侧', async t => {
+  for (const usage of ['lookup', 'base'] as const) {
+    const { db, change, ask } = fixture(t);
+    change({ type: 'options', key: 'history', value: true });
+    change({ type: 'save', text: 'CLARINET71342', usage });
+    let sent = false;
+    const result = await db.ask('a', { type: 'send', question: '初始问题' }, thread => {
+      const run = thread.messages.at(-1)?.run;
+      if (run && !sent) {
+        sent = true;
+        db.control('a', run.id, { type: 'supplement', text: '补充 CLARINET71342' });
+      }
+    }, () => {});
+    assert.equal(result.thread.messages.at(-1)?.status, 'complete');
+    const lookup: Call = ['recall.search', { scope: 'history', query: 'CLARINET' }];
+    assert.match((await ask('b', '查找', [lookup])).prompt(-1), /补充 CLARINET71342/);
+    change({ type: 'delete', id: db.notebook().notes[0]!.id });
+    const after = await ask('c', '再查', [lookup, ['history.list', { role: 'user' }]]);
+    assert.doesNotMatch(after.prompt(-1), /CLARINET71342|初始问题/);
+    assert.equal(db.list().find(row => row.id === 'a')!.messages[1]!.revisions?.[0]?.text, '补充 CLARINET71342');
+  }
+});

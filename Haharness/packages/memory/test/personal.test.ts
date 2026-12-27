@@ -82,3 +82,22 @@ test('无法收集关联来源时遗忘不产生部分变更', t => {
   assert.throws(() => book.change(state.revision, { type: 'clear' }), /offline/);
   assert.deepEqual(book.read(), state);
 });
+
+test('独立使用 Memory 时，禁止记忆同时约束目录和直接保存、更新，关闭后隐藏读写', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const book = new Notebook(sqliteMemory(db, 'user'), () => []);
+  book.change(book.read().revision, { type: 'save', text: '旧称呼' });
+  const kit = memoryTools(book, { question: '不要记住我叫青禾', source: { thread: 'a', message: 'q' },
+    refs: new Map([['note:' + book.read().notes[0]!.id, 'r1']]), issue: () => 'r1' });
+  const catalog = createCatalog(kit.tools, () => true);
+  for (const id of ['memory.save', 'memory.update']) {
+    const args = { text: '我叫青禾', category: 'other', ...(id === 'memory.update' && { ref: 'r1' }) };
+    assert.equal((await catalog.execute(id, args, { core: createHacore(), signal: new AbortController().signal })).status, 'failed');
+    assert.equal(kit.available(id, true), false);
+  }
+  assert.deepEqual(book.read().notes.map(n => n.text), ['旧称呼']);
+  assert.ok(kit.available('memory.search', true));
+  book.change(book.read().revision, { type: 'options', key: 'enabled', value: false });
+  assert.ok(kit.tools.every(tool => !kit.available(tool.id, true)));
+});

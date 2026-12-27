@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { Notebook, normalizeNote, sqliteMemory, type Change, type Memory, type Stored } from '@haharness/memory';
-import { mergeRolledBackRevisions, type Message, type Thread } from './protocol.js';
+import { historyQuestion, mergeRolledBackRevisions, type Message, type Thread } from './protocol.js';
 
 export function message(role: Message['role'], content: string, parent: string | null, at = Date.now()): Message {
   return { id: crypto.randomUUID(), parent, role, content, created: at, updated: at,
@@ -41,11 +41,19 @@ export class History {
         // 只有 Chat 解释消息元数据和可能复述记忆的原文。
         const ids = new Set(removed.map(n => n.id));
         const texts = removed.map(n => normalizeNote(n.text)).filter(s => s.length >= 3);
-        return this.store.query({ kind: 'message' }).filter(row => {
-          const used = row.metadata?.usedNotes;
-          const text = normalizeNote(row.text);
-          return (Array.isArray(used) && used.some(id => ids.has(id))) || texts.some(s => text.includes(s));
-        }).map(row => row.id);
+        const messages = this.store.query({ kind: 'message' }).map(decode);
+        const questions = new Map(messages.filter(m => m.role === 'user').map(m => [m.id, m.content]));
+        const related = new Set<string>();
+        function matches(value: string) {
+          const text = normalizeNote(value);
+          return texts.some(s => text.includes(s));
+        }
+        for (const item of messages) {
+          if (item.usedNotes?.some(id => ids.has(id)) || matches(item.content)) related.add(item.id);
+          if (item.role === 'assistant' && item.parent && (item.revisions?.length || item.additions?.length) &&
+              matches(historyQuestion(questions.get(item.parent) ?? '', item))) related.add(item.parent);
+        }
+        return [...related];
       });
       this.db.exec('BEGIN IMMEDIATE');
       this.db.exec('CREATE TABLE IF NOT EXISTS run_trace (id TEXT PRIMARY KEY, scope TEXT, started INTEGER, payload TEXT)');
