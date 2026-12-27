@@ -2,7 +2,7 @@ import { contextCounter } from '@haharness/context';
 import { assemble, definePoint, type Directory, type RunContext, type Runtime, type Source } from '@haharness/hacore';
 import { abilityDirectory, abilityPoint, createTaskManager, guidePoint, localOperationPoint, taskAbility, taskInstructions,
   toolset, webOperations, webTools, type TaskManager, type Tool, type Toolset } from '@haharness/ability';
-import { lookupWeb } from '@haharness/model';
+import { inspectImage, lookupWeb } from '@haharness/model';
 import { research, researchWorkspace as workspace } from '@haharness/ability';
 
 // 每个任务绑定自己的工具与状态。目录只持有工厂，不持有会话、缓存或授权。
@@ -10,6 +10,7 @@ interface Bindings {
   memory: Toolset;
   recall: Toolset;
   files: Toolset;
+  vision: Toolset;
   task: TaskManager | undefined;
   history: Toolset;
   searchHistory: Tool;
@@ -26,6 +27,7 @@ interface Exposure {
   history(): boolean;
   recall(): boolean;
   attachments: boolean;
+  vision: boolean;
   web(id: string): boolean;
 }
 interface Group {
@@ -72,11 +74,14 @@ const historySource: Source = { id: 'chat.history', install({ offer }) {
   offer(operations, 'search', { order: 50, visible: scope => scope.history(), bind: input => [input.searchHistory] });
   offer(operations, 'history', { order: 52, visible: scope => scope.history(), bind: input => input.history });
 } };
+const visionSource: Source = { id: 'chat.vision', install({ offer }) {
+  offer(operations, 'vision', { order: 35, visible: scope => scope.vision, bind: input => input.vision });
+} };
 const requestSource: Source = { id: 'ability.permissions', install({ offer }) {
   offer(operations, 'permissions', { order: 80, visible: scope => scope.canAsk(), bind: input => [input.request] });
 } };
 export const chatSources: readonly Source[] = Object.freeze([
-  memorySource, localSource, historySource, webSource, studySource, taskSource, requestSource,
+  memorySource, localSource, visionSource, historySource, webSource, studySource, taskSource, requestSource,
 ]);
 
 // 兼容只注入调用视图的程序。装配目录也按 Conversations 实例隔离。
@@ -85,6 +90,7 @@ export type DiscoveryMode = 'search' | 'direct' | 'off';
 export function chatModules(directory: Directory, core: RunContext, discovery: DiscoveryMode) {
   const groups = [...directory.all(operations)].sort((a, b) => a.value.order - b.value.order || a.id.localeCompare(b.id));
   const hasWeb = core.has(lookupWeb) && groups.some(group => group.id === 'web');
+  const hasVision = core.has(inspectImage) && groups.some(group => group.id === 'vision');
   const webIds = new Set(webOperations.map(item => item.id));
   const planner = directory.all(planning);
   const study = directory.all(studies);
@@ -96,7 +102,7 @@ export function chatModules(directory: Directory, core: RunContext, discovery: D
   });
   const enabled = groups.filter(group => hasWeb || !group.value.needsWeb);
   return {
-    counter: contextCounter(directory), abilities, hasWeb, planner: planner[0]?.value, workspace: hasWeb ? study[0]?.value : undefined,
+    counter: contextCounter(directory), abilities, hasWeb, hasVision, planner: planner[0]?.value, workspace: hasWeb ? study[0]?.value : undefined,
     discovery, guides: directory.all(guidePoint), local: directory.all(localOperationPoint),
     bind(input: Bindings) {
       const policies = new Map<string, Group['visible']>();

@@ -20,7 +20,7 @@
 
 Chat 在 [sources.ts](../apps/chat/src/desktop/sources.ts) 选择受信任来源。每组操作同时声明顺序、绑定方法和宿主开放条件。绑定时按实际工具建立可见性判断，缺少规则默认关闭。只读扩展仍经专用入口。工具目录、发现和修订预览复用同一判断。移除工具声明不会替用户关闭记忆设置。Task、研究工作区可缺省，失效的提及仍会拒绝。
 
-应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、runLoop 和 buildContext。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
+应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、inspectImage、runLoop 和 buildContext。Flash 与 Pro 共用同一套来源装配、工具注册表与 Loop；若所选主模型不支持原生图片输入，宿主通过声明式 `chat.vision` 来源按授权提供 `vision.inspect`，仅凭宿主校验后的图片引用（`img1` 等）调用有边界的 `inspectImage`（DeepSeek Flash），不传历史对话或本机路径，停止与撤权后拦截迟到结果并将用量与辅助服务标记并入任务记录。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
 
 1. [Chat](../apps/chat/src/desktop/tools.ts) 绑定本轮权限与数据来源。[Memory 工具](../packages/memory/src/memory-tools.ts) 管理个人记忆。memory.search 和 memory.read 可读取关于你和已保存记忆，memory.save、memory.update、memory.forget 执行单条变更。history.list、history.search 和 history.read 只访问其他会话可引用的问答。阅读引用只在本轮有效。
 2. [Ability](../packages/ability/README.md) 在每次执行前检查参数和权限。web.search 和 web.read 通过可替换查询函数使用 lookupWeb，单独按需请求 DeepSeek。本次发送选择联网或明确授予深度研究后才允许联网。

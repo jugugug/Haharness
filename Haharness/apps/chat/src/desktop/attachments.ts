@@ -7,12 +7,23 @@ export interface ActiveMaterial {
   origin?: string;
 }
 
+export interface VerifiedImageRef {
+  readonly ref: string;
+  readonly key: string;
+  readonly title: string;
+  readonly location?: string;
+  readonly origin?: string;
+  readonly imageUrl: string;
+  readonly fromSession: boolean;
+}
+
 export function attachments(
   eligible: readonly [Message, Message][],
   previous: string | undefined,
   user: Message,
   answer: Message,
   refresh: (parts: readonly ActiveMaterial[]) => void,
+  nativeVision = true,
 ) {
   const fresh: ActiveMaterial[] = [
     ...(user.materials ?? []).map((part) => ({ part })),
@@ -30,11 +41,62 @@ export function attachments(
   let hadAttached = fresh.some((f) => !f.part.message);
   const chosen = new Set<number>();
   const effects = { network: false, writes: false };
+
+  // 为每张获准图片签发本任务稳定的宿主校验引用（img1, img2...），绝不暴露或接受任意本机路径。
+  const refByPart = new WeakMap<Material, { ref: string; key: string }>();
+  let nextImageSeq = 0;
+  function ensureImageIdentity(part: Material) {
+    let existing = refByPart.get(part);
+    if (!existing) {
+      const seq = ++nextImageSeq;
+      existing = { ref: 'img' + seq, key: `${part.attachment ?? 'part'}:${seq}:${part.title}` };
+      refByPart.set(part, existing);
+    }
+    return existing;
+  }
+
   const activeReused = () => sessionFilesAllowed ? [...chosen].map((id) => allAvailable[id]!) : [];
   const current = (): ActiveMaterial[] => [
     ...fresh,
     ...activeReused().map((r) => ({ part: r.part, origin: '本会话复用' })),
   ];
+  function imageRefFor(part: Material): string | undefined {
+    if (!part.imageUrl) return undefined;
+    const allowed = current().some((item) => item.part === part);
+    if (!allowed) return undefined;
+    return ensureImageIdentity(part).ref;
+  }
+  function images(): VerifiedImageRef[] {
+    const out: VerifiedImageRef[] = [];
+    for (const item of fresh) {
+      if (!item.part.imageUrl) continue;
+      const { ref, key } = ensureImageIdentity(item.part);
+      out.push({
+        ref,
+        key,
+        title: item.part.title,
+        ...(item.part.location && { location: item.part.location }),
+        ...(item.origin && { origin: item.origin }),
+        imageUrl: item.part.imageUrl,
+        fromSession: false,
+      });
+    }
+    for (const r of activeReused()) {
+      if (!r.part.imageUrl) continue;
+      const { ref, key } = ensureImageIdentity(r.part);
+      out.push({
+        ref,
+        key,
+        title: r.part.title,
+        ...(r.part.location && { location: r.part.location }),
+        origin: '本会话复用',
+        imageUrl: r.part.imageUrl,
+        fromSession: true,
+      });
+    }
+    return out;
+  }
+
   function use(ids: number[]) {
     if (!sessionFilesAllowed) throw new ToolError('本轮已取消使用会话资料');
     const next = [...new Set([...chosen, ...ids])];
@@ -70,6 +132,7 @@ export function attachments(
         const items = allAvailable.slice(offset, offset + 10).map(({ part }, i) => ({
           id: offset + i + 1, title: part.title.slice(0, 100), location: part.location?.slice(0, 80), image: !!part.imageUrl,
           attached: chosen.has(offset + i),
+          ...(!nativeVision && part.imageUrl && chosen.has(offset + i) ? { imageRef: imageRefFor(part) } : {}),
         }));
         return { data: { items, nextOffset: offset + items.length < allAvailable.length ? offset + items.length : null },
           summary: '列出 ' + items.length + ' 个可用片段' };
@@ -77,7 +140,9 @@ export function attachments(
     }),
     defineTool({
       id: 'attachment.read', title: '重新阅读会话资料', effects,
-      description: '按 attachment.list 的 id 将片段加入下一次推理的用户消息，图片直接看图。仅限本会话。',
+      description: nativeVision
+        ? '按 attachment.list 的 id 将片段加入下一次推理的用户消息，图片直接看图。仅限本会话。'
+        : '按 attachment.list 的 id 将片段加入当前任务范围；若为图片将返回校验后的 imageRef，供 vision.inspect 辅助识图。仅限本会话。',
       fields: { id: { type: 'integer', minimum: 1, maximum: 100000 } },
       execute({ id }) {
         if (!sessionFilesAllowed) throw new ToolError('本轮已取消使用会话资料');
@@ -85,14 +150,23 @@ export function attachments(
         if (!entry) throw new ToolError('资料不可用');
         use([id - 1]);
         automatic = false;
-        return { data: { attached: true, number: fresh.length + [...chosen].indexOf(id - 1) + 1 },
-          summary: '已附带 · ' + entry.part.title.slice(0, 80) };
+        const imageRef = !nativeVision && entry.part.imageUrl ? imageRefFor(entry.part) : undefined;
+        return {
+          data: {
+            attached: true,
+            number: fresh.length + [...chosen].indexOf(id - 1) + 1,
+            ...(imageRef && { imageRef }),
+          },
+          summary: '已附带 · ' + entry.part.title.slice(0, 80),
+        };
       },
     }),
   );
   return {
     tools,
     current,
+    images,
+    imageRefFor,
     freshCurrent: (): ActiveMaterial[] => [...fresh],
     canFallback: () => automatic && sessionFilesAllowed && chosen.size > 0,
     hasAvailable: () => sessionFilesAllowed && allAvailable.length > 0,

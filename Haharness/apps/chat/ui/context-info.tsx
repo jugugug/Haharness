@@ -45,9 +45,20 @@ function ModelMeta({ reply }: { reply: Message }) {
     : reply.thinking
       ? '未确认思考流'
       : '未开启';
+  const auxActions = reply.actions?.filter((a) => a.auxiliary) ?? [];
+  const auxSummary = auxActions.length
+    ? Array.from(auxActions.reduce((map, a) => {
+        const key = a.auxiliary!;
+        const prev = map.get(key) ?? { count: 0, tokens: 0 };
+        map.set(key, { count: prev.count + 1, tokens: prev.tokens + (a.tokens ?? 0) });
+        return map;
+      }, new Map<string, { count: number; tokens: number }>()), ([name, stat]) =>
+        `${name} ×${stat.count}${stat.tokens > 0 ? `（${stat.tokens.toLocaleString()} tok）` : ''}`).join(' · ')
+    : '';
   return <>
     <span>模型 · 请求 {requested} · {confirmed}</span>
     <span>思考 · 请求 {requestedThinking} · {confirmedThinking}</span>
+    {auxSummary && <span>辅助服务 · {auxSummary}</span>}
   </>;
 }
 

@@ -12,6 +12,7 @@ export {
   type ResolvedModelOption,
 } from './catalog.js';
 export { createDeepSeek, createDeepSeekMessages, createDeepSeekWeb, OutputLimitError } from './chat.js';
+export { createDeepSeekVision } from './vision.js';
 export {
   getDeepSeekBalance,
   listDeepSeekModels,

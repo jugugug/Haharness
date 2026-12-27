@@ -509,6 +509,7 @@ export function QueueCard({ item, hasDraft, modelOptions, changeModel, changeEff
   const meta = [
     modelShortLabel(queuedModel),
     queuedEffort !== 'off' && `思考:${effortLabels[queuedEffort]}`,
+    draft.assistVision && 'Flash辅助识图',
     web && '联网',
     partsCount > 0 && `${partsCount} 份资料`,
     ...mentions,
@@ -556,9 +557,9 @@ export function QueueCard({ item, hasDraft, modelOptions, changeModel, changeEff
   </div>;
 }
 
-export function Composer({ shared, options, draft, change, submit, stop, generating, runningModel, runningThinking, runningEffort, runningSkipFiles, ready, input, empty, web, toggleWeb,
+export function Composer({ shared, sharedImages = 0, options, draft, change, submit, stop, generating, runningModel, runningThinking, runningEffort, runningSkipFiles, ready, input, empty, web, toggleWeb,
   add, remove, select, modelOptions, changeModel, changeEffort, think, last, hasQueued, enqueue, submitError, submitting }: {
-  shared: number; options: (values: Pick<Draft, 'once' | 'skipFiles'>) => void;
+  shared: number; sharedImages?: number | undefined; options: (values: Pick<Draft, 'once' | 'skipFiles' | 'assistVision'>) => void;
   web: boolean; toggleWeb: () => void;
   draft: Draft; change: (text: string, mentions: DraftMention[]) => void;
   submit: () => void; stop: () => void;
@@ -593,6 +594,9 @@ export function Composer({ shared, options, draft, change, submit, stop, generat
   const skipSessionFiles = generating ? (draft.skipFiles ?? !!runningSkipFiles) : !!draft.skipFiles;
   const displayEffort: ReasoningEffort = generating ? (runningEffort ?? (runningThinking ? 'high' : 'off')) : currentEffort;
   const displayModel: DeepSeekModelId = generating ? (runningModel ?? defaultModelId) : currentModel;
+  const activeModelOption = modelOptions.find((m) => m.id === displayModel);
+  const supportsImage = activeModelOption ? activeModelOption.supportsImage : displayModel === 'deepseek-flash';
+  const showAssistVision = !supportsImage && !web && (images > 0 || (sharedImages > 0 && !skipSessionFiles));
   const thinkPressed = generating ? (runningEffort ? runningEffort !== 'off' : !!runningThinking) : currentEffort !== 'off';
   const thinkTitle = generating
     ? (thinkPressed
@@ -623,7 +627,14 @@ export function Composer({ shared, options, draft, change, submit, stop, generat
           </select></label>}
           {shared > 0 && <label><input type="checkbox" checked={!skipSessionFiles && !web} disabled={!!submitting || web}
             onChange={(e) => options({ skipFiles: !e.target.checked })}/>可用会话资料 · {shared} 段</label>}
-          <small>{web ? '联网时不附带旧文件' : (files && !draft.once || shared && !skipSessionFiles) ?
+          {showAssistVision && <label className="vision-policy">
+            <input type="checkbox" aria-label="允许 Flash 辅助识图" checked={!!draft.assistVision} disabled={!!submitting}
+              onChange={(e) => options({ assistVision: e.target.checked })}/>
+            允许 DeepSeek Flash 辅助识图（可能产生额外用量）
+          </label>}
+          <small>{showAssistVision && !draft.assistVision
+            ? '当前模型不支持直接读图；可勾选 Flash 辅助识图（或发送后在确认卡授权）、切回 DeepSeek Flash 或移除图片'
+            : web ? '联网时不附带旧文件' : (files && !draft.once || shared && !skipSessionFiles) ?
             '追问时可能重发至 DeepSeek，附带文件时关闭联网和记忆写入' : '仅保留原问答文字供后续参考'}</small>
         </div>}
       </div>}

@@ -296,6 +296,11 @@ export class DeepSeekAccountManager {
     return { ok: true };
   }
 
+  supportsImage(modelId: string): boolean {
+    const matched = this.availableModels().find((item) => item.id === modelId);
+    return matched ? matched.supportsImage : getDeepSeekModelSpec(modelId).defaultInputModalities.includes('image');
+  }
+
   status(): AccountStatus {
     const active = this.syncExternalIfNeeded();
     return {

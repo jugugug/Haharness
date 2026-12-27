@@ -2,7 +2,7 @@ import { installContext } from '@haharness/context';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { createHacore, type Install, type Source } from '@haharness/hacore';
-import { createDeepSeek, createDeepSeekMessages, createDeepSeekWeb, lookupWeb, generateMessage, generateText } from '@haharness/model';
+import { createDeepSeek, createDeepSeekMessages, createDeepSeekVision, createDeepSeekWeb, inspectImage, lookupWeb, generateMessage, generateText } from '@haharness/model';
 import { runLoop, boundedLoop } from '@haharness/loop';
 
 export interface ExternalConfig {
@@ -40,6 +40,7 @@ function registerRuntime(
   register(generateText, { load: () => createDeepSeek(read()) });
   register(generateMessage, { load: () => createDeepSeekMessages(read()) });
   register(lookupWeb, { load: () => createDeepSeekWeb(read()) });
+  register(inspectImage, { load: () => createDeepSeekVision(read()) });
   register(runLoop, boundedLoop);
 }
 

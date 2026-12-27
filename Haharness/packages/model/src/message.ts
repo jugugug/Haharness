@@ -39,3 +39,17 @@ export interface WebResponse extends GeneratedText {
   pages: { title: string; url: string }[];
 }
 export const lookupWeb = defineCapability<WebRequest, WebResponse>('model.lookupWeb');
+
+export interface VisionInspectInput {
+  readonly images: readonly string[];
+  readonly question: string;
+  readonly model?: string;
+  readonly signal?: AbortSignal;
+}
+export interface VisionInspectOutput {
+  readonly text: string;
+  readonly model: string;
+  readonly promptTokens?: number;
+  readonly totalTokens?: number;
+}
+export const inspectImage = defineCapability<VisionInspectInput, VisionInspectOutput>('model.inspectImage');

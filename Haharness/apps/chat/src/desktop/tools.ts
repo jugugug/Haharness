@@ -1,15 +1,23 @@
 import { projectResults } from '@haharness/context';
 import type { ChatModules } from './sources.js';
 import { recallTools, type RecallEntry } from '@haharness/memory';
-import { validateToolNames, ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
+import { inspectImage, validateToolNames, ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
 import { memoryIds, memoryInvalidates, memoryTools, noRetention, pageFields, unsafe, rankRecords } from '@haharness/memory';
-import { type AccessHost, taskAccess, agentAccess, research as researchAbility, createCatalog, defineTool, normalizeTasks, ToolError, toolset, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
+import { type AccessHost, taskAccess, agentAccess, research as researchAbility, createCatalog, defineTool, normalizeTasks, ToolError, toolset, type Choice, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
+import type { VerifiedImageRef } from './attachments.js';
 import type { History } from './history.js';
 import { historyCandidates, hasLocalFileDerivation } from './recall.js';
 import type { Execution } from './execution.js';
 import { revisionsOf, type Evidence, type Message } from './protocol.js';
 
 const effects = { writes: false, network: false, independent: true };
+const assistVisionChoice: Choice = {
+  id: 'vision.inspect',
+  title: 'DeepSeek Flash 辅助识图',
+  description: '将当前允许的图片及问题发给辅助模型 DeepSeek Flash（不传递历史对话，可能产生额外用量），主模型保持不变。',
+  icon: 'eye',
+  network: false,
+};
 
 export function markCitations(answer: Message) {
   const visible = answer.content.replace(/\x60\x60\x60[\s\S]*?\x60\x60\x60|\x60[^\x60]*\x60/g, '');
@@ -50,11 +58,18 @@ function pageUrl(text: string) {
   return url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
 }
 
+export interface VisionToolHost {
+  readonly nativeVision: boolean;
+  readonly approved: boolean;
+  readonly allowedImages: () => readonly VerifiedImageRef[];
+}
+
 export function chatTools(modules: ChatModules, db: History, thread: string, user: Message, answer: Message, network: boolean, writable: boolean, execution?: Execution,
   earlier: [Message, Message][] = [], files: import('@haharness/ability').Toolset = [], selected: readonly string[] = [],
   unfinished: [Message, Message][] = [],
   hasAvailableFiles: () => boolean = () => files.length > 0,
-  hadAttachedFiles?: () => boolean) {
+  hadAttachedFiles?: () => boolean,
+  visionHost: VisionToolHost = { nativeVision: true, approved: false, allowedImages: () => [] }) {
   const question = user.content;
   let networkEnabled = network;
   const hasTaskFiles = () => !!hadAttachedFiles?.() || !!answer.reused?.length || !!user.materials?.some((m) => !m.message) ||
@@ -131,6 +146,70 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   const superseded = new Set<string>();
   const attachmentCalls = new Set<string>();
   const excludedAttachments = new Set<string>();
+  const visionCalls = new Set<string>();
+  const sessionVisionCalls = new Set<string>();
+  const excludedVision = new Set<string>();
+  let assistVisionApproved = visionHost.approved;
+  let assistVisionRefused = false;
+  const visionCache = new Map<string, { data: Record<string, unknown>; summary: string }>();
+  const visionCountByKey = new Map<string, number>();
+  const vision = !modules.hasVision ? [] : toolset(defineTool({
+    id: 'vision.inspect',
+    title: '辅助识图（DeepSeek Flash）',
+    description: '当主模型不支持直接看图时，按宿主校验的图片引用（如 img1）和具体问题请 DeepSeek Flash 观察图片。禁止传入本机路径或网址。',
+    effects: { network: false, writes: false },
+    fields: {
+      ref: { type: 'string', maxLength: 12, description: '当前已获准图片的引用编号，例如 img1' },
+      question: { type: 'string', maxLength: 500, description: '需要核对的具体视觉问题' },
+    },
+    async execute({ ref, question }, { core, signal }) {
+      const cleanRef = ref.trim();
+      const cleanQuestion = question.trim();
+      if (!cleanQuestion) throw new ToolError('请提供具体的识图问题');
+      const target = visionHost.allowedImages().find((item) => item.ref === cleanRef);
+      if (!target) throw new ToolError('该图片引用当前不可用或已撤销授权，无法识图');
+      const cacheKey = `${target.key}\0${cleanQuestion.toLowerCase()}`;
+      const cached = visionCache.get(cacheKey);
+      if (cached) return { data: cached.data, summary: cached.summary + '（复用本轮结果）' };
+      const used = visionCountByKey.get(target.key) ?? 0;
+      if (used >= 4) {
+        throw new ToolError('单张图片的辅助识图次数已达上限，请直接基于已有观察结果回答');
+      }
+      signal.throwIfAborted();
+      visionCountByKey.set(target.key, used + 1);
+      let res;
+      try {
+        res = await core.run(inspectImage, { images: [target.imageUrl], question: cleanQuestion, signal });
+      } catch (err) {
+        if (signal.aborted) throw err;
+        const msg = err instanceof ModelError ? err.message : '辅助识图服务暂时不可用';
+        throw new ToolError(`辅助识图（DeepSeek Flash）失败：${msg}`);
+      }
+      // 停止或撤权后拦截迟到结果，避免绕过权限或污染上下文。
+      if (signal.aborted) throw signal.reason;
+      const stillAllowed = visionHost.allowedImages().some((item) => item.key === target.key);
+      if (!stillAllowed || online()) {
+        throw new ToolError('图片授权已变化或任务已切换联网，已拦截迟到的辅助识图结果');
+      }
+      answer.localOnly = true;
+      const data = {
+        ref: target.ref,
+        title: target.title,
+        ...(target.location && { location: target.location }),
+        ...(target.origin && { origin: target.origin }),
+        auxiliaryModel: res.model,
+        observation: res.text,
+        limitation: '此结果来自辅助模型 DeepSeek Flash 的文字转述，并非主模型直接看图；如有模糊或缺失请如实说明。',
+      };
+      const summary = `已通过 DeepSeek Flash 辅助识图 · ${target.title.slice(0, 60)}`;
+      visionCache.set(cacheKey, { data, summary });
+      return {
+        data,
+        summary,
+        ...(res.totalTokens !== undefined && { totalTokens: res.totalTokens }),
+      };
+    },
+  }));
   const unified = recallTools({
     snapshot: memory.current, issue, refs,
     onLocalOnly: () => { answer.localOnly = true; },
@@ -245,7 +324,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     return pageRefs.get(url);
   }];
   const groups = modules.bind({
-    memory: memory.tools, recall: unified.tools, files, task, searchHistory, overview: unified.overview, history: historyTools, web, research, request: access.request,
+    memory: memory.tools, recall: unified.tools, files, vision, task, searchHistory, overview: unified.overview, history: historyTools, web, research, request: access.request,
   });
   // 只有绑定了申请工具，授权说明、预检与查找才共享申请通道。用户显式提及仍有效。
   if (execution && groups.tools.includes(access.request)) host.request = execution.requestTools.bind(execution);
@@ -271,6 +350,8 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       canAsk: () => p ? access.previewAskable(p.mentions, attached || (!onlineNow && available)).length > 0 : !!access.policy(),
       permits,
       attachments: !onlineNow && available,
+      vision: !visionHost.nativeVision && !onlineNow && modules.hasVision && !assistVisionRefused &&
+        (p ? (p.attached || visionHost.allowedImages().some((img) => !img.fromSession || p.available)) : visionHost.allowedImages().length > 0),
       history: () => state().history,
       recall: () => !!earlier.length || !!unfinished.length || state().history || state().enabled,
       personal: (id: string) => state().enabled && memory.available(id, writable && !attached && !privateTurn &&
@@ -280,12 +361,18 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     return (tool: ToolInfo) => tool.available !== false && groups.visible(scope, tool.id);
   }
   const agent = agentAccess(modules, groups.tools, visibility, access.askable,
-    id => /^(agent|tools|memory|history|recall|task|research|attachment|web)\./.test(id));
+    id => /^(agent|tools|memory|history|recall|task|research|attachment|web|vision)\./.test(id));
   validateToolNames(agent.tools.map(t => t.id));
   const catalog = createCatalog(agent.tools, (tool, args) => {
     if (!(agent.visible(tool) ?? visibility()(tool))) return false;
     if (tool.id === access.request.id) return access.policy(args);
     if (tool.id === memoryIds.forget && args) return 'ask';
+    if (tool.id === 'vision.inspect' && args) {
+      const ref = String(args.ref ?? '').trim();
+      if (!/^img\d+$/.test(ref)) return false;
+      if (!visionHost.allowedImages().some((img) => img.ref === ref)) return false;
+      return assistVisionApproved ? true : 'ask';
+    }
     if (tool.id === 'web.read' && args) return urls.has(pages.get(String(args.text)) ?? pageUrl(String(args.text)));
     if (tool.id === 'web.search' && args) {
       return !/https?:\/\/|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
@@ -295,6 +382,18 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     dynamic: true,
     approve: async (tool, args, signal) => {
       if (tool.id === access.request.id) return access.approve(args.id,String(args.reason),signal);
+      if (tool.id === 'vision.inspect') {
+        if (!execution) return false;
+        const ref = String(args.ref ?? '').trim();
+        const q = String(args.question ?? '').trim().slice(0, 120);
+        const outcome = await execution.requestTools(assistVisionChoice, `查看图片 ${ref}：${q}`, signal);
+        if (outcome.accepted) {
+          assistVisionApproved = true;
+          return true;
+        }
+        if (outcome.explicit) assistVisionRefused = true;
+        return false;
+      }
       return tool.id === memoryIds.forget && memory.approveDeletion(String(args.ref), signal);
     },
   });
@@ -320,10 +419,15 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     agent.record(id, callId);
     if (id === task?.tool.id) taskCalls.add(callId);
     if (fileIds.has(id)) attachmentCalls.add(callId);
+    if (id === 'vision.inspect') {
+      visionCalls.add(callId);
+      if (visionHost.allowedImages().some((img) => img.fromSession)) sessionVisionCalls.add(callId);
+    }
     const log = answer.actions ??= [];
     if (phase === 'requested') {
+      const auxiliary = id === 'vision.inspect' || id === 'web.search' || id === 'web.read' ? 'DeepSeek Flash' : undefined;
       pending.set(callId, { index: log.length, start: performance.now() });
-      log.push({ title, summary: '执行中', status: 'pending' });
+      log.push({ title, summary: '执行中', status: 'pending', ...(auxiliary && { auxiliary }) });
     }
     const entry = pending.get(callId);
     if (entry && result) {
@@ -332,6 +436,9 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
           typeof result.data === 'object' && 'changed' in result.data && result.data.changed === true) {
         action.committed = true;
         committedMemory.add(callId);
+      }
+      if (result.status === 'success' && result.totalTokens !== undefined) {
+        action.tokens = result.totalTokens;
       }
       action.summary = result.summary;
       action.elapsed = Math.round(performance.now() - entry.start);
@@ -390,8 +497,8 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       fits,
       ...((preview?.research ?? research?.active()) && { windowBytes: 20_000 }),
       project(name, callId, content) {
-        if (excludedAttachments.has(callId) ||
-          (preview?.excludeAttachments && (attachmentCalls.has(callId) || fileIds.has(name)))) {
+        if (excludedAttachments.has(callId) || excludedVision.has(callId) ||
+          (preview?.excludeAttachments && (attachmentCalls.has(callId) || fileIds.has(name) || sessionVisionCalls.has(callId) || (name === 'vision.inspect' && !visionHost.allowedImages().some((img) => !img.fromSession))))) {
           return omitted('用户已取消本轮使用会话资料，旧资料结果已移除');
         }
         if (superseded.has(callId) || (preview && (taskCalls.has(callId) || name === task?.tool.id))) {
@@ -430,10 +537,18 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   }
   function excludeSessionFiles() {
     for (const id of attachmentCalls) excludedAttachments.add(id);
+    for (const id of sessionVisionCalls) excludedVision.add(id);
+    if (!visionHost.allowedImages().some((img) => !img.fromSession)) {
+      for (const id of visionCalls) excludedVision.add(id);
+    }
+  }
+  function approveAssistVision() {
+    assistVisionApproved = true;
+    assistVisionRefused = false;
   }
   function enableNetwork() {
     networkEnabled = true;
   }
-  return { access, research, task, online, hasTaskFiles, enableNetwork, excludeSessionFiles, allowUrls, previewTools,
+  return { access, research, task, online, hasTaskFiles, enableNetwork, excludeSessionFiles, approveAssistVision, allowUrls, previewTools,
     select: agent.select, previewTask, revise, restore, catalog, report, snapshot, projectSteps };
 }

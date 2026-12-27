@@ -106,6 +106,7 @@ function App() {
       ...revisionsOf(reply).flatMap((r) => r.materials?.filter((p) => p.reusable && !p.message) ?? []),
     ];
   }) ?? [];
+  const sharedImages = shared.filter((p) => !!p.imageUrl).length;
   const refreshModelOptions = useCallback(() => {
     void window.chat.accountStatus().then((status) => {
       if (status.availableModels?.length) setModelOptions(status.availableModels);
@@ -190,6 +191,7 @@ function App() {
       mentions: normalizedMentions(data),
       web: network,
       skipFiles: !!data.skipFiles,
+      ...(data.assistVision && !network && { assistVision: true }),
       model: chosenModel,
       thinkingEffort: chosenEffort,
       thinking: chosenEffort !== 'off',
@@ -238,6 +240,7 @@ function App() {
       mentions: normalizedMentions(frozen),
       web: frozenWeb,
       skipFiles: !!frozen.skipFiles || frozenWeb || linked,
+      ...(frozen.assistVision && !frozenWeb && !linked && { assistVision: true }),
       model: chosenModel,
       thinkingEffort: chosenEffort,
       thinking: chosenEffort !== 'off',
@@ -382,6 +385,7 @@ function App() {
         ...(materials.length && { materials }),
         ...(mentions.length && { mentions }),
         ...(snapshotWeb && { web: true }),
+        ...(snapshot.assistVision && !snapshotWeb && !linked && { assistVision: true }),
         ...(shared.length > 0 && effectiveSkip !== undefined ? { skipFiles: effectiveSkip } : effectiveSkip ? { skipFiles: true } : {}),
       });
       // 提交仅清除已确认的那份内容，避免覆盖用户刚写入的新内容，保留会话模型选择。
@@ -519,7 +523,7 @@ function App() {
           changeEffort={(effort) => setQueuedEffort(id, effort)}
           toggleThinking={() => toggleQueuedThinking(id)}
           withdraw={() => withdrawQueue(id)} discard={() => discardQueue(id)}/>}
-        <Composer key={'composer-' + id} shared={shared.length}
+        <Composer key={'composer-' + id} shared={shared.length} sharedImages={sharedImages}
           options={(options) => { clearSubmitError(id); patch(id, (d) => ({ ...d, ...options })); }}
           input={input} empty={!current} draft={draft} change={change}
           modelOptions={modelOptions}

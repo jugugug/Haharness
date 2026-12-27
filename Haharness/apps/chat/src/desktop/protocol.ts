@@ -36,6 +36,7 @@ export interface Revision {
   choices?: Choice[];
   web?: boolean;
   skipFiles?: boolean;
+  assistVision?: boolean;
   /** 接受本条追加前已向用户展示的公开回答片段（不含内部推理与工具协议）。 */
   before?: string;
   /** 关联资料已删除，before 仅保留供本地查看，禁止外发或跨会话检索。 */
@@ -46,7 +47,7 @@ export interface Revision {
 
 export type Intervention =
   | { type: 'pause' | 'resume' }
-  | { type: 'supplement'; text: string; materials?: Material[]; mentions?: Mention[]; web?: boolean; skipFiles?: boolean }
+  | { type: 'supplement'; text: string; materials?: Material[]; mentions?: Mention[]; web?: boolean; skipFiles?: boolean; assistVision?: boolean }
   | { type: 'approve' | 'reject'; ticket: string };
 
 export type Diagnostic = { revision?: number } & ((import('@haharness/loop').TraceEvent & { context?: number; compressed?: number }) |
@@ -103,6 +104,7 @@ export interface Message {
   thinkingEffort?: ReasoningEffort;
   thinkingConfirmed?: boolean;
   requestedModel?: string;
+  assistVision?: boolean;
   id: string;
   parent: string | null;
   role: 'user' | 'assistant';
@@ -123,7 +125,7 @@ export interface Message {
   references?: Reference[];
   usedNotes?: string[];
   memoryEvent?: string;
-  actions?: { committed?: boolean; query?: string; title: string; summary: string; status: 'pending' | 'success' | 'failed'; elapsed?: number }[];
+  actions?: { committed?: boolean; query?: string; title: string; summary: string; status: 'pending' | 'success' | 'failed'; elapsed?: number; auxiliary?: string; tokens?: number }[];
   memoryChanges?: { label: string; added?: string }[];
   pages?: { url: string; title: string }[];
   addedNote?: string;
@@ -149,7 +151,7 @@ export interface Thread extends Organization {
 }
 
 export type Action =
-  | { type: 'send'; mentions?: Mention[]; question: string; skipFiles?: boolean; web?: boolean; thinking?: boolean; thinkingEffort?: ReasoningEffort; model?: string; materials?: Material[] }
+  | { type: 'send'; mentions?: Mention[]; question: string; skipFiles?: boolean; web?: boolean; assistVision?: boolean; thinking?: boolean; thinkingEffort?: ReasoningEffort; model?: string; materials?: Material[] }
   | { type: 'edit'; target: string; question: string }
   | { type: 'regenerate' | 'resume' | 'retry' | 'continue'; target: string };
 

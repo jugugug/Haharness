@@ -13,6 +13,7 @@ export interface Draft {
   mentions?: DraftMention[];
   once?: boolean;
   skipFiles?: boolean;
+  assistVision?: boolean;
   text: string;
   parts: Part[];
   model?: DeepSeekModelId;
@@ -66,7 +67,7 @@ export function useDrafts() {
       const next = { ...all }, d = change(all[id] ?? emptyDraft);
       const hasModel = d.model && d.model !== defaultModelId;
       const hasEffort = d.thinkingEffort && d.thinkingEffort !== 'off';
-      if (!d.text && !d.parts.length && !d.thinking && !hasEffort && !hasModel && !d.once && d.skipFiles === undefined) {
+      if (!d.text && !d.parts.length && !d.thinking && !hasEffort && !hasModel && !d.once && !d.assistVision && d.skipFiles === undefined) {
         delete next[id];
       } else {
         next[id] = d;

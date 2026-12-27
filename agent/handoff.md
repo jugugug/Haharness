@@ -6,8 +6,8 @@
 
 **交给 Gemini 接手 [MODEL-001](backlog.md#model-001-deepseek-api-接入与能力完善)**。先读[重构动机](../Haharness/docs/decisions/0019-discovery.md#为什么要重构)、[组件归属](../Haharness/docs/decisions/0020-components.md)和[主模型与 Agent 可用能力](../Haharness/docs/decisions/0021-deepseek.md)，再从待办的阶段表进入专项计划。按[专项计划管理](agent.md#专项计划管理)维护，先验收账户与凭据。暂不接其他厂商。
 
-- **起点**　`dev/harness-components` 在 `592038f` 之后已完成 MODEL-001 第一阶段（`7fe7ccd`）与第二阶段（输入框选模、思考强度与 TD-004 修复；离线与桌面回归通过，实测待授权）。未推送或发布。
-- **当前推进路径**　进入 [MODEL-001 第三阶段](backlog.md#model-001-deepseek-api-接入与能力完善)（双模型贯通、Pro 使用 Flash 辅助识图）。模型实现位于 [deepseek/](../Haharness/packages/model/src/deepseek/chat.ts)，桌面账户管理位于 [account.ts](../Haharness/apps/chat/src/desktop/account.ts)。
+- **起点**　`dev/harness-components` 在 `592038f` 之后已完成 MODEL-001 第一阶段（`7fe7ccd`）、第二阶段（`dae1266`，含 TD-004 修复）与第三阶段（双模型贯通与 Pro 调用 Flash 辅助识图；离线与桌面回归通过，实测待授权）。未推送或发布。
+- **当前推进路径**　进入 [MODEL-001 第四阶段](backlog.md#model-001-deepseek-api-接入与能力完善)（独立 Search、Fetch、图片搜索与 OCR）。模型实现位于 [deepseek/](../Haharness/packages/model/src/deepseek/)，桌面账户管理位于 [account.ts](../Haharness/apps/chat/src/desktop/account.ts)。
 - **前序结果**　[跨模块发现](../Haharness/docs/evaluation.md#跨模块发现验收)与[组件归属](../Haharness/docs/evaluation.md#harness-组件归属验收)已验收，详见[归档](completed.md)。上轮 DeepSeek 实测已结束，176/500 次，授权不延续。真实调用按[日常验证](delivery.md#日常验证)另行确认。
 - **保留边界**　[CHAT-001 至 003](backlog.md#chat-001-隔轮追问图片时可能凭空回答)仍独立跟踪。遗忘时新增的关联检查无法追补过去已经删除的记忆。第二阶段调整模型与预算时一并修复 [TD-004 的多轮摘要超限](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。旧附件缺少标识的保守恢复与极端断电下 250 ms 刷盘窗口的限制仍在。
 

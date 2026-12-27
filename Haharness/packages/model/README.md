@@ -27,6 +27,8 @@ console.log(reply.text);
 
 `lookupWeb` 由 `createDeepSeekWeb` 提供，使用相同密钥和端点。每次只传入一个查询或链接及固定指令，声明对应的 [服务端联网工具](https://api-docs.deepseek.com/zh-cn/guides/web_tools/)。只有成功的服务端调用并有网页来源才返回摘要和 pages。摘要由模型生成，不能等同于网页原文。服务端决定实际搜索和抓取行为，可能产生额外费用。
 
+`inspectImage` 由 `createDeepSeekVision` 提供，作为有边界的辅助识图能力（默认调用 `deepseek-flash`，关闭思考、不携带对话历史、不开放工具或自主循环），仅接收 1 至 4 张本地解析后的 PNG/JPEG 数据 URL 和具体问题，返回观察正文与用量统计。
+
 ## 流式调用
 
 传入可选的 `onDelta` 回调开启流式模式。回调只接收新增片段。调用方可以通过 `AbortController.abort()` 停止生成。回调和取消信号只在本地工作，只有完整结束的消息才会作为 Promise 的成功结果返回。流式输出达到长度限制会抛出 ModelError 的子类 OutputLimitError，使用者可以保留已经接收的片段并提供续写操作。

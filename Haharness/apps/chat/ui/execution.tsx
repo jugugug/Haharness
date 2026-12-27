@@ -194,7 +194,9 @@ export function RunLog({ reply }: { reply: Message }) {
         return <div key={i}>{divider(i)}<div className="tool-step">
           {waiting ? <ShieldQuestion/> : running ? <LoaderCircle className="tool-spin"/> : a.status === 'success'
             ? <Check className="tool-ok"/> : <CircleAlert className="error"/>}
-          <strong>{a.title}</strong><span>{a.query && <b>“{a.query}” · </b>}<span>{waiting ? '等待确认' : a.status === 'pending' && !running ? '未完成' : a.summary}</span></span>
+          <strong>{a.title}</strong>
+          {a.auxiliary && <span className="aux-badge">辅助 · {a.auxiliary}{a.tokens !== undefined ? ` · ${a.tokens} tok` : ''}</span>}
+          <span>{a.query && <b>“{a.query}” · </b>}<span>{waiting ? '等待确认' : a.status === 'pending' && !running ? '未完成' : a.summary}</span></span>
           {a.elapsed !== undefined && <time>{a.elapsed < 1000 ? a.elapsed + ' ms' : (a.elapsed / 1000).toFixed(1) + ' 秒'}</time>}
         </div></div>;
       })}

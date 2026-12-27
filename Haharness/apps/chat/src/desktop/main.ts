@@ -32,6 +32,7 @@ function parseAction(value: unknown): Action {
         ...(model && { model }),
         ...(thinkingEffort !== undefined && { thinkingEffort }),
         ...('skipFiles' in value && value.skipFiles === true && { skipFiles: true }),
+        ...('assistVision' in value && value.assistVision === true && { assistVision: true }),
         question: text(question, maxQuestionLength),
         materials,
         web: 'web' in value && value.web === true,
@@ -79,7 +80,10 @@ function openWindow() {
   });
   try {
     chats = new Conversations(join(app.getPath('userData'), 'chats.sqlite'),
-      () => account.runtime(), 'search', { checkModel: (id) => account.checkModel(id) });
+      () => account.runtime(), 'search', {
+        checkModel: (id) => account.checkModel(id),
+        supportsImage: (id) => account.supportsImage(id),
+      });
   } catch {
     dialog.showErrorBox('无法打开本地会话', '无法读取或升级 chats.sqlite。请先备份数据库，再检查文件权限、可用空间和数据完整性。');
     window.destroy();
@@ -185,6 +189,7 @@ function openWindow() {
         ...(mentions && { mentions }),
         ...(rec.web === true && { web: true }),
         ...(typeof rec.skipFiles === 'boolean' && { skipFiles: rec.skipFiles }),
+        ...(rec.assistVision === true && { assistVision: true }),
       });
     }
     throw new Error('无效操作');

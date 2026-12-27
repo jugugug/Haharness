@@ -72,3 +72,7 @@
 .revision-row strong { font-weight:550; color:var(--text); margin-right:10px; }
 .revision-row p { margin:4px 0; padding-left:10px; border-left:2px solid var(--accent); white-space:pre-wrap; overflow-wrap:anywhere; }
 .revision-row small { display:block; margin-bottom:6px; }
+.aux-badge {
+  flex:none; padding:1px 6px; border-radius:5px; font-size:11px;
+  background:var(--tint); color:var(--secondary); white-space:nowrap;
+}

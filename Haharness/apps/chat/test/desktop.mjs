@@ -1,6 +1,7 @@
 import { checkComposerStability, checkLayout, checkPreferences, checkWhileWriting } from './appearance.mjs';
 import { checkAccountDesktop } from './account-desktop.mjs';
 import { checkModelSelectionDesktop } from './model-desktop.mjs';
+import { checkVisionDesktop } from './vision-desktop.mjs';
 import { checkAgent, checkDiagnostics, checkRecoveryAttachmentOrder, checkSecondRoundDesktop, checkThirdRoundDesktop } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -121,6 +122,9 @@ try {
   } else if (process.argv.includes('--model')) {
     await checkModelSelectionDesktop(page, app);
     console.log('Electron model selection desktop test passed');
+  } else if (process.argv.includes('--vision')) {
+    await checkVisionDesktop(page, app);
+    console.log('Electron vision desktop test passed');
   } else if (process.argv.includes('--round2')) {
     await checkSecondRoundDesktop(page, app);
     console.log('Electron round2 desktop test passed');
@@ -425,6 +429,7 @@ try {
   await checkThirdRoundDesktop(page, app);
   ({ page, app } = await checkRecoveryAttachmentOrder(page, app, profile, restart));
   await checkModelSelectionDesktop(page, app);
+  await checkVisionDesktop(page, app);
   await closeApp();
   await checkAccountDesktop();
   console.log('Electron offline smoke test passed');
