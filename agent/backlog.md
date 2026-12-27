@@ -6,9 +6,9 @@
 
 ## MODEL-001 DeepSeek API 接入与能力完善
 
-**开发中 · 五阶段及审查修复与交互优化已完成离线/桌面验收，待 Codex 复审 · 基线 bc6b12e · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [验收记录](../Haharness/docs/evaluation.md#model-001-阶段验收) · [交接基线](handoff.md#下一项工作)
+**开发中 · 五阶段及两轮 Codex 复审修复均已完成离线/桌面验收，待 Codex 复审 · 基线 4e0127a · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [验收记录](../Haharness/docs/evaluation.md#model-001-阶段验收) · [交接基线](handoff.md#下一项工作)
 
-**现状与目标**　全部五个阶段及本轮 Codex 独立审查发现的六项问题修复（录音迟到授权竞态、独立媒体服务纳入删密生命周期、语音转写安全合并草稿、TTS 仅外发可见正文、OCR 截断/不完整保护与多页部分成功、`/models` `effort.supported_levels` 全链路适配）和统一「模型与思考设置」紧凑浮层交互均已完成实现、离线回归（`npm run check` **278/278** 与本地示例）及全量 Electron 桌面模拟验收（`npm run test:desktop` 含 `--account` / `--model` / `--vision` / `--media` / `--stage5` 与明暗/窄窗实图核验）。真实 DeepSeek API 实测尚未执行（须待 Codex 独立复审通过后另行申请当轮费用授权）；按要求保留本待办及专项计划，暂不归档结项。
+**现状与目标**　全部五个阶段、首轮审查六项修复与统一「模型与思考设置」浮层交互，以及第二轮复审发现的四项问题修复（Electron `skia.win32-x64-msvc.node` 卸载原生崩溃、TTS 复用 `remark`/`rehype` 语法树单次提取可见正文、连续录音会话异步竞态隔离、窄窗模型浮层四边钳位与内部滚动）均已完成实现、离线回归（`npm run check` **279/279** 与本地示例）及 3 轮全量 Electron 桌面回归验收（含明暗/窄窗展开态实图核验）。真实 DeepSeek API 实测尚未执行（须待 Codex 独立复审通过后另行申请当轮费用授权）；按要求保留本待办及专项计划，暂不归档结项。
 
 | 阶段 | 交付与验收入口 | 状态 |
 | --- | --- | --- |
