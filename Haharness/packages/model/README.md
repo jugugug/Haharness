@@ -29,7 +29,7 @@ console.log(reply.text);
 
 `searchImages` 由 `createDeepSeekImageSearch` 提供，调用 `POST /v1/tools/search` 支持 `text_to_image` 与 `image_to_image`（剥离 `data:` 前缀传纯 Base64，可选归一化裁剪区域），仅返回公开来源元数据（标题、网页链接、站点名、尺寸、替代文本），绝不自动下载或加载第三方图片资源。
 
-`recognizeOcr` 由 `createDeepSeekOcr` 提供，调用 `POST /v1/tools/ocr`（`multipart/form-data` 严格仅传 `file` 与 `purpose` 两字段，支持 `text_recognition` 与 `rich_layout_recognition`），按 `index` 排序返回各页提取文字与 Token 用量。
+`recognizeOcr` 由 `createDeepSeekOcr` 提供，调用 `POST /v1/tools/ocr`（`multipart/form-data` 严格仅传 `file` 与 `purpose` 两字段，支持 `text_recognition` 与 `rich_layout_recognition`），按 `index` 排序返回各页提取文字、各页 `finishReason`、总页数 `pageCount` 与 Token 用量；服务端返回空 `pages` 时显式报 `MODEL_EMPTY`，保留 `finish_reason: "length"` 等截断标记与缺页信息，供宿主区分完整识别、截断与不完整响应。
 
 `inspectImage` 由 `createDeepSeekVision` 提供，作为有边界的辅助识图能力（默认调用 `deepseek-flash`，关闭思考、不携带对话历史、不开放工具或自主循环），仅接收 1 至 4 张本地解析后的 PNG/JPEG 数据 URL 和具体问题，返回观察正文与用量统计。
 
@@ -60,7 +60,7 @@ const reply = await core.run(generateText, {
 
 ### 结构化消息的选模与思考强度
 
-`generateMessage` 与 `generateText` 均支持可选的 `model`（默认 `deepseek-flash`，产品目录支持 `deepseek-flash` 与 `deepseek-v4-pro`，通过 `resolveDeepSeekModels` 与 `GET /models` 结果保守求交集）。
+`generateMessage` 与 `generateText` 均支持可选的 `model`（默认 `deepseek-flash`，产品目录支持 `deepseek-flash` 与 `deepseek-v4-pro`，通过 `resolveDeepSeekModels` 与 `GET /models` 结果保守求交集，并结合 `effort.supported_levels` 计算各模型可用思考档位；元数据明确给出 `supported_levels: []` 时仅允许关闭思考，元数据缺失时回退静态规格并标记 `effortVerified: false`，另导出 `isEffortSupported` 供宿主校验）。
 
 `generateMessage` 的 `reasoningEffort` 支持 `'off' | 'low' | 'high' | 'max'`（兼容旧版布尔 `thinking`）：关闭时发送 `thinking: { type: 'disabled' }`；开启并指定档位时发送 `thinking: { type: 'enabled' }` 与 `reasoning_effort: 'low' | 'high' | 'max'`。开启后用 `onThinking` 通知收到思考信号，回调不提供原文。适配器遵循 [DeepSeek 思考模式协议](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)，以本轮返回的工具调用数组为弱引用键，在同一个实现内回传工具步骤需要的协议片段。后续步骤要保留原始 `toolCalls` 数组，不要复制或反序列化它。缺失配对时拒绝继续。思考正文不进入普通历史、事件或导出。纯文本和独立网页查询仍关闭思考。
 
@@ -76,6 +76,6 @@ ModelError.code 提供可机器识别的协议、网络、超时、服务端、�
 
 DeepSeek 厂商实现归入 `src/deepseek/`，通过包公开入口导出 `listDeepSeekModels`、`getDeepSeekBalance` 与 `verifyDeepSeekAccount`：
 
-- `listDeepSeekModels` 请求 `GET /models`，保守解析可用模型与可选元数据（窗口大小、输入输出模态等），不发送对话或试聊。
+- `listDeepSeekModels` 请求 `GET /models`，保守解析可用模型与可选元数据（窗口大小、输入输出模态及 `effort.supported_levels` / `effort.default_level` 等），不发送对话或试聊。
 - `getDeepSeekBalance` 请求 `GET /user/balance`，返回账户是否可用与分币种余额明细（总额、赠金、充值）。字段缺失或格式异常时显式报 `MODEL_PROTOCOL_INVALID`，绝不把缺失值显示为零。
 - `verifyDeepSeekAccount` 依次验证模型列表与余额；若余额查询单独出现非鉴权失败，保留已验证模型并带回错误详情。这些管理函数仅供宿主使用，不注册到 Agent 工具目录。

@@ -6,9 +6,9 @@
 
 ## MODEL-001 DeepSeek API 接入与能力完善
 
-**开发中 · 五阶段离线与桌面验收通过，待实测授权或确认结项 · 基线 592038f · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [验收记录](../Haharness/docs/evaluation.md#model-001-阶段验收) · [交接基线](handoff.md#下一项工作)
+**开发中 · 五阶段及审查修复与交互优化已完成离线/桌面验收，待 Codex 复审 · 基线 bc6b12e · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [验收记录](../Haharness/docs/evaluation.md#model-001-阶段验收) · [交接基线](handoff.md#下一项工作)
 
-**现状与目标**　全部五个阶段均已完成实现、离线回归（`npm run check` 272/272 与本地示例）及全量 Electron 桌面模拟验收（`npm run test:desktop` 含 `--account` / `--model` / `--vision` / `--media` / `--stage5`），并已完成各阶段独立本地提交（含 TD-004 修复）。真实 DeepSeek API 实测尚未执行（须另行获批费用授权）；待负责人确认是否安排真实 API 实测，或确认直接归档至已完成任务并按[专项计划管理](agent.md#专项计划管理)移除本计划。
+**现状与目标**　全部五个阶段及本轮 Codex 独立审查发现的六项问题修复（录音迟到授权竞态、独立媒体服务纳入删密生命周期、语音转写安全合并草稿、TTS 仅外发可见正文、OCR 截断/不完整保护与多页部分成功、`/models` `effort.supported_levels` 全链路适配）和统一「模型与思考设置」紧凑浮层交互均已完成实现、离线回归（`npm run check` **278/278** 与本地示例）及全量 Electron 桌面模拟验收（`npm run test:desktop` 含 `--account` / `--model` / `--vision` / `--media` / `--stage5` 与明暗/窄窗实图核验）。真实 DeepSeek API 实测尚未执行（须待 Codex 独立复审通过后另行申请当轮费用授权）；按要求保留本待办及专项计划，暂不归档结项。
 
 | 阶段 | 交付与验收入口 | 状态 |
 | --- | --- | --- |

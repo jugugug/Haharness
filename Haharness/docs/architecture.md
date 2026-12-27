@@ -20,7 +20,7 @@
 
 Chat 在 [sources.ts](../apps/chat/src/desktop/sources.ts) 选择受信任来源。每组操作同时声明顺序、绑定方法和宿主开放条件。绑定时按实际工具建立可见性判断，缺少规则默认关闭。只读扩展仍经专用入口。工具目录、发现和修订预览复用同一判断。移除工具声明不会替用户关闭记忆设置。Task、研究工作区可缺省，失效的提及仍会拒绝。
 
-应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、searchImages、recognizeOcr、transcribeAudio、synthesizeSpeech、inspectImage、runLoop 和 buildContext。Flash 与 Pro 共用同一套来源装配、工具注册表与 Loop；联网检索与抓取通过独立 `POST /v1/tools/search` 与 `POST /v1/tools/fetch` 服务承接（不经过额外 Flash 搜索推理），声明式 `chat.imageSearch` 来源仅在无本地文件的联网任务按需开放 `web.image_search`（以文搜图，拦截私人信息与图片数据 URL）；以图搜图、OCR、语音识别（ASR）与语音朗读（TTS）均走宿主侧显式操作入口（[media-services.ts](../apps/chat/src/desktop/media-services.ts)），强制外发确认、不暴露给 Agent 工具目录：仅外发用户勾选的单张图片/已隔离单页图片、明确选择或本次主动录制的音频、或当前回答的可见正文（不含思考与工具协议），麦克风权限仅在用户主动点击录制期间由主进程短暂放行纯音频采集并在结束/取消/关闭时立即释放，桌面 CSP 仅放行本地 `media-src blob:` 播放合成音频。若所选主模型不支持原生图片输入，宿主通过声明式 `chat.vision` 来源按授权提供 `vision.inspect`，仅凭宿主校验后的图片引用（`img1` 等）调用有边界的 `inspectImage`（DeepSeek Flash），不传历史对话或本机路径，停止与撤权后拦截迟到结果并将用量与辅助服务标记并入任务记录。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
+应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、searchImages、recognizeOcr、transcribeAudio、synthesizeSpeech、inspectImage、runLoop 和 buildContext。Flash 与 Pro 共用同一套来源装配、工具注册表与 Loop；联网检索与抓取通过独立 `POST /v1/tools/search` 与 `POST /v1/tools/fetch` 服务承接（不经过额外 Flash 搜索推理），声明式 `chat.imageSearch` 来源仅在无本地文件的联网任务按需开放 `web.image_search`（以文搜图，拦截私人信息与图片数据 URL）；以图搜图、OCR、语音识别（ASR）与语音朗读（TTS）均走宿主侧显式操作入口（[media-services.ts](../apps/chat/src/desktop/media-services.ts)），强制外发确认、不暴露给 Agent 工具目录：仅外发用户勾选的单张图片/已隔离单页图片、明确选择或本次主动录制的音频、或经 [speech-text.ts](../apps/chat/src/desktop/speech-text.ts) 在前端与宿主双端剥离不可见 Markdown/HTML 注释与链接目标后的可见回答正文（不含思考与工具协议）；OCR 逐页检查 `finish_reason`、空结果与缺页，截断/不完整页绝不替换原图并支持多页部分成功；麦克风权限仅在用户主动点击录制期间由主进程短暂放行纯音频采集，前端以单调会话状态机处理等待授权、取消、关闭面板、切换会话与组件卸载，丢弃迟到授权并立即释放设备，桌面 CSP 仅放行本地 `media-src blob:` 播放合成音频。若所选主模型不支持原生图片输入，宿主通过声明式 `chat.vision` 来源按授权提供 `vision.inspect`，仅凭宿主校验后的图片引用（`img1` 等）调用有边界的 `inspectImage`（DeepSeek Flash），不传历史对话或本机路径，停止与撤权后拦截迟到结果并将用量与辅助服务标记并入任务记录。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
 
 1. [Chat](../apps/chat/src/desktop/tools.ts) 绑定本轮权限与数据来源。[Memory 工具](../packages/memory/src/memory-tools.ts) 管理个人记忆。memory.search 和 memory.read 可读取关于你和已保存记忆，memory.save、memory.update、memory.forget 执行单条变更。history.list、history.search 和 history.read 只访问其他会话可引用的问答。阅读引用只在本轮有效。
 2. [Ability](../packages/ability/README.md) 在每次执行前检查参数和权限。web.search 和 web.read 通过可替换查询函数使用独立 `lookupWeb`（Search / Fetch），本次发送选择联网或明确授予深度研究后才允许联网；`web.image_search` 同样受无本地文件与联网授权约束。
@@ -69,7 +69,7 @@ apps/chat 的运行环境读取本地配置
 
 ### 第二阶段的桌面状态
 
-[输入草稿](../apps/chat/ui/drafts.tsx)以会话 ID 隔离，空 ID 代表新对话。主输入框在生成期间默认直接向当前任务追加修订，主框「深度思考」保持禁用并如实显示本轮固定态；显式排队创建单条独立卡片并冻结当时的文字、资料、提及、手动联网与旧文件排除规则，并在卡片上提供独立「深度思考」开关，同时立即释放主输入框，绑定具体 `runId` 仅在目标运行非回滚正常完成时自动发送一次，与当前草稿和运行中任务三路隔离。主进程通过 [validate.ts](../apps/chat/src/desktop/validate.ts) 统一校验首次发送与运行中修订的资料数量、长度、提及和冲突。已发送的附件或引用保存在用户消息或回答的 `revisions` 字段中，原始片段只在所属轮次计入输入预算，记忆写入证据仍只取用户原话。用户本地搜索可以查看归档、修订片段和材料，不会自动扩大历史工具范围。
+[输入草稿](../apps/chat/ui/drafts.tsx)以会话 ID 隔离，空 ID 代表新对话；主输入框与排队卡片复用统一的[模型与思考设置控件](../apps/chat/ui/model-picker.tsx)（按 `/models` 的 `effort.supported_levels` 动态开放分档滑块，缺失时回退静态规格，不静默降级用户选择）。主输入框在生成期间默认直接向当前任务追加修订，主框统一模型/思考入口保持禁用并如实显示本轮固定值；显式排队创建单条独立卡片并冻结当时的文字、资料、提及、手动联网与旧文件排除规则，并在卡片上提供独立的统一模型/思考设置，同时立即释放主输入框，绑定具体 `runId` 并在出队前复验模型可用性与思考档位支持，仅在目标运行非回滚正常完成时自动发送一次，与当前草稿和运行中任务三路隔离。主进程通过 [account.ts](../apps/chat/src/desktop/account.ts) 的 `checkModel` 校验模型与思考强度组合，通过 [validate.ts](../apps/chat/src/desktop/validate.ts) 统一校验首次发送与运行中修订的资料数量、长度、提及和冲突。已发送的附件或引用保存在用户消息或回答的 `revisions` 字段中，原始片段只在所属轮次计入输入预算，记忆写入证据仍只取用户原话。用户本地搜索可以查看归档、修订片段和材料，不会自动扩大历史工具范围。
 
 会话头元数据记录手动标题、置顶、分组和归档。导出和外链确认在主进程执行，页面不能指定本地写入路径。回答仅从本地打包资源加载代码高亮、KaTeX 样式与字体。详细取舍见[决策 0008](decisions/0008-chat-turns.md)。
 
@@ -91,7 +91,7 @@ Chat 有终端和桌面两种入口。两者复用 [运行环境](../apps/chat/s
 
 模型实现按 SSE 事件解码，不假设一个网络包恰好是一段文本。每个文本片段经回调和受限 IPC 送入 React 页面。先原子保存问题和生成占位，再按约 250 毫秒的时间窗口写入新增后的回答，终态覆盖同一记录。替换完整回答期间临时保存原回答用于回滚，成功后移除回滚数据及失效的后续消息（并保留原回答尚未处理的 `rolledBackRevisions`）。旧 threads 表在事务内一次性迁移，重启时将遗留的生成状态恢复为中断或回滚到原回答并合并保留已落库的运行中追加内容。渲染进程不持有密钥、网络请求权限或原始 IPC 对象。Markdown 禁止执行内嵌 HTML 和远程图片。
 
-当前应用在本机运行。推理调用 DeepSeek 的远程 API，发送选中的上下文、可用工具说明和本轮操作结果。密钥只用于请求认证，不放入消息、聊天库、草稿、日志或诊断包。桌面端通过[账户管理器](../apps/chat/src/desktop/account.ts)管理 DeepSeek 凭据，优先读取 Electron `safeStorage` 加密存储的本机密钥（不可安全加密时拒绝静默落盘明文），其次回退环境变量 `DEEPSEEK_API_KEY` 与 `.env` 且不改写外部配置；保存或删除时重建 Runtime 并原子切换，在途任务沿用原凭据，删除前检查并允许停止活动任务；验证与余额查询（`GET /models`、`GET /user/balance`）仅限宿主设置页调用，不注册到 Agent 工具目录。
+当前应用在本机运行。推理调用 DeepSeek 的远程 API，发送选中的上下文、可用工具说明和本轮操作结果。密钥只用于请求认证，不放入消息、聊天库、草稿、日志或诊断包。桌面端通过[账户管理器](../apps/chat/src/desktop/account.ts)管理 DeepSeek 凭据，优先读取 Electron `safeStorage` 加密存储的本机密钥（不可安全加密时拒绝静默落盘明文），其次回退环境变量 `DEEPSEEK_API_KEY` 与 `.env` 且不改写外部配置；保存或删除时重建 Runtime 并原子切换：更换密钥时在途任务沿用原凭据；删除密钥时将 Conversations 与全部独立媒体服务（`mediaOps`：OCR、以图搜图、ASR、TTS）统一计入活动任务并递增 `credentialDeletionEpoch()`，删除前提示并中止所有活动任务，阻断多页 OCR 后续页继续携带旧凭据外发并拦截迟到结果；验证与余额查询（`GET /models`、`GET /user/balance`，含 `effort.supported_levels` 持久化）仅限宿主设置页调用，不注册到 Agent 工具目录。
 
 ## 谁决定用什么能力
 
