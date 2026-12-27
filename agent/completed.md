@@ -4,6 +4,10 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-010 可选来源与提示
+
+**已完成 · 2026-12-27 · 未发布**　[Chat 指令](../Haharness/apps/chat/src/desktop/instructions.ts) 升至 `chat-4.8.1`，记忆与召回提示按任务可见目录生成，浏览历史的具体工具由宿主提供。仅绑定申请工具时接入申请通道。逐一移除记忆、历史、权限来源的[回归](../Haharness/apps/chat/test/discovery.test.ts)验证提示、查找结果、基础资料和用户主动提及。
+
 ## CORE-009 记忆写入与召回一致性
 
 **已完成 · 2026-12-27 · 未发布**　[Chat](../Haharness/apps/chat/src/desktop/history.ts) 按检索使用的用户正文排除遗忘关联轮次，含旧版追加。新增记忆使旧概览失效，更新和删除同时遮蔽旧读取，未写入不触发。见[跨会话与同轮测试](../Haharness/apps/chat/test/memory.test.ts)。[Memory 独立测试](../Haharness/packages/memory/test/personal.test.ts)覆盖明确禁止记忆时直接保存与更新失败。未删除原聊天，无法从已删除的记忆重建过去漏记的关联。

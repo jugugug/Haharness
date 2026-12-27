@@ -28,9 +28,11 @@ export function memoryInstructions(state: NotebookState, canSave: boolean, canFo
   ].filter(Boolean).join('\n');
 }
 
-export function recallInstructions(state: Pick<NotebookState, 'history'>) {
+export function recallInstructions(state: Pick<NotebookState, 'history'>,
+  options: { overview?: boolean; browse?: string } = {}) {
   return [
-    '询问发过哪些消息、聊过什么时，若可用，先用 recall.overview 看范围，再用 history.list 按 role=user 浏览其他会话用户发言。默认按主题概括并举例，注明覆盖范围，不必穷举。查具体作品仍用 recall.search。',
+    '询问发过哪些消息、聊过什么时，' + (options.overview ? '先用 recall.overview 看范围。' : '') +
+      (options.browse ?? '') + '默认按主题概括并举例，注明覆盖范围，不必穷举。查具体作品仍用 recall.search。',
     '要找以前的作品、内容、方案或未限定范围的“记忆”，优先用 recall.search 默认范围查全部已授权来源，别把用户的“记忆”局限于个人资料。只查一处无果时换范围或关键词。要求阅读时用 recall.read，长文按 nextOffset 继续，说明未读完部分。本会话早期原文可用 current 回查。指定只查某一范围时严格遵守。',
     state.history ? '仅在需要旧会话细节时按需查阅，查到候选不等于读过原文。' : '参考其他会话已关闭。此时无法读取原文，不推断原文已丢失或被删除。',
   ].join('\n');

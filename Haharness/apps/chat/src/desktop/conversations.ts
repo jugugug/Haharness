@@ -1,6 +1,6 @@
 import { attachments, type ActiveMaterial } from './attachments.js';
 import { Extracts } from './summary.js';
-import { memoryIds, noRetention } from '@haharness/memory';
+import { noRetention } from '@haharness/memory';
 import { Execution } from './execution.js';
 import { moduleResolver, type DiscoveryMode } from './sources.js';
 import { runLoop, remainingBudget, recordUsage, revisionDefaults } from '@haharness/loop';
@@ -719,20 +719,15 @@ export class Conversations {
       const simBlockNet = simHasFiles || (!simOnline && simHasAvailable);
       const previewAnswer = preview ? { ...answer, ...(preview.extraPrivate && { privateTurn: true }),
         revisions: [...revisionsOf(answer), { id: 'preview', created: 0, text: '' }] } : answer;
-      const canSaveNow = preview
+      const visible = preview
         ? tools.previewTools(preview.extraMentions, preview.extraWeb, preview.skipFiles, preview.newLocalFiles, preview.extraPrivate)
-          .some((t) => t.id === memoryIds.save)
-        : !!tools.catalog.get(memoryIds.save);
-      const canForgetNow = preview
-        ? tools.previewTools(preview.extraMentions, preview.extraWeb, preview.skipFiles, preview.newLocalFiles, preview.extraPrivate)
-          .some((t) => t.id === memoryIds.forget)
-        : !!tools.catalog.get(memoryIds.forget);
-      const bg = chatBackground(tools.snapshot(), previewAnswer,
-        canSaveNow, canForgetNow, simOnline, sources,
+        : tools.catalog.list();
+      const ids = new Set(visible.map(t => t.id));
+      const bg = chatBackground(tools.snapshot(), previewAnswer, ids, simOnline, sources,
         (source) => this.extracts.read(source), factor, eligible, unfinished);
       const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet) : tools.access.context();
       if (abilityInfo) bg.system += '\n' + abilityInfo;
-      if (modules.planner && tools.task && core.has(runLoop) && tools.catalog.get(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;
+      if (modules.planner && tools.task && core.has(runLoop) && ids.has(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;
       let minimalTaskUsed = false;
       const currentTask = tools.task?.context();
       if (currentTask) {

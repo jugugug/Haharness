@@ -147,3 +147,38 @@ test('修订预检与实际请求共用装配的计数器，拒绝超限修订�
   assert.equal(reply.status, 'complete');
   assert.deepEqual(reply.revisions?.map(r => r.text), [text]);
 });
+
+test('提示与查找遵守实际来源，缺少申请通道仍能显式提及', async t => {
+  for (const absent of ['memory.personal', 'chat.history', 'ability.permissions']) {
+    const requests: MessageInput[] = [];
+    const runtime = assemble([...chatSources.filter(s => s.id !== absent), { id: 'mock', install({ register }) {
+      register(runLoop, boundedLoop);
+      register(lookupWeb, () => { throw new Error('不应联网'); });
+      register(generateMessage, input => {
+        requests.push(input);
+        return requests.length === 1 ? { model: 'mock', text: '', toolCalls: [
+          { id: 'find', name: 'agent.find', arguments: JSON.stringify({ query: '深度研究' }) },
+        ] } : { model: 'mock', text: '完成' };
+      });
+    } }]);
+    const db = new Conversations(':memory:', () => runtime);
+    t.after(() => db.close());
+    db.change(db.notebook().revision, { type: 'options', key: 'history', value: true });
+    db.change(db.notebook().revision, { type: 'save', text: '项目云帆', usage: 'lookup' });
+    db.change(db.notebook().revision, { type: 'save', text: '称呼青叶', usage: 'base' });
+    await db.ask('a', { type: 'send', question: '查找' }, noop, noop);
+    const prompt = requests[0]!.messages[0]!.content;
+    assert.match(requests[0]!.messages[1]!.content, /称呼青叶/);
+    assert.equal(prompt.includes('memory.search'), absent !== 'memory.personal');
+    assert.equal(prompt.includes('recall.search'), absent !== 'memory.personal');
+    assert.equal(prompt.includes('history.list'), absent !== 'chat.history');
+    assert.equal(prompt.includes('tools.request'), absent !== 'ability.permissions');
+    const receipt = requests[1]!.messages.at(-1)!;
+    assert.equal(receipt.role, 'tool');
+    assert.equal(receipt.content.includes('"mode":"ask"'), absent !== 'ability.permissions');
+    if (absent === 'ability.permissions') {
+      await db.ask('b', { type: 'send', question: '@深度研究', mentions: [{ id: 'deep_research', offset: 0 }] }, noop, noop);
+      assert.ok(requests.at(-1)!.tools.some(tool => tool.id === 'research.record'));
+    }
+  }
+});

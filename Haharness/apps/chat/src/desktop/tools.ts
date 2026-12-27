@@ -3,7 +3,7 @@ import type { ChatModules } from './sources.js';
 import { recallTools, type RecallEntry } from '@haharness/memory';
 import { validateToolNames, ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
 import { memoryIds, memoryInvalidates, memoryTools, noRetention, pageFields, unsafe, rankRecords } from '@haharness/memory';
-import { taskAccess, agentAccess, research as researchAbility, createCatalog, defineTool, normalizeTasks, ToolError, toolset, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
+import { type AccessHost, taskAccess, agentAccess, research as researchAbility, createCatalog, defineTool, normalizeTasks, ToolError, toolset, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
 import type { History } from './history.js';
 import { historyCandidates, hasLocalFileDerivation } from './recall.js';
 import type { Execution } from './execution.js';
@@ -60,13 +60,13 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   const hasTaskFiles = () => !!hadAttachedFiles?.() || !!answer.reused?.length || !!user.materials?.some((m) => !m.message) ||
     revisionsOf(answer).some((r) => r.materials?.some((m) => !m.message));
   const { abilities } = modules;
-  const access = taskAccess(abilities, selected, {
-    ...(execution && { request: execution.requestTools.bind(execution) }),
+  const host: AccessHost = {
     blocksNetworkRequest: () => hasTaskFiles() || (!online() && hasAvailableFiles()),
     validateSelection(item) {
       if (hasTaskFiles() && item.network) throw new Error('当前任务已包含本地文件，不能在运行中开启联网或联网能力。');
     },
-  });
+  };
+  const access = taskAccess(abilities, selected, host);
   const { grants } = access;
   const research = modules.workspace?.(() => grants.has(researchAbility.id), state => {
     if (answer.run) answer.run.research = state;
@@ -247,6 +247,8 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   const groups = modules.bind({
     memory: memory.tools, recall: unified.tools, files, task, searchHistory, overview: unified.overview, history: historyTools, web, research, request: access.request,
   });
+  // 只有绑定了申请工具，授权说明、预检与查找才共享申请通道。用户显式提及仍有效。
+  if (execution && groups.tools.includes(access.request)) host.request = execution.requestTools.bind(execution);
   // 预检与实际请求共用可见性规则。参数与副作用在调用前另外复查。
   interface Preview {
     mentions: readonly string[];
