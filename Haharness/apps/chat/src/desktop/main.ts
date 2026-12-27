@@ -1,5 +1,5 @@
 import { chatSources } from './sources.js';
-import { parseLocal } from './parse-local.js';
+import { disposeLocalParser, parseLocal } from './parse-local.js';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, shell, type IpcMainInvokeEvent } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -343,6 +343,7 @@ function openWindow() {
     micArmed = false;
     for (const controller of mediaOps.values()) controller.abort();
     mediaOps.clear();
+    void disposeLocalParser();
     chats.close();
   });
   window.once('ready-to-show', () => window.show());

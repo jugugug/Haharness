@@ -11,8 +11,8 @@ import { Conversations, chatSources } from '@haharness/chat/conversations';
 import { chatTools } from '../dist/desktop/tools.js';
 import { History, message } from '../dist/desktop/history.js';
 import { parseDocument } from '../dist/desktop/documents.js';
-import { parseLocal } from '../dist/desktop/parse-local.js';
-import { card, report, officeExamples } from './fixtures.mjs';
+import { disposeLocalParser, parseLocal } from '../dist/desktop/parse-local.js';
+import { card, labeledCard, report, officeExamples } from './fixtures.mjs';
 
 const noop = () => {};
 const ask = (db, question, opts = {}, id = 'one') => db.ask(id, { type: 'send', question, ...opts }, noop, noop);
@@ -24,6 +24,44 @@ test('PDF 文字页和扫描页顺序、图片与原始路径隔离', async () =
   assert.match(parts[2].imageUrl, /^data:image\/jpeg/);
   assert.equal((await parseDocument('图.png', card()))[0].location, '480 × 200 · 首帧');
   assert.throws(() => parseLocal('test.txt', 'file:///path'), /10 MB/);
+});
+
+test('parseLocal 连续并发解析多张图片/PDF、异常恢复与释放后重建 Worker 均保持稳定', async (t) => {
+  t.after(() => disposeLocalParser());
+  const toAb = (buf) => Uint8Array.from(buf).buffer;
+  const imgA = labeledCard('IMG-A', '#b91c1c', 240, 120);
+  const imgB = labeledCard('IMG-B', '#15803d', 200, 100);
+  const pdfBuf = report();
+
+  // 模拟短时间内连续提交多份图片与 PDF（覆盖复用 Worker 与按需固定原生 Skia 句柄）
+  const firstBatch = await Promise.all([
+    parseLocal('a.png', toAb(imgA)),
+    parseLocal('b.png', toAb(imgB)),
+    parseLocal('c.pdf', toAb(pdfBuf)),
+    parseLocal('d.txt', toAb(Buffer.from('纯文本内容'))),
+    parseLocal('e.png', toAb(imgA)),
+  ]);
+  assert.equal(firstBatch[0][0].location, '240 × 120 · 首帧');
+  assert.equal(firstBatch[1][0].location, '200 × 100 · 首帧');
+  assert.equal(firstBatch[2].length, 3);
+  assert.match(firstBatch[3][0].text, /纯文本内容/);
+  assert.equal(firstBatch[4][0].location, '240 × 120 · 首帧');
+
+  // 损坏文件报错后常驻 Worker 仍能正常服务后续解析
+  await assert.rejects(parseLocal('broken.png', toAb(Buffer.from('not-a-png'))), /图片无法识别/);
+  const afterError = await parseLocal('ok.png', toAb(imgB));
+  assert.equal(afterError[0].location, '200 × 100 · 首帧');
+
+  // 释放 Worker 后再发起图片/PDF 解析可平滑重建且不崩溃
+  await disposeLocalParser();
+  const afterDispose = await Promise.all([
+    parseLocal('r1.png', toAb(imgA)),
+    parseLocal('r2.pdf', toAb(pdfBuf)),
+    parseLocal('r3.png', toAb(imgB)),
+  ]);
+  assert.equal(afterDispose[0][0].location, '240 × 120 · 首帧');
+  assert.equal(afterDispose[1].length, 3);
+  assert.equal(afterDispose[2][0].location, '200 × 100 · 首帧');
 });
 
 test('Word 按正文段落，Excel 解析关系和共享字符串，只读取缓存值', async () => {

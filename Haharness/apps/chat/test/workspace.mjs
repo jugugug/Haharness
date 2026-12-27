@@ -1,4 +1,4 @@
-import { report } from './fixtures.mjs';
+import { card, report } from './fixtures.mjs';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
@@ -284,6 +284,25 @@ export async function checkDocuments(page, app) {
   await page.screenshot({ path: 'build/desktop-decision.png', scale: 'css' });
   await page.getByText('取消固定').click();
   await page.locator('.pinned-decision').waitFor({ state: 'hidden' });
+
+  // 原生 Skia / Worker 生命周期压力回归：通过真实 chat:parse IPC 连续并发提交多份图片与扫描 PDF
+  const pngBytes = Array.from(card());
+  const pdfBytes = Array.from(report());
+  const parsedBatch = await page.evaluate(async ({ png, pdf }) => {
+    const toAb = (arr) => Uint8Array.from(arr).buffer;
+    const tasks = [];
+    for (let i = 0; i < 12; i++) {
+      tasks.push(window.chat.parseFile(`stress-${i}.png`, toAb(png)));
+    }
+    for (let i = 0; i < 3; i++) {
+      tasks.push(window.chat.parseFile(`stress-${i}.pdf`, toAb(pdf)));
+    }
+    const results = await Promise.all(tasks);
+    return results.map((segs) => segs.length);
+  }, { png: pngBytes, pdf: pdfBytes });
+  assert.equal(parsedBatch.length, 15);
+  assert.ok(parsedBatch.slice(0, 12).every((n) => n === 1));
+  assert.ok(parsedBatch.slice(12).every((n) => n === 3));
 
   // CHAT-007: 统一输入框与连续消息时间线、首字前与输出中追加、三方队列隔离与完成瞬间竞态
   await checkUnifiedComposerAndQueue(page, app);
