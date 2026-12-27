@@ -95,10 +95,10 @@ export async function checkWorkspace(page, app, profile) {
   const toc = page.locator('.reading');
   assert.equal(await fold.innerText(), '');
   assert.ok(await actions.locator('.icon svg').evaluateAll((icons) =>
-    icons.length === 4 && icons.every((icon) => icon.getBoundingClientRect().width <= 13)));
+    icons.length === 5 && icons.every((icon) => icon.getBoundingClientRect().width <= 13)));
   const replyTitles = await actions.locator('> button').evaluateAll((btns) => btns.map((b) => b.title));
   assert.match(replyTitles[0] ?? '', /^(?:复制回复|已复制)$/);
-  assert.deepEqual(replyTitles.slice(1), ['重新生成', '更多操作', '收起回答']);
+  assert.deepEqual(replyTitles.slice(1), ['朗读回答', '重新生成', '更多操作', '收起回答']);
   assert.ok(await toc.locator('summary').evaluate((e) => {
     const style = getComputedStyle(e);
     return e.textContent === '目录' && style.fontFamily.includes('Noto Serif SC') &&

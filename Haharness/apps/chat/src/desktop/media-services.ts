@@ -3,8 +3,12 @@ import {
   ModelError,
   recognizeOcr,
   searchImages,
+  synthesizeSpeech,
+  transcribeAudio,
   type ImageSearchHit,
   type OcrPurpose,
+  type TtsAudioFormat,
+  type TtsVoiceId,
 } from '@haharness/model';
 
 const imageDataUrlRe = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+=*)$/;
@@ -173,5 +177,104 @@ export async function runHostOcr(
     pages: results,
     ...(hasInputTokens && { inputTokens }),
     ...(hasOutputTokens && { outputTokens }),
+  };
+}
+
+export interface HostAsrInput {
+  readonly confirmed: boolean;
+  readonly fileName: string;
+  readonly mimeType: string;
+  readonly bytes: Uint8Array;
+}
+
+export interface HostAsrOutput {
+  readonly text: string;
+  readonly durationMs?: number;
+  readonly requestId?: string;
+}
+
+/**
+ * 宿主侧显式语音识别入口。
+ * 必须由用户明确选择音频或主动录制后确认外发，不向 Agent 开放，也不自动发送草稿或授予任何提及权限。
+ */
+export async function runHostAsr(
+  core: RunContext,
+  input: HostAsrInput,
+  signal?: AbortSignal,
+): Promise<HostAsrOutput> {
+  if (!input.confirmed) {
+    throw new ModelError('语音识别需要明确确认外发授权，未发送任何音频。', 'MODEL_ERROR');
+  }
+  if (!core.has(transcribeAudio)) {
+    throw new ModelError('当前未装配 DeepSeek 语音识别服务。', 'MODEL_ERROR');
+  }
+  const fileName = typeof input.fileName === 'string' && input.fileName.trim()
+    ? input.fileName.trim().slice(0, 160)
+    : 'recording.wav';
+  const mimeType = typeof input.mimeType === 'string' && input.mimeType.trim()
+    ? input.mimeType.trim().slice(0, 80)
+    : 'audio/wav';
+  if (!(input.bytes instanceof Uint8Array) || !input.bytes.byteLength) {
+    throw new ModelError('音频内容为空，无法识别。', 'MODEL_ERROR');
+  }
+  const res = await core.run(transcribeAudio, {
+    fileName,
+    mimeType,
+    bytes: input.bytes,
+    ...(signal ? { signal } : {}),
+  });
+  return {
+    text: res.text,
+    ...(res.durationMs !== undefined && { durationMs: res.durationMs }),
+    ...(res.requestId && { requestId: res.requestId }),
+  };
+}
+
+export interface HostTtsInput {
+  readonly confirmed: boolean;
+  readonly text: string;
+  readonly voiceId?: TtsVoiceId;
+  readonly format?: TtsAudioFormat;
+  readonly filterMarkdown?: boolean;
+}
+
+export interface HostTtsOutput {
+  readonly audio: Uint8Array;
+  readonly format: TtsAudioFormat;
+  readonly mimeType: string;
+}
+
+/**
+ * 宿主侧显式语音合成入口。
+ * 仅发送用户明确选定的可见正文，不向 Agent 开放，不附带思考过程或工具协议内容。
+ */
+export async function runHostTts(
+  core: RunContext,
+  input: HostTtsInput,
+  signal?: AbortSignal,
+): Promise<HostTtsOutput> {
+  if (!input.confirmed) {
+    throw new ModelError('语音朗读需要明确确认外发授权，未发送任何文本。', 'MODEL_ERROR');
+  }
+  if (!core.has(synthesizeSpeech)) {
+    throw new ModelError('当前未装配 DeepSeek 语音合成服务。', 'MODEL_ERROR');
+  }
+  const cleanText = typeof input.text === 'string' ? input.text.trim() : '';
+  if (!cleanText) {
+    throw new ModelError('当前回答没有可朗读的可见正文。', 'MODEL_ERROR');
+  }
+  const voiceId: TtsVoiceId = input.voiceId === 'tide' ? 'tide' : 'stella';
+  const format: TtsAudioFormat = input.format === 'pcm' ? 'pcm' : 'wav';
+  const res = await core.run(synthesizeSpeech, {
+    text: cleanText,
+    voiceId,
+    format,
+    filterMarkdown: input.filterMarkdown ?? true,
+    ...(signal ? { signal } : {}),
+  });
+  return {
+    audio: res.audio,
+    format: res.format,
+    mimeType: res.mimeType,
   };
 }

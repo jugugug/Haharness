@@ -1,8 +1,8 @@
 import type { Reference, NotebookState, Mutation } from '@haharness/memory/profile';
-import type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort } from '@haharness/model';
+import type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort, TtsAudioFormat, TtsVoiceId } from '@haharness/model';
 export { categories, suggestedUsage, type Category, type Usage, type Reference, type Note,
   type Preferences, type NotebookState, type Mutation } from '@haharness/memory/profile';
-export type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort };
+export type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort, TtsAudioFormat, TtsVoiceId };
 
 export interface Segment {
   location: string;
@@ -134,6 +134,8 @@ export interface Message {
   resumeLength?: number;
   model?: string;
   totalTokens?: number;
+  cacheHitTokens?: number;
+  cacheMissTokens?: number;
 }
 
 export interface Organization {
@@ -269,6 +271,33 @@ export interface OcrRecognizeResult {
   outputTokens?: number;
 }
 
+export interface AsrTranscribeInput {
+  confirmed: boolean;
+  fileName: string;
+  mimeType: string;
+  bytes: ArrayBuffer | Uint8Array;
+}
+
+export interface AsrTranscribeResult {
+  text: string;
+  durationMs?: number;
+  requestId?: string;
+}
+
+export interface TtsSynthesizeInput {
+  confirmed: boolean;
+  text: string;
+  voiceId?: TtsVoiceId;
+  format?: TtsAudioFormat;
+  filterMarkdown?: boolean;
+}
+
+export interface TtsSynthesizeResult {
+  audio: Uint8Array;
+  format: TtsAudioFormat;
+  mimeType: string;
+}
+
 export interface Desktop {
   accountStatus(): Promise<AccountStatus>;
   accountVerify(apiKey: string): Promise<VerifyKeyResult>;
@@ -277,6 +306,9 @@ export interface Desktop {
   accountDelete(options?: { stopActive?: boolean }): Promise<DeleteKeyResult>;
   imageSearchByImage(opId: string, input: ImageSearchByImageInput): Promise<ImageSearchByImageResult>;
   recognizeOcr(opId: string, input: OcrRecognizeInput): Promise<OcrRecognizeResult>;
+  transcribeAudio(opId: string, input: AsrTranscribeInput): Promise<AsrTranscribeResult>;
+  synthesizeSpeech(opId: string, input: TtsSynthesizeInput): Promise<TtsSynthesizeResult>;
+  setMicArmed(armed: boolean): Promise<void>;
   cancelMediaOp(opId: string): Promise<void>;
   choices(query?: string): Promise<Choice[]>;
   diagnostic(run: string): Promise<string | undefined>;

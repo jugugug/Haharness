@@ -122,3 +122,32 @@ export interface VisionInspectOutput {
   readonly totalTokens?: number;
 }
 export const inspectImage = defineCapability<VisionInspectInput, VisionInspectOutput>('model.inspectImage');
+
+export interface AudioTranscribeRequest {
+  readonly fileName: string;
+  readonly mimeType: string;
+  readonly bytes: Uint8Array;
+  readonly signal?: AbortSignal;
+}
+export interface AudioTranscribeResponse {
+  readonly requestId?: string;
+  readonly text: string;
+  readonly durationMs?: number;
+}
+export const transcribeAudio = defineCapability<AudioTranscribeRequest, AudioTranscribeResponse>('model.transcribeAudio');
+
+export type TtsVoiceId = 'stella' | 'tide';
+export type TtsAudioFormat = 'wav' | 'pcm';
+export interface SpeechSynthesizeRequest {
+  readonly text: string;
+  readonly voiceId?: TtsVoiceId;
+  readonly format?: TtsAudioFormat;
+  readonly filterMarkdown?: boolean;
+  readonly signal?: AbortSignal;
+}
+export interface SpeechSynthesizeResponse {
+  readonly audio: Uint8Array;
+  readonly format: TtsAudioFormat;
+  readonly mimeType: string;
+}
+export const synthesizeSpeech = defineCapability<SpeechSynthesizeRequest, SpeechSynthesizeResponse>('model.synthesizeSpeech');

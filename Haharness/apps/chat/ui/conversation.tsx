@@ -5,8 +5,9 @@ import { MemoryInfo } from './memory.js';
 import { Body, Link, useAnswer, type Locate } from './answers.js';
 import { Prompt, Question } from './mentions.js';
 import { defaultModelId, draftEffort, draftModel, Materials, payload, type SelectParts, type Draft, type DraftMention } from './drafts.js';
+import { SpeakControls, VoiceInputPanel } from './voice.js';
 import { ArrowDown, ArrowUp, Check, Copy, Ellipsis, Globe, Lightbulb, ListPlus,
-  Pencil, Play, Plus, Quote, RotateCcw, Square } from 'lucide-react';
+  Mic, Pencil, Play, Plus, Quote, RotateCcw, Square } from 'lucide-react';
 import {
   revisionsOf,
   type Annotation,
@@ -302,6 +303,7 @@ const Exchange = memo(function Exchange({ user, reply, busy, hasDraft, request, 
       {reply.status === 'generating' ? <span className="pulse" role="status" aria-label="正在生成"/> :
         confirm ?? <div className="reply-actions">
           {reply.content && <CopyButton text={reply.content} label="复制回复"/>}
+          {reply.content && <SpeakControls text={reply.content} disabled={busy}/>}
           {done ? <>
             <button className="icon" title="重新生成" disabled={busy}
               onClick={() => request({ type: 'regenerate', target })}><RotateCcw/></button>
@@ -610,13 +612,23 @@ export function Composer({ shared, sharedImages = 0, options, draft, change, sub
     ? `本轮已固定使用 ${modelShortLabel(displayModel)}，追加将沿用当前模型；排队消息可在排队卡片单独选模`
     : '选择本次发送的主模型';
   const [dragging, drag] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
 
   return <div className="column write-area">
     <div className={'composer' + (dragging ? ' dragging' : '')}
       onDragOver={(e) => { e.preventDefault(); drag(true); }}
       onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) drag(false); }}
       onDrop={(e) => { e.preventDefault(); drag(false); add(Array.from(e.dataTransfer.files)); }}>
-      {(parts.length > 0 || shared > 0) && <div className="draft-info">
+      {(parts.length > 0 || shared > 0 || voiceOpen) && <div className="draft-info">
+        {voiceOpen && <VoiceInputPanel
+          disabled={!!submitting}
+          onClose={() => setVoiceOpen(false)}
+          onTranscript={(spoken) => {
+            const sep = value && !/[\s\n]$/.test(value) ? ' ' : '';
+            change(value + sep + spoken, draft.mentions ?? []);
+            requestAnimationFrame(() => input.current?.focus());
+          }}
+        />}
         {!!parts.length && <Materials parts={parts} selected={selected} select={select} remove={remove} disabled={!!submitting}
           onOcrApply={applyOcr} onAddQuote={addQuote}/>}
         {!!parts.length && <small className={issue ? 'error' : 'file-hint'}>
@@ -651,6 +663,8 @@ export function Composer({ shared, sharedImages = 0, options, draft, change, sub
       <div className="tools">
         <button className="icon attach" disabled={!!submitting} title="添加文件或提及"
           onMouseDown={e => e.preventDefault()} onClick={() => open.current?.()}><Plus/></button>
+        <button type="button" className="icon voice-btn" disabled={!!submitting} title="语音输入"
+          aria-pressed={voiceOpen} onClick={() => setVoiceOpen((v) => !v)}><Mic/></button>
         <div className="think-group">
           <button className="web-option think-option" disabled={generating || !!submitting} aria-pressed={thinkPressed}
             title={thinkTitle} onClick={think}><Lightbulb/>深度思考</button>

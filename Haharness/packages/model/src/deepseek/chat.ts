@@ -1,7 +1,13 @@
 import { Calls, encode, object as isObject } from '../functions.js';
 import type { GeneratedMessage, MessageInput, ReasoningEffort } from '../message.js';
 import type { Handler } from '@haharness/hacore';
-import { ModelError, type GeneratedText, type GenerateTextInput } from '../generate-text.js';
+import {
+  ModelError,
+  type GeneratedText,
+  type GenerateTextInput,
+  type PrefixCompletionOption,
+  type ResponseFormat,
+} from '../generate-text.js';
 import { readEvents } from '../sse.js';
 import { isReasoningEffort } from './catalog.js';
 import { deepSeekFetch, deepSeekModel, normalizeApiKey } from './transport.js';
@@ -33,7 +39,99 @@ function resolveThinking(thinking?: boolean, reasoningEffort?: ReasoningEffort):
 
 export class OutputLimitError extends ModelError {}
 
-function readReply(data: unknown, calls = new Calls(new Map()), capture?: (part: string) => void): GeneratedMessage {
+function nonNegativeInt(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function validateJsonOutputText(text: string): void {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    throw new ModelError('DeepSeek JSON 输出为空。', 'MODEL_EMPTY');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new ModelError('DeepSeek 未返回合法完整的 JSON 结构。', 'MODEL_PROTOCOL_INVALID');
+  }
+  if (!isObject(parsed)) {
+    throw new ModelError('DeepSeek JSON 输出必须是 JSON 对象结构。', 'MODEL_PROTOCOL_INVALID');
+  }
+}
+
+function stripDuplicatedPrefix(text: string, prefix?: string): string {
+  if (!prefix) return text;
+  const out = text.startsWith(prefix) ? text.slice(prefix.length) : text;
+  if (!out.trim()) {
+    throw new ModelError('DeepSeek 前缀续写未返回新增续写内容。', 'MODEL_EMPTY');
+  }
+  return out;
+}
+
+function validateStructuredOptions(
+  input: readonly Record<string, unknown>[],
+  toolsCount: number,
+  thinking: boolean,
+  responseFormat?: ResponseFormat,
+  prefixCompletion?: PrefixCompletionOption,
+): { jsonMode: boolean; prefix?: { content: string; stop?: readonly string[] } } {
+  if (responseFormat !== undefined && responseFormat !== 'text' && responseFormat !== 'json_object') {
+    throw new ModelError('不支持的 responseFormat 选项。', 'MODEL_ERROR');
+  }
+  const jsonMode = responseFormat === 'json_object';
+  let prefix: { content: string; stop?: readonly string[] } | undefined;
+
+  if (prefixCompletion !== undefined) {
+    if (typeof prefixCompletion.prefix !== 'string' || !prefixCompletion.prefix.trim() || prefixCompletion.prefix.length > 32_000) {
+      throw new ModelError('对话前缀续写需要非空前缀文本（最多 32,000 字符）。', 'MODEL_ERROR');
+    }
+    let stop: string[] | undefined;
+    if (prefixCompletion.stop !== undefined) {
+      if (!Array.isArray(prefixCompletion.stop) || prefixCompletion.stop.length < 1 || prefixCompletion.stop.length > 4 ||
+          prefixCompletion.stop.some((s) => typeof s !== 'string' || !s.length || s.length > 128)) {
+        throw new ModelError('前缀续写 stop 参数须为 1 至 4 个非空字符串。', 'MODEL_ERROR');
+      }
+      stop = [...prefixCompletion.stop];
+    }
+    if (jsonMode) {
+      throw new ModelError('暂不支持同时启用 JSON 输出与 Beta 对话前缀续写。', 'MODEL_ERROR');
+    }
+    if (toolsCount > 0) {
+      throw new ModelError('Beta 对话前缀续写不支持携带工具调用。', 'MODEL_ERROR');
+    }
+    if (thinking) {
+      throw new ModelError('Beta 对话前缀续写不支持开启深度思考模式。', 'MODEL_ERROR');
+    }
+    const last = input.at(-1);
+    if (last && last.role === 'assistant') {
+      throw new ModelError('启用前缀续写前，最后一条消息不能已经是助手消息。', 'MODEL_ERROR');
+    }
+    prefix = { content: prefixCompletion.prefix, ...(stop && { stop }) };
+  }
+
+  if (jsonMode) {
+    const mentionsJson = input.some((msg) => {
+      const c = msg.content;
+      if (typeof c === 'string') return /json/i.test(c);
+      if (Array.isArray(c)) {
+        return c.some((part) => isObject(part) && typeof part.text === 'string' && /json/i.test(part.text));
+      }
+      return false;
+    });
+    if (!mentionsJson) {
+      throw new ModelError('启用 JSON 输出时，系统或用户提示中必须明确提及 JSON。', 'MODEL_ERROR');
+    }
+  }
+
+  return { jsonMode, ...(prefix && { prefix }) };
+}
+
+function readReply(
+  data: unknown,
+  calls = new Calls(new Map()),
+  capture?: (part: string) => void,
+  verify?: { jsonMode?: boolean; prefix?: string },
+): GeneratedMessage {
   if (!isObject(data) || typeof data.model !== 'string' || !data.model.trim()) {
     throw new ModelError('DeepSeek 响应缺少模型标识。');
   }
@@ -42,7 +140,7 @@ function readReply(data: unknown, calls = new Calls(new Map()), capture?: (part:
     throw new ModelError('DeepSeek 响应缺少消息。');
   }
   if (choice.finish_reason === 'length') {
-    throw new ModelError('回复超出长度限制，请缩短问题或要求更简短的回答。');
+    throw new ModelError('回复超出长度限制，请缩短问题或要求更简短的回答。', 'MODEL_TRUNCATED');
   }
   const { content, role } = choice.message;
   if (typeof choice.message.reasoning_content === 'string') capture?.(choice.message.reasoning_content);
@@ -54,7 +152,9 @@ function readReply(data: unknown, calls = new Calls(new Map()), capture?: (part:
   if (role !== 'assistant' || typeof content !== 'string' || !content.trim()) {
     throw new ModelError('DeepSeek 未返回完整的文本回复。', 'MODEL_EMPTY');
   }
-  return complete(content, data.model, data.usage);
+  const finalText = stripDuplicatedPrefix(content, verify?.prefix);
+  if (verify?.jsonMode) validateJsonOutputText(finalText);
+  return complete(finalText, data.model, data.usage);
 }
 
 const marker = '<｜｜DSML';
@@ -66,28 +166,65 @@ function complete(text: string, model: string, usage: unknown): GeneratedText {
   guardProtocol(text);
   const prompt = isObject(usage) ? usage.prompt_tokens : undefined;
   const tokens = isObject(usage) ? usage.total_tokens : undefined;
+  const details = isObject(usage) && isObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : undefined;
+  const cacheHit = isObject(usage)
+    ? (nonNegativeInt(usage.prompt_cache_hit_tokens) ?? (details ? nonNegativeInt(details.cached_tokens) : undefined))
+    : undefined;
+  const cacheMiss = isObject(usage) ? nonNegativeInt(usage.prompt_cache_miss_tokens) : undefined;
   return {
     text,
     model,
     ...(typeof prompt === 'number' && Number.isSafeInteger(prompt) && prompt > 0 && { promptTokens: prompt }),
     ...(typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0
       ? { totalTokens: tokens } : {}),
+    ...(cacheHit !== undefined && { cacheHitTokens: cacheHit }),
+    ...(cacheMiss !== undefined && { cacheMissTokens: cacheMiss }),
   };
 }
 
-async function streamReply(response: Response, emit: (text: string) => void, calls = new Calls(new Map()), capture?: (part: string) => void): Promise<GeneratedMessage> {
+async function streamReply(
+  response: Response,
+  emit: (text: string) => void,
+  calls = new Calls(new Map()),
+  capture?: (part: string) => void,
+  verify?: { jsonMode?: boolean; prefix?: string },
+): Promise<GeneratedMessage> {
   if (!response.body) throw new ModelError('DeepSeek 未返回数据流。');
   let text = '', held = '';
+  let prefixPending = verify?.prefix ? '' : undefined;
   let name = '';
   let usage: unknown;
   let stopped = '';
+  const safeEmit = (piece: string) => {
+    if (!piece) return;
+    if (prefixPending !== undefined && verify?.prefix) {
+      prefixPending += piece;
+      if (verify.prefix.startsWith(prefixPending) && prefixPending.length < verify.prefix.length) return;
+      const out = prefixPending.startsWith(verify.prefix) ? prefixPending.slice(verify.prefix.length) : prefixPending;
+      prefixPending = undefined;
+      if (out) emit(out);
+      return;
+    }
+    emit(piece);
+  };
   for await (const event of readEvents(response.body)) {
     if (event === '[DONE]') {
       if (stopped && name) {
-        if (held) emit(held);
+        if (held) safeEmit(held);
+        if (prefixPending !== undefined) {
+          const out = verify?.prefix && prefixPending.startsWith(verify.prefix)
+            ? prefixPending.slice(verify.prefix.length)
+            : prefixPending;
+          prefixPending = undefined;
+          if (out) emit(out);
+        }
         const toolCalls = calls.finish(stopped);
         if (toolCalls) return { ...complete(text, name, usage), toolCalls };
-        if (text.trim()) return complete(text, name, usage);
+        if (text.trim()) {
+          const finalText = stripDuplicatedPrefix(text, verify?.prefix);
+          if (verify?.jsonMode) validateJsonOutputText(finalText);
+          return complete(finalText, name, usage);
+        }
       }
       break;
     }
@@ -111,7 +248,7 @@ async function streamReply(response: Response, emit: (text: string) => void, cal
       guardProtocol(next);
       const last = next.lastIndexOf('<');
       held = last >= 0 && marker.startsWith(next.slice(last)) ? next.slice(last) : '';
-      if (next.length > held.length) emit(next.slice(0, next.length - held.length));
+      if (next.length > held.length) safeEmit(next.slice(0, next.length - held.length));
     }
     if (choice.finish_reason === 'length') throw new OutputLimitError('回复超出长度限制。', 'MODEL_TRUNCATED');
     if (choice.finish_reason != null) {
@@ -126,23 +263,41 @@ async function streamReply(response: Response, emit: (text: string) => void, cal
 function transport(options: { apiKey: string }) {
   const key = normalizeApiKey(options.apiKey);
 
-  return async function request<T>(input: unknown[], tools: unknown[], cancel: AbortSignal | undefined,
+  return async function request<T>(input: Record<string, unknown>[], tools: unknown[], cancel: AbortSignal | undefined,
     stream: boolean, decode: (response: Response) => Promise<T>,
-    config: { model?: string; thinking?: boolean; effort?: Exclude<ReasoningEffort, 'off'> } = {}): Promise<T> {
+    config: {
+      model?: string;
+      thinking?: boolean;
+      effort?: Exclude<ReasoningEffort, 'off'>;
+      responseFormat?: ResponseFormat;
+      prefixCompletion?: PrefixCompletionOption;
+    } = {}): Promise<T> {
     if (!input.length) throw new ModelError('至少需要一条消息。');
     const targetModel = resolveModel(config.model);
     const thinking = !!config.thinking;
+    const { jsonMode, prefix } = validateStructuredOptions(
+      input,
+      tools.length,
+      thinking,
+      config.responseFormat,
+      config.prefixCompletion,
+    );
+    const messages = prefix
+      ? [...input, { role: 'assistant', content: prefix.content, prefix: true }]
+      : input;
     const body: Record<string, unknown> = {
       model: targetModel,
-      messages: input,
+      messages,
       thinking: { type: thinking ? 'enabled' : 'disabled' },
       stream,
       ...(thinking && config.effort ? { reasoning_effort: config.effort } : {}),
       ...(tools.length ? { tools } : {}),
+      ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      ...(prefix?.stop?.length ? { stop: prefix.stop } : {}),
     };
     return deepSeekFetch({
       apiKey: key,
-      path: '/chat/completions',
+      path: prefix ? '/beta/chat/completions' : '/chat/completions',
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -159,7 +314,7 @@ function transport(options: { apiKey: string }) {
 
 export function createDeepSeek(options: { apiKey: string }): Handler<GenerateTextInput, GeneratedText> {
   const request = transport(options);
-  return ({ model: requestedModel, messages, signal, onDelta }) => {
+  return ({ model: requestedModel, messages, responseFormat, prefixCompletion, signal, onDelta }) => {
     if (messages.some((m) => m.images?.length)) throw new ModelError('请通过结构化消息发送图片。');
     const input = messages.map(({ role, content }) => {
       if (!['system', 'user', 'assistant'].includes(role) || typeof content !== 'string' || !content.trim()) {
@@ -167,9 +322,18 @@ export function createDeepSeek(options: { apiKey: string }): Handler<GenerateTex
       }
       return { role, content };
     });
+    const verify = {
+      ...(responseFormat === 'json_object' && { jsonMode: true }),
+      ...(prefixCompletion && { prefix: prefixCompletion.prefix }),
+    };
     return request(input, [], signal, !!onDelta, async (response) =>
-      onDelta ? streamReply(response, onDelta) : readReply(await response.json()),
-      { ...(requestedModel !== undefined && { model: requestedModel }) });
+      onDelta ? streamReply(response, onDelta, new Calls(new Map()), undefined, verify)
+        : readReply(await response.json(), new Calls(new Map()), undefined, verify),
+      {
+        ...(requestedModel !== undefined && { model: requestedModel }),
+        ...(responseFormat !== undefined && { responseFormat }),
+        ...(prefixCompletion !== undefined && { prefixCompletion }),
+      });
   };
 }
 
@@ -195,12 +359,22 @@ export function createDeepSeekMessages(options: { apiKey: string }): Handler<Mes
       }
     });
     const calls = new Calls(names);
-    const { signal, onDelta } = message;
+    const { signal, onDelta, responseFormat, prefixCompletion } = message;
+    const verify = {
+      ...(responseFormat === 'json_object' && { jsonMode: true }),
+      ...(prefixCompletion && { prefix: prefixCompletion.prefix }),
+    };
     return request(input, functions, signal, !!onDelta, async (response) => {
-      const result = onDelta ? await streamReply(response, onDelta, calls, capture) :
-        readReply(await response.json(), calls, capture);
+      const result = onDelta ? await streamReply(response, onDelta, calls, capture, verify) :
+        readReply(await response.json(), calls, capture, verify);
       if (trace && result.toolCalls) traces.set(result.toolCalls, trace.join(''));
       return result;
-    }, { model: targetModel, thinking: thinkingEnabled, ...(effort && { effort }) });
+    }, {
+      model: targetModel,
+      thinking: thinkingEnabled,
+      ...(effort && { effort }),
+      ...(responseFormat !== undefined && { responseFormat }),
+      ...(prefixCompletion !== undefined && { prefixCompletion }),
+    });
   };
 }

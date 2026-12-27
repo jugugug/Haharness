@@ -5,7 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DeepSeekAccountManager } from './account.js';
-import { runHostImageSearch, runHostOcr } from './media-services.js';
+import { runHostAsr, runHostImageSearch, runHostOcr, runHostTts } from './media-services.js';
 import type { Action, Annotation, Mutation } from './protocol.js';
 import { publicUrl } from './protocol.js';
 import { Conversations } from './conversations.js';
@@ -65,7 +65,12 @@ function openWindow() {
   const contents = window.webContents;
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', (event) => event.preventDefault());
-  contents.session.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
+  let micArmed = false;
+  contents.session.setPermissionRequestHandler((webContents, permission, respond, details) => {
+    const mediaTypes = 'mediaTypes' in details && Array.isArray(details.mediaTypes) ? details.mediaTypes : undefined;
+    const audioOnly = !mediaTypes || (mediaTypes.length > 0 && mediaTypes.every((t) => t === 'audio'));
+    respond(webContents === contents && permission === 'media' && micArmed && audioOnly);
+  });
 
   let chats: Conversations;
   const account = new DeepSeekAccountManager({
@@ -170,6 +175,67 @@ function openWindow() {
     mediaOps.get(id)?.abort();
     mediaOps.delete(id);
   });
+  handle('chat:micArm', (armed) => {
+    if (typeof armed !== 'boolean') throw new Error('无效录音状态参数');
+    micArmed = armed;
+  });
+  handle('chat:asr', async (opId, raw) => {
+    const id = threadId(opId, '无效操作标识');
+    if (!raw || typeof raw !== 'object') throw new Error('无效语音识别参数');
+    const rec = raw as Record<string, unknown>;
+    const rawBytes = rec.bytes;
+    let bytes: Uint8Array;
+    if (rawBytes instanceof ArrayBuffer) {
+      bytes = new Uint8Array(rawBytes);
+    } else if (ArrayBuffer.isView(rawBytes)) {
+      bytes = new Uint8Array(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+    } else {
+      throw new Error('无效音频数据');
+    }
+    if (!bytes.byteLength || bytes.byteLength > 8 * 1024 * 1024) {
+      throw new Error('音频为空或超过 8 MiB 限制');
+    }
+    const controller = new AbortController();
+    mediaOps.set(id, controller);
+    try {
+      const res = await runHostAsr(account.runtime().core, {
+        confirmed: rec.confirmed === true,
+        fileName: typeof rec.fileName === 'string' ? rec.fileName.slice(0, 160) : 'recording.wav',
+        mimeType: typeof rec.mimeType === 'string' ? rec.mimeType.slice(0, 80) : 'audio/wav',
+        bytes,
+      }, controller.signal);
+      return {
+        text: res.text,
+        ...(res.durationMs !== undefined && { durationMs: res.durationMs }),
+        ...(res.requestId && { requestId: res.requestId }),
+      };
+    } finally {
+      mediaOps.delete(id);
+    }
+  });
+  handle('chat:tts', async (opId, raw) => {
+    const id = threadId(opId, '无效操作标识');
+    if (!raw || typeof raw !== 'object') throw new Error('无效语音合成参数');
+    const rec = raw as Record<string, unknown>;
+    const controller = new AbortController();
+    mediaOps.set(id, controller);
+    try {
+      const res = await runHostTts(account.runtime().core, {
+        confirmed: rec.confirmed === true,
+        text: typeof rec.text === 'string' ? rec.text : '',
+        voiceId: rec.voiceId === 'tide' ? 'tide' : 'stella',
+        format: rec.format === 'pcm' ? 'pcm' : 'wav',
+        filterMarkdown: rec.filterMarkdown !== false,
+      }, controller.signal);
+      return {
+        audio: res.audio,
+        format: res.format,
+        mimeType: res.mimeType,
+      };
+    } finally {
+      mediaOps.delete(id);
+    }
+  });
   handle('chat:choices', (query = '') => {
     if (typeof query !== 'string' || query.length > 128) throw new Error('无效的提及查询');
     return chats.choices(query);
@@ -263,6 +329,7 @@ function openWindow() {
     });
   });
   window.once('closed', () => {
+    micArmed = false;
     for (const controller of mediaOps.values()) controller.abort();
     mediaOps.clear();
     chats.close();

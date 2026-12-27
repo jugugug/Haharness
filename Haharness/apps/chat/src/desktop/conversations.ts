@@ -32,7 +32,20 @@ import { maxQuestionLength, requireText, validateEffortField, validateMaterials,
 export { restoreRecoveredParts, validateMaterials };
 export { chatSources } from './sources.js';
 export { DeepSeekAccountManager, maskApiKey, type SafeCipher } from './account.js';
-export { runHostImageSearch, runHostOcr, type HostImageSearchInput, type HostImageSearchOutput, type HostOcrInput, type HostOcrOutput } from './media-services.js';
+export {
+  runHostAsr,
+  runHostImageSearch,
+  runHostOcr,
+  runHostTts,
+  type HostAsrInput,
+  type HostAsrOutput,
+  type HostImageSearchInput,
+  type HostImageSearchOutput,
+  type HostOcrInput,
+  type HostOcrOutput,
+  type HostTtsInput,
+  type HostTtsOutput,
+} from './media-services.js';
 
 const titleOf = (question: string) => question.trim().split(/\r?\n/).map((line) =>
   line.replace(/^[#>*\s]+/, '').trim()).find(Boolean)?.slice(0, 60) || '新对话';
@@ -968,6 +981,8 @@ export class Conversations {
         answer.model = reply.model;
         if (answer.context && reply.promptTokens) answer.context.actual = reply.promptTokens;
         if (reply.totalTokens !== undefined) answer.totalTokens = reply.totalTokens;
+        if (reply.cacheHitTokens !== undefined) answer.cacheHitTokens = reply.cacheHitTokens;
+        if (reply.cacheMissTokens !== undefined) answer.cacheMissTokens = reply.cacheMissTokens;
         delete answer.resumeLength;
         answer.status = 'complete';
         markCitations(answer);

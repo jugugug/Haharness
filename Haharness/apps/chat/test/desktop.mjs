@@ -3,6 +3,7 @@ import { checkAccountDesktop } from './account-desktop.mjs';
 import { checkModelSelectionDesktop } from './model-desktop.mjs';
 import { checkVisionDesktop } from './vision-desktop.mjs';
 import { checkMediaDesktop } from './media-desktop.mjs';
+import { checkStage5Desktop } from './stage5-desktop.mjs';
 import { checkAgent, checkDiagnostics, checkRecoveryAttachmentOrder, checkSecondRoundDesktop, checkThirdRoundDesktop } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -132,6 +133,9 @@ try {
   } else if (process.argv.includes('--media')) {
     await checkMediaDesktop(page, app);
     console.log('Electron media desktop test passed');
+  } else if (process.argv.includes('--stage5')) {
+    await checkStage5Desktop(page, app);
+    console.log('Electron stage5 desktop test passed');
   } else if (process.argv.includes('--round2')) {
     await checkSecondRoundDesktop(page, app);
     console.log('Electron round2 desktop test passed');
@@ -438,6 +442,7 @@ try {
   await checkModelSelectionDesktop(page, app);
   await checkVisionDesktop(page, app);
   await checkMediaDesktop(page, app);
+  await checkStage5Desktop(page, app);
   await closeApp();
   await checkAccountDesktop();
   console.log('Electron offline smoke test passed');

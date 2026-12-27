@@ -77,6 +77,10 @@ function Report({ reply, jump }: { reply: Message; jump: (id: string) => void })
     <meter aria-label="预计上下文用量" max={info.available} value={info.used}/>
     <span>末次请求 · 输入{info.actual !== undefined ? '实测 ' + info.actual.toLocaleString() : '用量未返回'} · 输出预留 {info.reserve.toLocaleString()} tokens</span>
     {reply.totalTokens !== undefined && <span>本轮总用量 · {reply.totalTokens.toLocaleString()} tokens</span>}
+    {(reply.cacheHitTokens !== undefined || reply.cacheMissTokens !== undefined) && <span>
+      服务端缓存 · 命中 {reply.cacheHitTokens !== undefined ? reply.cacheHitTokens.toLocaleString() : '未知'}
+      {' · '}未命中 {reply.cacheMissTokens !== undefined ? reply.cacheMissTokens.toLocaleString() : '未知'} tokens（仅服务端统计，与本地记忆和历史权限无关）
+    </span>}
     <span>含指令、工具与资料估算 · 文本校准 ×{info.factor.toFixed(2)}
       {!!reply.compressed && ' · 缩减 ' + reply.compressed + ' 条工具结果'}</span>
     {info.decision && <button onClick={() => jump(info.decision!)}>已带入固定决定 ↗</button>}

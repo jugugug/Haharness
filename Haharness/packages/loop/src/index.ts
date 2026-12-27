@@ -210,6 +210,11 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
   const steps: ModelMessage[] = [];
   let tokens = 0;
   let measured = true;
+  let cacheHit = 0;
+  let cacheMiss = 0;
+  let cacheHitMeasured = true;
+  let cacheMissMeasured = true;
+  let cacheSteps = 0;
   const attempts = new Map<string, number>();
   const protectedAttempts = new Set<string>();
   const refused = new Set<string>();
@@ -320,6 +325,11 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
           trace('BATCH_OVER_BUDGET', reply.totalTokens, excess);
           tokens += reply.totalTokens ?? 0;
           measured &&= reply.totalTokens !== undefined;
+          cacheSteps++;
+          if (reply.cacheHitTokens !== undefined) cacheHit += reply.cacheHitTokens;
+          else cacheHitMeasured = false;
+          if (reply.cacheMissTokens !== undefined) cacheMiss += reply.cacheMissTokens;
+          else cacheMissMeasured = false;
           input.onToolStep?.();
           finishEarly = again || left <= 2;
           continue;
@@ -339,16 +349,25 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
         recoveries++;
         recovery = final || code === 'LOOP_BUDGET_EXHAUSTED' || (steps.length && ['MODEL_PROTOCOL_INVALID','MODEL_EMPTY'].includes(code)) ? 'summary' : 'retry';
         measured = false;
+        cacheHitMeasured = false;
+        cacheMissMeasured = false;
         input.onToolStep?.();
         continue;
       }
       measured = false;
+      cacheHitMeasured = false;
+      cacheMissMeasured = false;
       input.onToolStep?.();
       continue;
     }
     await checkpoint();
     measured &&= reply.totalTokens !== undefined;
     tokens += reply.totalTokens ?? 0;
+    cacheSteps++;
+    if (reply.cacheHitTokens !== undefined) cacheHit += reply.cacheHitTokens;
+    else cacheHitMeasured = false;
+    if (reply.cacheMissTokens !== undefined) cacheMiss += reply.cacheMissTokens;
+    else cacheMissMeasured = false;
     if (changed()) {
       input.onToolStep?.();
       continue;
@@ -356,8 +375,14 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
     const calls = reply.toolCalls;
     if (!calls?.length) {
       if (!reply.text.trim()) throw new ModelError('模型未提供最终回答。');
-      return { text: reply.text, model: reply.model,
-        ...(reply.promptTokens !== undefined && { promptTokens: reply.promptTokens }), ...(measured ? { totalTokens: tokens } : {}) };
+      return {
+        text: reply.text,
+        model: reply.model,
+        ...(reply.promptTokens !== undefined && { promptTokens: reply.promptTokens }),
+        ...(measured ? { totalTokens: tokens } : {}),
+        ...(cacheSteps > 0 && cacheHitMeasured ? { cacheHitTokens: cacheHit } : {}),
+        ...(cacheSteps > 0 && cacheMissMeasured ? { cacheMissTokens: cacheMiss } : {}),
+      };
     }
     input.onToolStep?.();
     checkBudget();

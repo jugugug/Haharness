@@ -25,7 +25,7 @@ const answer = await core.run(runLoop, {
 
 `LoopInput.thinking` 在一次运行中固定，逐步传给结构化模型。`onThinking` 通知宿主模型已开始返回思考信号。自定义 `projectSteps` 调整工具结果时保留原始调用数组，供实现关联本轮协议数据。
 
-返回值中的 `promptTokens` 是末次模型调用的输入用量（若服务端提供），可与末次准备的上下文估算对照。`totalTokens` 则用于整轮汇总。
+返回值中的 `promptTokens` 是末次模型调用的输入用量（若服务端提供），可与末次准备的上下文估算对照。`totalTokens` 则用于整轮汇总；`cacheHitTokens` / `cacheMissTokens` 仅在整轮每个推理步骤均收到服务端 KV Cache 统计时汇总返回（缺失或经恢复/修订中断时记未知，绝不虚报或重复计入 `totalTokens`）。
 
 ## 恢复契约
 

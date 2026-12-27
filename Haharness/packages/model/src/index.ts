@@ -1,9 +1,11 @@
 export { validateToolNames } from './functions.js';
 export {
   createDeepSeek,
+  createDeepSeekAsr,
   createDeepSeekImageSearch,
   createDeepSeekMessages,
   createDeepSeekOcr,
+  createDeepSeekTts,
   createDeepSeekVision,
   createDeepSeekWeb,
   deepSeekCatalog,
@@ -32,6 +34,8 @@ export {
   generateText,
   ModelError,
   type ModelCode,
+  type PrefixCompletionOption,
+  type ResponseFormat,
   type TextMessage,
   type GenerateTextInput,
   type GeneratedText,

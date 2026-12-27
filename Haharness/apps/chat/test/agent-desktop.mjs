@@ -346,7 +346,7 @@ export async function checkDiagnostics(page, app, profile) {
   };
 
   try {
-    // 1. 普通聊天：底部按钮严格依次为 复制回复、重新生成、更多（···），无常驻诊断长文字
+    // 1. 普通聊天：底部按钮严格依次为 复制回复、朗读回答、重新生成、更多（···），无常驻诊断长文字
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
     await input.fill('普通测试提问-SECRET-PROMPT');
@@ -354,7 +354,7 @@ export async function checkDiagnostics(page, app, profile) {
     const a1 = page.locator('article').nth(0);
     await a1.getByTitle('复制回复').waitFor();
     const titles = await a1.locator('.reply-actions > button').evaluateAll((btns) => btns.map((b) => b.title));
-    assert.deepEqual(titles, ['复制回复', '重新生成', '更多操作']);
+    assert.deepEqual(titles, ['复制回复', '朗读回答', '重新生成', '更多操作']);
     assert.equal(await a1.locator('.reply-actions').getByText('复制诊断信息').count(), 0);
     const diagNormal = JSON.parse(await openAndCopyDiag(a1, '已复制诊断信息'));
     assert.equal(diagNormal.phase, 'completed');

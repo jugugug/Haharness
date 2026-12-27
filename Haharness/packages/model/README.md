@@ -17,7 +17,7 @@ console.log(reply.text);
 ```
 
 - 输入是当前请求的完整 `messages`，支持 `system`、`user` 和 `assistant` 三种文本消息。调用方负责会话历史。
-- 输出包括 `text`、服务端返回的 `model` 和可选的 `totalTokens`。仅接收完整的非空文本。
+- 输出包括 `text`、服务端返回的 `model`、可选的 `promptTokens`、`totalTokens` 以及服务端 KV Cache 统计 `cacheHitTokens` / `cacheMissTokens`（从 `usage.prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` 或 `prompt_tokens_details.cached_tokens` 解析，缺失时省略且绝不重复计入 `totalTokens`）。仅接收完整的非空文本。
 - 使用 [DeepSeek Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 的 `deepseek-flash`，关闭思考模式。只将角色和文本作为对话数据发送。
 - 每次调用最多发送一次请求。整段回复超时为 60 秒，流式回复总超时为 180 秒。不会跟随重定向或自动重试。失败抛出 `ModelError`，不会把请求头、服务端错误正文或密钥放进错误信息。HTTP 状态的含义见 [官方错误码](https://api-docs.deepseek.com/zh-cn/quick_start/error_codes/)。
 
@@ -32,6 +32,18 @@ console.log(reply.text);
 `recognizeOcr` 由 `createDeepSeekOcr` 提供，调用 `POST /v1/tools/ocr`（`multipart/form-data` 严格仅传 `file` 与 `purpose` 两字段，支持 `text_recognition` 与 `rich_layout_recognition`），按 `index` 排序返回各页提取文字与 Token 用量。
 
 `inspectImage` 由 `createDeepSeekVision` 提供，作为有边界的辅助识图能力（默认调用 `deepseek-flash`，关闭思考、不携带对话历史、不开放工具或自主循环），仅接收 1 至 4 张本地解析后的 PNG/JPEG 数据 URL 和具体问题，返回观察正文与用量统计。
+
+`transcribeAudio` 与 `synthesizeSpeech` 分别由 `createDeepSeekAsr` 与 `createDeepSeekTts` 提供（均仅供宿主显式调用，不注册到 Agent 工具目录）：
+
+- `transcribeAudio` 请求 `POST /v1/tools/asr`（`multipart/form-data`，字段 `file`），在本地严格校验 16-bit PCM WAV（8000–48000 Hz 常用采样率，≤ 120 秒）或 Ogg Opus（`OggS` 魔数），文件上限 8 MiB，支持取消、不重试。
+- `synthesizeSpeech` 请求 `POST /v1/tools/tts`（JSON，文本 ≤ 10,000 字且请求体 ≤ 64 KiB，支持 `stella` / `tide` 音色与 `wav` / `pcm` 格式），流式读取二进制音频并校验 WAV 头/长度及中途断流，拒绝被误返为 JSON/文本的响应体。
+
+## 结构化输出与 Beta 前缀续写
+
+`generateText` 与 `generateMessage` 均支持两个默认关闭的显式选项（未传入时普通对话行为不变、不多发请求）：
+
+- `responseFormat: 'json_object'`：发送 `response_format: { type: 'json_object' }`，在本地先校验消息中明确提及 JSON，并在流式与非流式结束时校验响应文本为非空合法的 JSON 对象结构（空白、截断或非对象抛 `MODEL_EMPTY` / `MODEL_PROTOCOL_INVALID`）。
+- `prefixCompletion: { prefix, stop? }`：严格隔离路由至 `POST /beta/chat/completions`，在末尾附加 `{ role: 'assistant', content: prefix, prefix: true }` 并可选传 `stop`（1–4 项）；在本地拒绝与工具调用、深度思考、`json_object` 或末尾已是助手消息的组合；返回续写正文（含流式增量）确保不重复前缀，不影响 Chat 既有的继续生成与工具恢复路径。
 
 ## 流式调用
 

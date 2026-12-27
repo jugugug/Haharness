@@ -4,7 +4,7 @@
 
 ## DeepSeek API 接入与能力完善 · 2026-12-27
 
-[MODEL-001](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) 已确认。用户已经明确需要客户端配置密钥和选择两款 DeepSeek 模型，原“模型管理”的重评条件已满足。按[主模型与 Agent 可用能力](decisions/0021-deepseek.md)依次建设账户、选模与思考、双模型与辅助识图、独立检索与 OCR、语音及其他模型能力。阶段进度与验收入口见上述待办。
+[MODEL-001](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) 五个阶段已全部完成离线实现与桌面回归验收（未发布，真实 DeepSeek API 实测待另行授权）。按[主模型与 Agent 可用能力](decisions/0021-deepseek.md)依次交付账户与安全存储、输入框选模与四档思考强度（含 TD-004 修复）、双模型共用来源与 Pro 经宿主校验引用调用 Flash 辅助识图、独立 Search/Fetch 与图片搜索/OCR、语音识别/朗读、JSON Output、Beta 前缀续写及 KV Cache 用量统计。详细验收记录见[评估说明](evaluation.md#model-001-阶段验收)。
 
 ## Harness 组件归属 · 2026-12-27
 

@@ -4,9 +4,11 @@ import { parseEnv } from 'node:util';
 import { createHacore, type Install, type Source } from '@haharness/hacore';
 import {
   createDeepSeek,
+  createDeepSeekAsr,
   createDeepSeekImageSearch,
   createDeepSeekMessages,
   createDeepSeekOcr,
+  createDeepSeekTts,
   createDeepSeekVision,
   createDeepSeekWeb,
   generateMessage,
@@ -15,6 +17,8 @@ import {
   lookupWeb,
   recognizeOcr,
   searchImages,
+  synthesizeSpeech,
+  transcribeAudio,
 } from '@haharness/model';
 import { runLoop, boundedLoop } from '@haharness/loop';
 
@@ -55,6 +59,8 @@ function registerRuntime(
   register(lookupWeb, { load: () => createDeepSeekWeb(read()) });
   register(searchImages, { load: () => createDeepSeekImageSearch(read()) });
   register(recognizeOcr, { load: () => createDeepSeekOcr(read()) });
+  register(transcribeAudio, { load: () => createDeepSeekAsr(read()) });
+  register(synthesizeSpeech, { load: () => createDeepSeekTts(read()) });
   register(inspectImage, { load: () => createDeepSeekVision(read()) });
   register(runLoop, boundedLoop);
 }

@@ -21,9 +21,9 @@ export async function checkLayout(page) {
         : (b.textContent || b.title),
       x: b.getBoundingClientRect().left,
     })));
-  assert.deepEqual(tools.map((b) => b.name), ['添加文件或提及', '深度思考', '思考强度', '联网', 'DeepSeek Flash', '发送消息 (Enter)']);
+  assert.deepEqual(tools.map((b) => b.name), ['添加文件或提及', '语音输入', '深度思考', '思考强度', '联网', 'DeepSeek Flash', '发送消息 (Enter)']);
   assert.ok(tools.every((b, i) => !i || b.x > tools[i - 1].x));
-  assert.ok(tools[1].x - tools[0].x > 160);
+  assert.ok(tools[2].x - tools[1].x > 120);
 
   const divider = page.getByRole('separator');
   await page.bringToFront();

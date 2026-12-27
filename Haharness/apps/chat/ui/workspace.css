@@ -82,9 +82,11 @@
 @container (max-width:540px) {
   .column,.start .column { width:calc(100% - 24px); }
   .tools { gap:2px; }
-  .tools .web-option { padding:0 5px; }
-  .tools .model-select { max-width:98px; padding:0 4px 0 6px; font-size:11.5px; }
-  .tools .effort-select { padding:0 2px; font-size:11.5px; }
+  .tools .icon { width:24px; }
+  .tools .web-option { padding:0 4px; gap:3px; font-size:11.5px; }
+  .tools .model-select { max-width:86px; padding:0 2px 0 5px; font-size:11.5px; margin:0; }
+  .tools .effort-select { max-width:44px; padding:0 1px; font-size:11.5px; }
+  .tools .send { width:27px; height:27px; }
 }
 .reply, .reference { scroll-margin-block:16px; }
 .materials + .file-hint { font-size:12px; }
@@ -216,3 +218,27 @@
 .image-search-results ul { list-style:none; margin:0; padding:0; display:grid; gap:6px; max-height:160px; overflow:auto; }
 .image-search-results li { padding-top:6px; border-top:1px solid var(--rule); display:grid; gap:2px; }
 .image-search-results li p { margin:0; color:var(--secondary); line-height:1.45; }
+.voice-panel, .tts-panel {
+  display:grid; gap:6px; padding:8px 10px; border-radius:9px;
+  background:var(--well); border:1px solid var(--rule); font-size:12px; color:var(--secondary);
+}
+.voice-panel { margin-bottom:6px; }
+.tts-panel { flex-basis:100%; margin-top:6px; }
+.voice-panel p { margin:0; line-height:1.5; }
+.voice-controls, .tts-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.voice-controls button, .tts-controls button {
+  display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:7px; font-size:12px;
+  border:1px solid var(--border); background:var(--float); color:var(--text);
+}
+.voice-controls button .lucide { width:13px; height:13px; }
+.voice-controls button.confirm-media, .tts-controls button.confirm-media {
+  background:var(--accent); border-color:var(--accent); color:var(--paper);
+}
+.tts-controls label { display:inline-flex; align-items:center; gap:5px; margin-right:auto; }
+.tts-controls select {
+  font:inherit; padding:3px 6px; border-radius:7px;
+  border:1px solid var(--border); background:var(--paper); color:var(--text);
+}
+.voice-file { color:var(--text); font-weight:500; }
+.voice-status { color:var(--accent); font-weight:500; }
+.reply-actions { flex-wrap:wrap; }

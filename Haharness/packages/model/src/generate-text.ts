@@ -6,9 +6,20 @@ export interface TextMessage {
   readonly images?: readonly string[];
 }
 
+export type ResponseFormat = 'text' | 'json_object';
+
+export interface PrefixCompletionOption {
+  readonly prefix: string;
+  readonly stop?: readonly string[];
+}
+
 export interface GenerateTextInput {
   readonly model?: string;
   readonly messages: readonly TextMessage[];
+  /** 显式结构化输出模式；默认不启用，启用 'json_object' 时会校验提示与最终 JSON 对象结构。 */
+  readonly responseFormat?: ResponseFormat;
+  /** 显式 Beta 对话前缀续写选项；隔离走 /beta/chat/completions，默认关闭。 */
+  readonly prefixCompletion?: PrefixCompletionOption;
   /** 提供回调时按增量生成。最终结果仍包含完整文本和用量。 */
   readonly onDelta?: (text: string) => void;
   readonly signal?: AbortSignal;
@@ -19,6 +30,8 @@ export interface GeneratedText {
   readonly model: string;
   readonly promptTokens?: number;
   readonly totalTokens?: number;
+  readonly cacheHitTokens?: number;
+  readonly cacheMissTokens?: number;
 }
 
 export const generateText = defineCapability<GenerateTextInput, GeneratedText>('model.generateText');

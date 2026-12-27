@@ -6,9 +6,9 @@
 
 ## MODEL-001 DeepSeek API 接入与能力完善
 
-**开发中 · 第五阶段 · 基线 592038f · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [交接基线](handoff.md#下一项工作)
+**开发中 · 五阶段离线与桌面验收通过，待实测授权或确认结项 · 基线 592038f · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [验收记录](../Haharness/docs/evaluation.md#model-001-阶段验收) · [交接基线](handoff.md#下一项工作)
 
-**现状与目标**　已完成第一至第四阶段（账户与凭据、输入框选模与思考强度及 TD-004 修复、双模型贯通与 Flash 辅助识图、独立 Search/Fetch 与图片搜索/OCR；均已离线与桌面验收，实测待授权）。当前进入第五阶段：语音识别与合成、JSON 输出、前缀续写及 KV Cache 用量统计。
+**现状与目标**　全部五个阶段均已完成实现、离线回归（`npm run check` 272/272 与本地示例）及全量 Electron 桌面模拟验收（`npm run test:desktop` 含 `--account` / `--model` / `--vision` / `--media` / `--stage5`），并已完成各阶段独立本地提交（含 TD-004 修复）。真实 DeepSeek API 实测尚未执行（须另行获批费用授权）；待负责人确认是否安排真实 API 实测，或确认直接归档至已完成任务并按[专项计划管理](agent.md#专项计划管理)移除本计划。
 
 | 阶段 | 交付与验收入口 | 状态 |
 | --- | --- | --- |
@@ -16,7 +16,7 @@
 | 2 | [Flash / Pro 与思考强度、草稿和运行配置隔离](plans/MODEL-001-deepseek.md#第二阶段-输入框选模与思考强度) | 已验收（离线） |
 | 3 | [双模型贯通、Pro 使用 Flash 辅助识图](plans/MODEL-001-deepseek.md#第三阶段-双模型贯通与辅助识图) | 已验收（离线） |
 | 4 | [独立搜索、网页抓取、图片搜索与 OCR](plans/MODEL-001-deepseek.md#第四阶段-独立搜索抓取图片搜索与-ocr) | 已验收（离线） |
-| 5 | [语音识别与合成、JSON 输出、前缀续写及缓存统计](plans/MODEL-001-deepseek.md#第五阶段-语音与其他模型能力) | 开发中 |
+| 5 | [语音识别与合成、JSON 输出、前缀续写及缓存统计](plans/MODEL-001-deepseek.md#第五阶段-语音与其他模型能力) | 已验收（离线） |
 
 **验收底线**　分别核对实际请求、模型身份、授权、费用和外发范围。不得静默换主模型或丢弃资料，账户操作不开放给 Agent。只做 DeepSeek，排除 FIM。云端持久文件和自动电脑操作另行设计。分阶段验证和更新状态，未完阶段继续保留在待办。
 
