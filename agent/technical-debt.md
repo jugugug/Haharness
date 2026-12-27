@@ -59,3 +59,9 @@
 ## TD-009 Chat 对具体工具标识和显示名称的依赖
 
 **维护风险 · Chat**　[工具策略](../Haharness/apps/chat/src/desktop/tools.ts) 根据 `web.search` 和 `web.read` 识别联网与校验参数，按“联网搜索”标题定位待更新记录。[预算提示](../Haharness/apps/chat/src/budget.ts) 识别 `agent.find`。当前名称固定，保留显式校验。新增同类提供方或调整显示名称时复核工具元数据与调用 ID 的映射，重点验证权限、URL 限制与界面操作记录。
+
+## TD-010 数学公式朗读仍会外发 LaTeX 隐藏注释
+
+**已复现的小缺陷 · Chat / TTS**　[语音正文提取](../Haharness/apps/chat/src/desktop/speech-text.ts)复用 `remark-parse` + `remark-gfm` + `remark-math` + `remark-rehype` 语法树提取可见正文，但未经过 `rehype-katex` 渲染。当回答中的行内或块级数学公式（`$...$` / `$$...$$`）包含未转义的 LaTeX `%` 行注释（如 `$$x + 1 % HIDDEN-TEX-COMMENT\n$$`）时，界面通过 [answers.tsx](../Haharness/apps/chat/ui/answers.tsx) 的 KaTeX 渲染不会展示注释内容，而 `speech-text.ts` 将 `language-math` 节点按原样代码文本保留，导致注释文本仍会随 TTS 请求外发。
+
+当前暂缓改动以控制 `speech-text.ts` 复杂度、避免在主进程引入 KaTeX 渲染或手写 TeX 词法解析。重看条件：后续完善数学公式朗读体验或用户反馈公式朗读带出 `%` 注释时，针对 `language-math` 节点单独处理未转义 `%` 注释（保留 `\%` 字面量）并补充针对性单测与实际 TTS 请求体回归。
