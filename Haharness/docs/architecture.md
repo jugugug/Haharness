@@ -10,7 +10,7 @@
 
 ## 声明与调用
 
-[Hacore](../packages/hacore/README.md) 的 Capability 连接输入输出与单个实现。可选的 `assemble` 同时收集多来源 `Point<T>` 声明。来源负责定义，使用方持共享契约查询。目录和调用视图按宿主隔离。应用按任务装配，原始目录不进入模型请求。见 [0019](decisions/0019-discovery.md) 和[组件归属与运行示例](decisions/0020-components.md)。
+[Hacore](../packages/hacore/README.md) 的 Capability 连接输入输出与单个实现。可选的 `assemble` 同时收集多来源 `Point<T>` 声明。来源负责定义，使用方持共享契约查询。目录和调用视图按宿主隔离。桌面启动时装配来源，每个任务绑定自己的工具和状态，原始目录不进入模型请求。重构动机与完整调用链见 [0019](decisions/0019-discovery.md#为什么要重构) 和[组件归属与运行示例](decisions/0020-components.md)。
 
 从 [桌面入口](../apps/chat/src/desktop/main.ts) 追踪一次请求时，先看 [来源装配](../apps/chat/src/desktop/sources.ts) 选了哪些能力，再看 [Chat 任务策略](../apps/chat/src/desktop/tools.ts) 和 [Agent 可见范围](../packages/ability/src/session.ts)。提及、预检和实际操作绑定同一任务。旧的程序式调用入口仍可用。
 

@@ -4,11 +4,12 @@
 
 ## 下一项工作
 
-当前分支 `dev/harness-components` 从 `dev/hacore-discovery` 的 `cc6bc4c` 创建。负责人确认的组件归属前五阶段已完成开发与验收，见 [CORE-004 至 008](completed.md#core-008-上下文与执行预算)。未合并、推送或发布。下一项由负责人决定。DeepSeek 账户设置、选模与思考强度、更多供应商能力及文档解析独立化均未进入本轮。原有 CHAT-001 至 003 仍在[待办](backlog.md)。
+**交给 Gemini 接手 [MODEL-001](backlog.md#model-001-deepseek-api-接入与能力完善)**。五阶段已确认、均待开发。先读[重构动机](../Haharness/docs/decisions/0019-discovery.md#为什么要重构)、[组件归属](../Haharness/docs/decisions/0020-components.md)和[主模型与 Agent 可用能力](../Haharness/docs/decisions/0021-deepseek.md)，再按[专项计划](../Haharness/docs/deepseek-plan.md)开始第一阶段。暂不接其他厂商。
 
-- 先读[决定 0020 的两轮示例](../Haharness/docs/decisions/0020-components.md)，再看[装配](../Haharness/apps/chat/src/desktop/sources.ts)、[任务绑定](../Haharness/apps/chat/src/desktop/tools.ts)与[预算](../Haharness/apps/chat/src/budget.ts)。Memory 管个人记忆和统一召回，Ability 管研究、申请和发现状态，Context 负责计量与压缩，Loop 负责运行控制与消耗。Chat 保留数据范围和产品授权。Hacore 接口不变，Chat 没有注册四个可选的 Memory 程序契约。
-- [验收记录](../Haharness/docs/evaluation.md#harness-组件归属验收)含 10 组请求对照、离线和桌面结果、Flash 实测 176/500 次和一处模型附带计数偏差。已结束本轮实测，额度不跨轮沿用。仍需留意 [TD-004](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径) 的动态回执估算和旧宿主路径。
-- 前序分支已完成[跨模块发现](../Haharness/docs/decisions/0019-discovery.md)和[连续消息修订](../Haharness/docs/decisions/0018-running-messages.md)，本分支包含这些未发布工作。历史提交与回归见[任务归档](completed.md)和[评估记录](../Haharness/docs/evaluation.md)。旧附件缺少标识的保守恢复与极端断电下 250 ms 刷盘窗口的限制仍在。
+- **起点**　`dev/harness-components` 包含尚未合并的两轮架构工作，最近代码基线 `440c304`。本次只补设计与待办。开发前确认工作分支包含这个基线和本次文档，避免从缺少这些改动的旧分支起步。未推送或发布。
+- **第一条验收路径**　从[设置](../Haharness/apps/chat/ui/memory.tsx)、[运行时](../Haharness/apps/chat/src/runtime.ts)和[模型实现](../Haharness/packages/model/src/deepseek.ts)入手。临时用户无密钥启动，用模拟接口验证新密钥、查询余额、保存后发送、更换失败保留原配置并重启复验。
+- **前序结果**　[跨模块发现](../Haharness/docs/evaluation.md#跨模块发现验收)与[组件归属](../Haharness/docs/evaluation.md#harness-组件归属验收)已验收，详见[归档](completed.md)。上轮 DeepSeek 实测已结束，176/500 次，授权不延续。真实调用按[日常验证](delivery.md#日常验证)另行确认。
+- **保留边界**　[CHAT-001 至 003](backlog.md#chat-001-隔轮追问图片时可能凭空回答)仍独立跟踪。新计数器复验 [TD-004](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。旧附件缺少标识的保守恢复与极端断电下 250 ms 刷盘窗口的限制仍在。
 
 ## 开发基线
 

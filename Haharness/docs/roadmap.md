@@ -2,13 +2,17 @@
 
 初始范围确认于 2026-12-24 · 状态更新于 2026-12-27 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
+## DeepSeek API 接入与能力完善 · 2026-12-27
+
+[MODEL-001](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) 已确认，五阶段待开发。用户已经明确需要客户端配置密钥和选择两款 DeepSeek 模型，原“模型管理”的重评条件已满足。按[主模型与 Agent 可用能力](decisions/0021-deepseek.md)依次建设账户、选模与思考、双模型与辅助识图、独立检索与 OCR、语音及其他模型能力。范围和逐阶段验收见[专项计划](deepseek-plan.md)。
+
 ## Harness 组件归属 · 2026-12-27
 
-[CORE-004 至 008](../../agent/completed.md#core-008-上下文与执行预算) 已完成开发与验收，未发布。个人记忆和统一召回由 Memory 提供，Ability 管研究、授权与发现状态。Chat 按来源装配工具，预检和执行共享 Context、Loop 的计量与控制逻辑。见[组件边界与示例](decisions/0020-components.md)和[验证记录](evaluation.md#harness-组件归属验收)。DeepSeek 专项和独立文档解析组件未纳入本轮。
+[CORE-004 至 008](../../agent/completed.md#core-008-上下文与执行预算) 已完成开发与验收，未发布。个人记忆和统一召回由 Memory 提供，Ability 管研究、授权与发现状态。Chat 按来源装配工具，预检和执行共享 Context、Loop 的计量与控制逻辑。见[组件边界与示例](decisions/0020-components.md)和[验证记录](evaluation.md#harness-组件归属验收)。当时未纳入 DeepSeek 专项和独立文档解析组件。前者现已单独登记。
 
 ## 跨模块发现 · 2026-12-27
 
-前三阶段已完成，未发布。按[决定 0019](decisions/0019-discovery.md)依次交付 [Hacore 类型目录](../../agent/completed.md#core-001-跨模块声明与发现)、[Chat 来源迁移](../../agent/completed.md#core-002-chat-迁移既有来源)、[Agent 按用途查找](../../agent/completed.md#core-003-agent-按用途查找)。见[离线、桌面与 Flash 验收](evaluation.md#跨模块发现验收)。DeepSeek 账户、模型选择与新工具另行安排。
+前三阶段已完成，未发布。按[决定 0019](decisions/0019-discovery.md)依次交付 [Hacore 类型目录](../../agent/completed.md#core-001-跨模块声明与发现)、[Chat 来源迁移](../../agent/completed.md#core-002-chat-迁移既有来源)、[Agent 按用途查找](../../agent/completed.md#core-003-agent-按用途查找)。见[离线、桌面与 Flash 验收](evaluation.md#跨模块发现验收)。DeepSeek 账户、模型选择与新工具后续列入 [MODEL-001](deepseek-plan.md)。
 
 ## 运行中追加消息与诊断入口 · 已完成三轮开发与复审修复（未发布）
 
@@ -115,6 +119,8 @@
 
 ## 深度思考开关
 
+以下为早期单模型交付记录。新增档位与选模的验收见[第二阶段计划](deepseek-plan.md#第二阶段-输入框选模与思考强度)。
+
 **第二阶段已实现**　[协议适配](../packages/model/src/deepseek.ts) · [回传与拒绝测试](../packages/model/test/message.test.ts) · [真实模型验证](../apps/chat/test/thinking.mjs)。按发送选择，默认关闭，思考与联网权限独立。状态以真实响应片段确认。[决策 0008](decisions/0008-chat-turns.md)
 
 **为什么做**　简单问答和复杂任务对响应速度、推理时间与费用的要求不同。旧版请求固定关闭思考。项目仍在开发期，只需要控制当前 DeepSeek 的这一项行为。
@@ -165,12 +171,12 @@
 
 ## 暂缓范围
 
-以下暂缓原因来自本轮范围确认。最后一列是建议的重评条件，满足后仍需决定是否立项。
+下表已扣除 MODEL-001 确认的范围。最后一列是建议的重评条件，满足后仍需决定是否立项。
 
 | 方向 | 本阶段为什么暂缓 | 何时值得重评 |
 | --- | --- | --- |
-| 模型管理 | 当前源码版使用 DeepSeek，保留深度思考开关，尚未提供多模型管理 | 准备扩大发布范围、需要兼容第二种模型或出现明确的用户配置需求 |
-| Web 能力升级 | 项目早期先用现有搜索和阅读能力，暂不深挖搜索来源和抓取策略。已有来源展示和授权仍需做好 | 评估确认检索覆盖、质量或成本已成为主要瓶颈 |
+| 多厂商管理 | 本次只做 DeepSeek 的账户、模型和服务 | 负责人明确需要其他厂商或自定义端点时重评 |
+| 其他搜索来源与抓取策略 | DeepSeek 独立搜索与抓取已列入第四阶段，其他来源及更广的检索策略继续暂缓 | 评估确认检索覆盖、质量或成本已成为主要瓶颈 |
 | 工具管理 | 还没到建设用户侧工具配置、安装和管理界面的阶段。继续使用内部目录和权限检查 | 工具数量或权限组合使现有方式难以维护，用户确实需要自己配置 |
 | Memory 3.0 与 Dream | 当前先验证交互中的记忆收集、整理和使用，暂不开发后台扫描历史与周期性提炼 | Memory 2.0 经评估后仍有稳定遗漏，且能解释后台任务的收益、授权、费用和遗忘机制 |
 

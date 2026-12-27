@@ -8,7 +8,7 @@
 
 ## 为什么走到现在
 
-**从本地能力开始。** 早期我们希望即使没有模型，一个过程也能按需调用其他能力，并能单独替换其中一个实现。[本地报告示例](../Haharness/examples/local-report/index.ts)验证了这一点。Hacore 因此只管理能力连接与调用。把 Chat 的会话或固定循环放进内核，会让不需要模型的工作也依赖对话流程。[决策 0001](../Haharness/docs/decisions/0001-hacore.md)
+**从本地能力开始。** 早期我们希望即使没有模型，一个过程也能按需调用其他能力，并能单独替换其中一个实现。[本地报告示例](../Haharness/examples/local-report/index.ts)验证了这一点。Hacore 最初只负责能力连接与调用，后续增加了按类型发现声明。把 Chat 的会话或固定循环放进内核，会让不需要模型的工作也依赖对话流程。[决策 0001](../Haharness/docs/decisions/0001-hacore.md)
 
 **从一次问答到长期对话。** 桌面提供了持久会话、流式回答和中断恢复。原始消息必须能找回，但每次请求能发送的材料有限，用户也可能只允许使用其中一部分。因此 Memory 管保存、查询和个人记忆规则，Context 管选择与预算，资料用途和权限由产品决定。[决策 0002](../Haharness/docs/decisions/0002-boundaries.md)
 
@@ -28,9 +28,14 @@
 
 **从外观原型到实际窗口。** 长文需要紧凑的混排，导航需要稳定的操作位置。除了阅读，还应在设置、资料选择和任务介入时检查相同布局。入口和授权以真实产品为准，左下角继续打开完整设置。[决策 0012](../Haharness/docs/decisions/0012-desktop-appearance.md)
 
-**为什么要跨模块发现。** 负责人希望工程按 Model、Memory、Ability 等业务归属组织，Agent 按目的找到对象，无须了解包路径或预知工具名。Hacore 用 Capability 调用单个实现，用 Point 发现多个声明。对象不必都能执行，目录中存在也不产生权限。[决定 0019](../Haharness/docs/decisions/0019-discovery.md)
+## Hacore 重构解决了什么
 
-**工具随谁维护。** 记忆工具过去依赖 Chat 的回答对象，另一个应用复用记忆时也要理解这些对象。现在 Memory 自带个人记忆、统一召回与工具，Ability 管理研究、申请和发现状态。宿主传入授权范围和回调，Context 与 Loop 提供共享的计量、压缩与运行控制。Chat 未注册四个可选的 Memory 程序契约。见[决定 0020](../Haharness/docs/decisions/0020-components.md)。
+**实现按提供方归属，程序按契约取用，Agent 按用途查找，宿主按任务授权。** Task 和深度研究都要让输入框、授权流程和运行中的 Agent 找到。这个例子说明，工程上“属于哪一块”和使用时“这是哪种对象、能帮我做什么”是不同问题。Agent 要能找到分散的工具或说明，不必知道包路径。新类型也不应迫使内核理解一项新业务。
+
+1. **CORE-001 至 003**　保留 `Capability` 的单实现调用。增加 `Source`、`Point<T>` 和按类型查询的只读目录。Chat 装配来源，Ability 让模型按用途查询获准的候选。查到研究说明、获准联网、实际读到网页是三个独立事实。见[动机与完整链路](../Haharness/docs/decisions/0019-discovery.md#为什么要重构)。
+2. **CORE-004 至 008**　按这个思路把个人记忆和统一召回还给 Memory，研究、申请和发现状态交给 Ability，计量和压缩交给 Context，运行控制与消耗交给 Loop。Chat 保留原始会话、界面、授权和装配。这轮没有再改内核。Chat 可直接使用 Memory 实例，四个可选程序契约仍未注册。见[两个回合的记忆示例](../Haharness/docs/decisions/0020-components.md)。
+
+**下一次应用这个原则**　[DeepSeek 专项](../Haharness/docs/deepseek-plan.md)已确认、待开发。用户选择的主模型负责决策，独立服务和辅助模型按权限为其提供结果。厂商实现随 Model 维护。Hacore 不保存模型能力表、账户或密钥。
 
 ## 接手时容易误解的地方
 
