@@ -1,6 +1,6 @@
 import { sectionCost, type Counter, type Section } from '@haharness/context';
 import type { StepBudget } from '@haharness/loop';
-import type { ToolDescription } from '@haharness/model';
+import type { ModelMessage, ToolDescription } from '@haharness/model';
 import type { Background } from './chat.js';
 
 export function discoveryHint(tools: readonly ToolDescription[]) {
@@ -30,7 +30,7 @@ export function stepHint(tools: readonly ToolDescription[], steps: number, budge
   return hint;
 }
 
-// 预检传入降级后必须保留的内容，正式请求还可传入有序历史候选。
+// 预检与正式请求共用轮次、工具、材料和用户输入的分组规则。
 export function requestBudget(background: Pick<Background, 'system' | 'materials' | 'factor'> | undefined,
   parts: readonly string[], images: number, working: readonly string[], turns: readonly Section[] = []) {
   const sections = [...turns];
@@ -45,15 +45,22 @@ export function requestBudget(background: Pick<Background, 'system' | 'materials
   return { ...contextLimits, sections, factor: background?.factor ?? 1 };
 }
 
-// 工具回执以字节为上限，预留运行提示、分段与协议开销。试算不执行工具。
-export function stepRoom(counter: Counter, bg: Background, parts: readonly string[], images: number) {
+// 字节上限只用于回执本身的压缩策略。装配后的计数器直接计量候选内容，无需反推字节比例。
+export function stepRoom(counter: Counter, bg: Background, parts: readonly string[], images: number, budget: StepBudget) {
   const { capacity, reserve, factor, sections } = requestBudget(bg, parts, images, []);
-  const fixed = sections.filter(s => s.required || s.id === 'research' || s.id === 'resume')
+  const fixed = sections.filter(s => s.id !== 'identity' && (s.required || s.id === 'research' || s.id === 'resume'))
     .reduce((n, section) => n + sectionCost(section, factor, counter), 0);
-  const left = capacity - reserve - fixed - Math.ceil(360 * factor) - 240;
-  return (schemas: readonly ToolDescription[]) => {
-    const cost = schemas.length ? sectionCost({ id: 'tools', parts: schemas.map(t => JSON.stringify(t)) }, factor, counter) : 0;
-    const hint = Math.ceil(Buffer.byteLength(discoveryHint(schemas)) * factor);
-    return Math.max(0, Math.floor((left - cost - hint) / factor));
+  function fits(schemas: readonly ToolDescription[], working: readonly string[]) {
+    const system = bg.system + stepHint(schemas, working.length, budget);
+    const identity = sectionCost({ id: 'identity', parts: [system, intro + boundary], required: true }, factor, counter);
+    const tools = [...schemas.map(t => JSON.stringify(t)), ...working];
+    const cost = tools.length ? sectionCost({ id: 'tools', parts: tools, required: true }, factor, counter) : 0;
+    return fixed + identity + cost <= capacity - reserve;
+  }
+  return {
+    // 可选工具只做准入估算。回执到达后始终用实际内容重新计量。
+    forTool: (schemas: readonly ToolDescription[], reserveBytes: number) => fits(schemas, ['x'.repeat(reserveBytes)]),
+    forResults: (schemas: readonly ToolDescription[]) => (steps: readonly ModelMessage[]) =>
+      fits(schemas, steps.map(step => JSON.stringify(step))),
   };
 }

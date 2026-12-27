@@ -8,7 +8,7 @@
 
 ## 接手基线
 
-以 `440c304` 为已验收的代码基线，包含 [Hacore 重构](decisions/0019-discovery.md#为什么要重构)和[组件归属调整](decisions/0020-components.md)。接手时核对所在分支是否包含这些工作。下表记录现状，以下各阶段均为计划。
+`440c304` 包含 [Hacore 重构](decisions/0019-discovery.md#为什么要重构)和[组件归属调整](decisions/0020-components.md)。接手时按[当前交接](../../agent/handoff.md)核对所在分支也包含后续的[组件收尾修复](evaluation.md#组件收尾回归)。下表记录现状，以下各阶段均为计划。
 
 | 从哪里看 | 已有行为与本次影响 |
 | --- | --- |

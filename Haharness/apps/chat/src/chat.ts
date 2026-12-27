@@ -39,8 +39,9 @@ export async function generateReply(core: RunContext, history: readonly TextMess
   return core.run(generateText, { ...options, messages });
 }
 
-async function prepare(core: RunContext, history: readonly TextMessage[], current: readonly TextMessage[],
-  background: Background | undefined, working: string[]): Promise<TextMessage[]> {
+// 预检和实际构建使用同一组候选及摘录规则。调用方只选择同步或异步构建方式。
+export function planRequest(history: readonly TextMessage[], parts: readonly string[], images: number,
+  background: Background | undefined, working: string[]) {
   const groups: TextMessage[][] = [];
   for (const message of history) {
     const last = groups.at(-1);
@@ -51,14 +52,10 @@ async function prepare(core: RunContext, history: readonly TextMessage[], curren
     id: 'turn:' + index, parts: group.map((m) => m.content), priority: index >= groups.length - 2 ? 90 : 80,
     required: group.some((m) => m.role === 'system'),
   }));
-  const materials = background?.materials ?? [];
-  const input = requestBudget(background, current.map(m => m.content),
-    current.reduce((n, m) => n + (m.images?.length ?? 0), 0), working, turns);
+  const input = requestBudget(background, parts, images, working, turns);
   const { sections } = input;
-  const build = () => core.has(buildContext) ? core.run(buildContext, input) : createBuilder()(input);
-  try {
-    let result = await build();
-    const excerpts = new Map<number, string>();
+  const excerpts = new Map<number, string>();
+  function summarize(result: ContextReport) {
     if (background?.excerpt && result.omitted.some((id) => id.startsWith('turn:'))) {
       // 每个候选只保留原轮或摘录之一，先保护最近完整轮次，再保留起点与近期决定。
       try {
@@ -75,15 +72,34 @@ async function prepare(core: RunContext, history: readonly TextMessage[], curren
           excerpts.set(i, text);
         }
       } catch { throw new ModelError('整理早期对话失败，请缩小范围或新建对话。'); }
-      if (excerpts.size) {
-        result = await build();
-        const kept = new Set(result.included);
-        for (const i of excerpts.keys()) if (!kept.has('summary:' + i)) excerpts.delete(i);
-        if (!excerpts.size) throw new ModelError('摘要超出上下文预算，请缩小材料范围或新建对话。');
-        result.omitted = groups.flatMap((_, i) => kept.has('turn:' + i) ? [] : ['turn:' + i])
-          .concat(result.omitted.filter((id) => !/^(turn|summary):/.test(id)));
-      }
     }
+    return excerpts.size > 0;
+  }
+  function finish(result: ContextReport) {
+    if (excerpts.size) {
+      const kept = new Set(result.included);
+      for (const i of excerpts.keys()) if (!kept.has('summary:' + i)) excerpts.delete(i);
+      if (!excerpts.size) throw new ContextOverflow('摘要超出上下文预算，请缩小材料范围或新建对话。');
+      result.omitted = groups.flatMap((_, i) => kept.has('turn:' + i) ? [] : ['turn:' + i])
+        .concat(result.omitted.filter((id) => !/^(turn|summary):/.test(id)));
+    }
+    return excerpts;
+  }
+  return { input, groups, summarize, finish };
+}
+
+async function prepare(core: RunContext, history: readonly TextMessage[], current: readonly TextMessage[],
+  background: Background | undefined, working: string[]): Promise<TextMessage[]> {
+  const plan = planRequest(history, current.map(m => m.content),
+    current.reduce((n, m) => n + (m.images?.length ?? 0), 0), background, working);
+  const { groups, input } = plan;
+  const { sections } = input;
+  const materials = background?.materials ?? [];
+  const build = () => core.has(buildContext) ? core.run(buildContext, input) : createBuilder()(input);
+  try {
+    const first = await build();
+    const result = plan.summarize(first) ? await build() : first;
+    const excerpts = plan.finish(result);
     const included = new Set(result.included);
     const messages: TextMessage[] = [];
     const context = materials.filter((m) => included.has(m.id));

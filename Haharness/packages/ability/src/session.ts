@@ -67,12 +67,17 @@ export function agentAccess(modules: AgentDirectory, base: Toolset,
 
   // 先保留已有能力，再为本次命中的参数定义留出空间。没有后续操作机会时收起查找。
   function select(input: readonly Schema[], remaining: number, calls: number,
-    room: (schemas: readonly Schema[]) => number) {
+    room: (schemas: readonly Schema[], reserveBytes: number) => boolean | number) {
     const chosen = input.filter(t => t.id !== find && (!search || !local.has(t.id)));
     const optional = input.filter(t => t.id !== find && search && local.has(t.id));
     const lookup = input.find(t => t.id === find);
     if (lookup && remaining >= 2 && calls >= 2) optional.push(lookup);
-    for (const item of optional) if (room([...chosen, item]) >= 1024) chosen.push(item);
+    // 新宿主直接试算候选内容，兼容旧宿主报告剩余字节数。
+    const reserveBytes = 1024;
+    for (const item of optional) {
+      const capacity = room([...chosen, item], reserveBytes);
+      if (typeof capacity === 'number' ? capacity >= reserveBytes : capacity) chosen.push(item);
+    }
     return chosen;
   }
 

@@ -122,9 +122,9 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       if (answer.run) answer.run.tasks = [...snapshots];
     },
   });
-  function previewMinimalTask() {
+  function previewTask(minimal = false) {
     previewRevisionBump = 1;
-    try { return task?.context(true); }
+    try { return task?.context(minimal); }
     finally { previewRevisionBump = 0; }
   }
   const taskCalls = new Set<string>();
@@ -274,7 +274,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       history: () => state().history,
       recall: () => !!earlier.length || !!unfinished.length || state().history || state().enabled,
       personal: (id: string) => state().enabled && memory.available(id, writable && !attached && !privateTurn &&
-        !(answer.run?.recovery && answer.memoryChanges?.length)),
+        (!!p || !answer.run?.recovery || !answer.memoryChanges?.length)),
       web: (id: string) => !attached && (direct || permits(id)),
     };
     return (tool: ToolInfo) => tool.available !== false && groups.visible(scope, tool.id);
@@ -376,8 +376,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     }
   }
   // 只替换过期或过长的返回内容，保留每个调用 ID 和工具结果的对应关系。
-  // maxBytes 由宿主按剩余上下文预算传入，确保当前任务清单、固定决定与用户输入不被工具历史挤掉。
-  function projectSteps(steps: readonly ModelMessage[], maxBytes?: number, activeTools?: readonly ToolDescription[],
+  function projectSteps(steps: readonly ModelMessage[], fits?: (candidate: readonly ModelMessage[]) => boolean, activeTools?: readonly ToolDescription[],
     preview?: { research: boolean; excludeAttachments: boolean }) {
     const dryRun = !!preview;
     const active = activeTools && new Set(activeTools.map(t => t.id));
@@ -388,7 +387,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       content: JSON.stringify({ status: 'omitted', reason }), fixed: true, compressed: true,
     });
     const { projected, compressedCount } = projectResults(steps, {
-      maxBytes,
+      fits,
       ...((preview?.research ?? research?.active()) && { windowBytes: 20_000 }),
       project(name, callId, content) {
         if (excludedAttachments.has(callId) ||
@@ -436,5 +435,5 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     networkEnabled = true;
   }
   return { access, research, task, online, hasTaskFiles, enableNetwork, excludeSessionFiles, allowUrls, previewTools,
-    select: agent.select, previewMinimalTask, revise, restore, catalog, report, snapshot, projectSteps };
+    select: agent.select, previewTask, revise, restore, catalog, report, snapshot, projectSteps };
 }

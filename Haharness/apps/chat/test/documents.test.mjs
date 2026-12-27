@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
-import { createHacore } from '@haharness/hacore';
+import { runtimeSource } from '../dist/runtime.js';
+import { assemble, createHacore } from '@haharness/hacore';
 import { createBuilder, buildContext } from '@haharness/context';
 import { generateMessage, generateText, lookupWeb } from '@haharness/model';
 import { moduleResolver } from '../dist/desktop/sources.js';
 import { runLoop, boundedLoop } from '@haharness/loop';
-import { Conversations } from '@haharness/chat/conversations';
+import { Conversations, chatSources } from '@haharness/chat/conversations';
 import { chatTools } from '../dist/desktop/tools.js';
 import { History, message } from '../dist/desktop/history.js';
 import { parseDocument } from '../dist/desktop/documents.js';
@@ -205,4 +206,40 @@ test('自动延续旧图超预算时回退到按需目录，固定决定继续�
   assert.equal(r.reused, undefined);
   assert.equal(r.context.decision,q.id);
   assert.ok(received.tools.some((tool) => tool.id === 'attachment.read'));
+});
+
+test('桌面默认计数器保留可容纳的最新历史原文，实际超限才压缩', async t => {
+  let step = 0;
+  let result;
+  function model(input) {
+    if (!step) return { model: 'mock', text: '树'.repeat(1450) + 'END713' };
+    const tool = (name, args) => ({ model: 'mock', text: '', toolCalls: [
+      { id: String(step), name, arguments: JSON.stringify(args) },
+    ] });
+    if (step++ === 1) return tool('history.search', { query: 'TOPIC' });
+    if (step === 3) return tool('history.read', { ref: 'r1' });
+    result = JSON.parse(input.messages.at(-1).content);
+    return { model: 'mock', text: '完成' };
+  }
+  const runtime = assemble([...chatSources, { id: 'offline', install(api) {
+    runtimeSource.install({ offer: api.offer, register(key, handler) {
+      if (key === generateMessage) api.register(key, model);
+      else if (key === generateText || key === lookupWeb) api.register(key, () => assert.fail('不应访问模型或网页'));
+      else api.register(key, handler);
+    } });
+  } }]);
+  const db = new Conversations(':memory:', () => runtime);
+  t.after(() => db.close());
+  db.change(db.notebook().revision, { type: 'options', key: 'history', value: true });
+  await ask(db, 'TOPIC');
+  for (const n of [11_000, 13_500]) {
+    step = 1;
+    const { thread } = await ask(db, '问'.repeat(n), {}, String(n));
+    const answer = thread.messages.at(-1);
+    assert.equal(answer.status, 'complete', answer.error);
+    assert.ok(answer.context.used <= answer.context.available);
+    assert.equal(step, 4);
+    if (n === 11_000) assert.match(result.data?.content ?? '', /END713/);
+    else assert.equal(result.status, 'omitted');
+  }
 });

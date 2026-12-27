@@ -88,12 +88,12 @@ export interface LoopInput {
   maxDuration?: number;
   onState?: (state: RunState) => void;
   /** 宿主只能从当前目录缩减本步工具。参数分别为剩余可用工具的步骤数与调用次数。 */
-  selectTools?: (tools: readonly ToolDescription[], remaining: number, calls: number) => ReadonlySet<string>;
+  selectTools?: (tools: readonly ToolDescription[], remaining: number, calls: number, budget: StepBudget) => ReadonlySet<string>;
   /** 在发出下一次请求之前可重做上下文预算，或拒绝继续。 */
   prepare?: (core: RunContext, tools: readonly ToolDescription[], steps: readonly ModelMessage[], budget: StepBudget) =>
     Promise<readonly ModelMessage[]>;
   /** 在预算计量前由宿主屏蔽过期数据，保留调用和结果配对。第二参数为本次请求实际提供的工具描述列表（收尾与总结恢复为空）。 */
-  projectSteps?: (steps: readonly ModelMessage[], tools: readonly ToolDescription[]) => readonly ModelMessage[];
+  projectSteps?: (steps: readonly ModelMessage[], tools: readonly ToolDescription[], budget: StepBudget) => readonly ModelMessage[];
   /** 可选：通知宿主当前已记录及执行中的工作步骤快照（含待完成调用的占位回执），供运行中容量预检保持一致。 */
   onSteps?: (steps: readonly ModelMessage[]) => void;
   onDelta?: (text: string) => void;
@@ -251,9 +251,11 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
     const final = finishEarly || left === 1 || mode === 'summary' || seen.size >= callLimit;
     const available = !final ? catalog.list().map(({ id, description, parameters }) =>
       ({ id, description, parameters })) : [];
-    const selected = !final && input.selectTools?.(available, left - 1, callLimit - seen.size);
+    const budget = { excess, remaining: final ? 0 : left - 1,
+      calls: callLimit - seen.size, stalled: stalled >= 2, summary: mode === 'summary' };
+    const selected = !final && input.selectTools?.(available, budget.remaining, budget.calls, budget);
     const tools = selected ? available.filter(t => selected.has(t.id)) : available;
-    const projected = input.projectSteps?.(steps, tools) ?? steps;
+    const projected = input.projectSteps?.(steps, tools, budget) ?? steps;
     // 恢复总结只提供已投影的回执，不重放协议、推理或失败片段。
     // 数字游标只用于下一次工具请求。总结时改成明确的分页事实，避免被误解为总数。
     function summaryData(content: string) {
@@ -272,8 +274,6 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
           projected.filter(m => m.role === 'tool').map(m => summaryData(m.content)).join('\n') +
           '\n若末页 hasMore 为 true，仍有后续数据。仅概括可见内容，说明未检索完，不输出内部字段名。' }]
       : projected;
-    const budget = { excess, remaining: final ? 0 : left - 1,
-      calls: callLimit - seen.size, stalled: stalled >= 2, summary: mode === 'summary' };
     const base = input.prepare ? await untilAbort(input.prepare(core, tools, working, budget), signal) : input.messages;
     await checkpoint();
     if (changed()) continue;

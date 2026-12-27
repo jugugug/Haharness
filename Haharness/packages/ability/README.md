@@ -97,7 +97,7 @@ ToolBundle 声明 ID、标题、说明和操作 ID。taskGrants(entries, selecte
 ## 每任务状态
 
 - [taskAccess](src/access.ts) 提供 `tools.request`、申请说明和预览。宿主校验选择与网络限制，通过 `request` 返回接受和是否明确表态。只有明确拒绝才阻止本任务再次申请。实际执行复查可申请范围。
-- [agentAccess](src/session.ts) 将目录与宿主可见性合成查询候选。任务修订清空命中和过期回执。宿主提供保留命名空间、上下文余量及当前开放策略。
+- [agentAccess](src/session.ts) 将目录与宿主可见性合成查询候选。任务修订清空命中和过期回执。宿主提供保留命名空间和当前开放策略。`select` 对可选工具调用 `room(候选描述, 预留字节数)`，宿主可用自身计数器试算并返回布尔值，旧宿主仍可返回剩余字节数。
 - [researchWorkspace](src/research.ts) 提供 `deep_research` 的工作区和四个操作。宿主通过 `rememberPage` 交付已成功读取的摘要，用回调接收统计快照。核对仅证明摘录和已读摘要一致。工作区不联网，不持有聊天回答或数据库。
 
 [独立示例与测试](test/session.test.ts) 覆盖相互隔离的工作区、拒绝与取消、发现结果过期。

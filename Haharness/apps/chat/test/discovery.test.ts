@@ -4,7 +4,7 @@ import { assemble, type Source } from '@haharness/hacore';
 import { abilityPoint } from '@haharness/ability';
 import { installContext } from '@haharness/context';
 import { boundedLoop, runLoop } from '@haharness/loop';
-import { generateMessage, lookupWeb, type MessageInput } from '@haharness/model';
+import { generateMessage, lookupWeb, ModelError, type MessageInput } from '@haharness/model';
 import { Conversations, chatSources } from '@haharness/chat/conversations';
 
 const noop = () => {};
@@ -181,4 +181,81 @@ test('提示与查找遵守实际来源，缺少申请通道仍能显式提及',
       assert.ok(requests.at(-1)!.tools.some(tool => tool.id === 'research.record'));
     }
   }
+});
+
+test('历史摘录放不下时先拒绝修订，能压缩旧稿时保留摘录并继续', async t => {
+  const requests: MessageInput[] = [];
+  const runtime = assemble([...chatSources, { id: 'boundary', install(api) {
+    installContext(api, { estimated: false, count({ id, parts }) {
+      if (id.startsWith('turn:')) return 4_000;
+      if (id.startsWith('summary:')) return 500;
+      if (id !== 'current') return 10;
+      const text = parts.join('');
+      if (text.includes('过长')) return 28_400;
+      return text.includes('压缩') ? 28_000 + (text.includes('旧稿标记') ? 400 : 0) : 100;
+    } });
+    api.register(runLoop, boundedLoop);
+    api.register(generateMessage, input => {
+      requests.push(input);
+      if (requests.length === 2) {
+        input.onDelta?.('旧稿标记');
+        assert.throws(() => db.control('a', run, { type: 'supplement', text: '过长' }), /容量/);
+        assert.equal(input.signal!.aborted, false);
+        db.control('a', run, { type: 'supplement', text: '压缩' });
+      }
+      return { model: 'mock', text: '完成' };
+    });
+  } }]);
+  const db = new Conversations(':memory:', () => runtime);
+  t.after(() => db.close());
+  let run = '';
+  await db.ask('a', { type: 'send', question: '决定保留蓝色' }, noop, noop);
+  const { thread } = await db.ask('a', { type: 'send', question: '修改' }, row => {
+    run = row.messages.at(-1)!.run!.id;
+  }, noop);
+  const answer = thread.messages.at(-1)!;
+  assert.equal(answer.status, 'complete', answer.error);
+  assert.equal(requests.length, 3);
+  assert.deepEqual(answer.revisions?.map(r => r.text), ['压缩']);
+  assert.equal(answer.revisions?.[0]?.before, '旧稿标记');
+  assert.equal(answer.context?.excerpts[0]?.text, '决定保留蓝色');
+  assert.doesNotMatch(requests.at(-1)!.messages.at(-1)!.content, /旧稿标记/);
+});
+
+test('写记忆后恢复期间预检按修订后恢复的写工具计费，拒绝不打断、重试不重复保存', async t => {
+  const requests: MessageInput[] = [];
+  const runtime = assemble([...chatSources, { id: 'boundary', install(api) {
+    installContext(api, { estimated: false, count({ id, parts }) {
+      if (id === 'current' && parts.join('').includes('过长')) return 28_400;
+      if (id === 'tools' && parts.some(p => p.includes('"id":"memory.save"'))) return 500;
+      return 10;
+    } });
+    api.register(runLoop, boundedLoop);
+    api.register(generateMessage, input => {
+      requests.push(input);
+      if (requests.length === 1) return { model: 'mock', text: '', toolCalls: [
+        { id: 'save', name: 'memory.save', arguments: JSON.stringify({ text: '叫我小竹', category: 'nickname' }) },
+      ] };
+      if (requests.length === 2) throw new ModelError('超时', 'MODEL_TIMEOUT');
+      if (requests.length === 3) {
+        assert.ok(!input.tools.some(x => x.id === 'memory.save'));
+        assert.throws(() => db.control('a', run, { type: 'supplement', text: '过长' }), /容量/);
+        assert.equal(input.signal!.aborted, false);
+        db.control('a', run, { type: 'supplement', text: '简短' });
+      }
+      return { model: 'mock', text: '完成' };
+    });
+  } }]);
+  const db = new Conversations(':memory:', () => runtime);
+  t.after(() => db.close());
+  let run = '';
+  const { thread } = await db.ask('a', { type: 'send', question: '请记住叫我小竹' }, row => {
+    run = row.messages.at(-1)!.run!.id;
+  }, noop);
+  const answer = thread.messages.at(-1)!;
+  assert.equal(answer.status, 'complete', answer.error);
+  assert.equal(requests.length, 4);
+  assert.ok(requests[3]!.tools.some(x => x.id === 'memory.save'));
+  assert.deepEqual(answer.revisions?.map(r => r.text), ['简短']);
+  assert.equal(answer.memoryChanges?.length, 1);
 });

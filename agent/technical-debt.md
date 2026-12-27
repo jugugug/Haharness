@@ -32,6 +32,28 @@
 
 **维护风险 · Chat / Loop / Context · 已部分消除，剩余暂缓**　[CORE-008](completed.md#core-008-上下文与执行预算) 已合并容量、输出预留、分组和步骤提示。桌面通过 [installContext](../Haharness/packages/context/src/index.ts) 复用同一估算器。[追加预检](../Haharness/apps/chat/src/desktop/conversations.ts)与[正式请求](../Haharness/apps/chat/src/chat.ts)共用 [Chat 预算](../Haharness/apps/chat/src/budget.ts)和 [Loop 剩余额度](../Haharness/packages/loop/src/index.ts)。
 
+**2026-12-27 复现并转修复**　已确认旧版在有历史摘录或改过记忆后恢复时可能先中断、再溢出，且默认计数器会提前省略放得下的原文。处理与回归见 [CORE-011](completed.md#core-011-追加预检与回执容量)。以下只保留预估的固有限制与兼容路径。
+
 **剩余边界**　工具仍在执行时只有占位回执，预检也无法预知真实模型用量。旧宿主若绕过 `installContext` 只注册自定义构建器，或仅提供调用视图，同步预检仍使用默认字节计数。预检不得执行工具、变更授权或中断原任务。正式请求仍须检查是否溢出。
 
 **重评条件**　有新增计数器或宿主时验证其是否走同一装配入口。若复现误拒、受理后溢出或关键结果被错误省略，按实际缺陷转待办。保留[运行中修订回归](../Haharness/apps/chat/test/running-revisions.test.ts)、[自定义计数器集成测试](../Haharness/apps/chat/test/discovery.test.ts)和[临界值测试](../Haharness/packages/context/test/projection.test.ts)。既有 [CHAT-004](completed.md#chat-004-收尾时省略刚读取的原文) 和 [CHAT-014](completed.md#chat-014-新增研究能力时容量预检漏算) 继续按原标准回归。
+
+## TD-005 召回恢复失败后的局部状态
+
+**复用边界 · Memory**　[restore](../Haharness/packages/memory/src/recall-tools.ts) 逐条校验并签发引用。前项已触发 `onLocalOnly` 或登记引用、后项版本失效时，前项副作用可能保留。当前 Chat 遇错终止恢复，尚无继续使用残留引用的证据。若支持原地重试或第二个宿主，先全量验证再提交，覆盖两条证据中第二条失效时的回调及引用表。
+
+## TD-006 研究工作区的网页引用和进度契约
+
+**复用边界 · Ability / Chat**　[研究工作区](../Haharness/packages/ability/src/research.ts) 可按 URL 记录已读页，但 `research.sources` 和 `recent()` 只统计有 ref 的页面。进度依赖宿主先调用 `started()`，无效 URL 可能使验证流程在写入引用片段后抛错。[Chat](../Haharness/apps/chat/src/desktop/tools.ts) 查别名时规范化网址，传入工作区时使用原值。现有 DeepSeek 返回规范化 URL，桌面也提供引用与启动事件。增加提供方或独立复用时检查缺 ref、混合大小写域名、非法地址与未初始化进度，并验证失败不留下部分写入。
+
+## TD-007 自定义查找回执的兼容性
+
+**潜在风险 · Ability**　[agentAccess.project](../Haharness/packages/ability/src/session.ts) 按 Loop 的 JSON 回执格式读取状态与命中项。自定义宿主若传纯文本或缺少 hits 的成功结果可能抛错。当前 Loop 固定生成结构化回执。引入新协议时校验格式，错误回执应安全省略，不重放过期结果。
+
+## TD-008 动态来源与预算下调
+
+**潜在风险 · Chat / Loop**　[提交修订](../Haharness/apps/chat/src/desktop/conversations.ts) 时先修改本轮资料范围再授予提及能力。若动态目标在复查时消失，授权异常可能留下局部改动。另有 [remainingBudget](../Haharness/packages/loop/src/index.ts) 在动态上限低于已用额度时可能返回负值。当前来源固定、研究上限只增加。开放动态撤销或缩减资源时分别验证授权失败前后文件可见性不变、余额最低为零且不重置消耗。
+
+## TD-009 Chat 对具体工具标识和显示名称的依赖
+
+**维护风险 · Chat**　[工具策略](../Haharness/apps/chat/src/desktop/tools.ts) 根据 `web.search` 和 `web.read` 识别联网与校验参数，按“联网搜索”标题定位待更新记录。[预算提示](../Haharness/apps/chat/src/budget.ts) 识别 `agent.find`。当前名称固定，保留显式校验。新增同类提供方或调整显示名称时复核工具元数据与调用 ID 的映射，重点验证权限、URL 限制与界面操作记录。

@@ -1312,8 +1312,8 @@ test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新�
     (thread) => { runId = thread.messages.at(-1)!.run!.id; }, noop);
   await streamed.promise;
 
-  // 精确复现复审样例长度（@深度研究 + 16250 个 r），必要时上探到旧目录容得下新目录容不下的区间
-  const overflowText = '@深度研究 ' + 'r'.repeat(16250);
+  // chat-4.8.1 收起未开放的历史指令后，旧样例 16250 已能发送。相同的 16500 字符只有显式授权时超限。
+  const overflowText = '@深度研究 ' + 'r'.repeat(16500);
   assert.throws(() => db.control('t-preflight-reject', runId, {
     type: 'supplement',
     text: overflowText,
@@ -1351,7 +1351,7 @@ test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新�
   await fitGate.promise;
   db.control('t-preflight-fit', fitRun, {
     type: 'supplement',
-    text: '@深度研究 ' + 'r'.repeat(11000),
+    text: '@深度研究 ' + 'r'.repeat(16250),
     mentions: [{ id: 'deep_research', offset: 0 }],
   });
   const fitDone = await fitJob;
@@ -1378,8 +1378,10 @@ test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新�
   const pasteJob = db.ask('t-preflight-paste', { type: 'send', question: 'test' },
     (thread) => { pasteRun = thread.messages.at(-1)!.run!.id; }, noop);
   await pasteGate.promise;
-  db.control('t-preflight-paste', pasteRun, { type: 'supplement', text: '@深度研究 粘贴纯文本' });
-  await pasteJob;
+  db.control('t-preflight-paste', pasteRun, { type: 'supplement', text: overflowText });
+  const pasted = await pasteJob;
+  assert.equal(pasted.thread.messages[1]!.status, 'complete');
+  assert.equal(pasteStep, 2);
   assert.ok(!pasteTools.includes('web.search'), '粘贴同名文本不得授予联网研究权限');
 
   // 3. 携带活跃 Task 与既有工具结果时，预检同样须准确拦下超限修订且不中断任务

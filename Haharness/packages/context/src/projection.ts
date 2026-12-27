@@ -13,12 +13,14 @@ interface ResultPolicy {
 
 export function projectResults<T extends Step>(steps: readonly T[], options: {
   maxBytes?: number | undefined;
+  fits?: ((candidate: readonly T[]) => boolean) | undefined;
   windowBytes?: number;
   resultLimit?: number;
   // 逆序访问保留的回执，允许按最近一次变更淘汰旧数据。
   project?: (name: string, callId: string, content: string) => ResultPolicy;
 }) {
   const { maxBytes, resultLimit = 14_000 } = options;
+  const omitted = JSON.stringify({ status: 'omitted', reason: '旧结果超出预算，必要时按页读取' });
   const stubOverhead = 192;
   const minMessageBytes = (step: T) =>
     (step.role === 'tool' ? stubOverhead : Buffer.byteLength(JSON.stringify(step))) + 8;
@@ -47,7 +49,9 @@ export function projectResults<T extends Step>(steps: readonly T[], options: {
   const fixedBytes = projected.reduce((n, s) => n + (s.role === 'tool' ? 8 : Buffer.byteLength(JSON.stringify(s)) + 8), 0);
   let remaining = maxBytes !== undefined ? Math.min(resultLimit, Math.max(0, maxBytes - fixedBytes)) : resultLimit;
   let earlierTools = projected.filter((s) => s.role === 'tool').length;
-  let compressedCount = steps.slice(0, first).filter(s => s.role === 'tool').length;
+  const discarded = steps.slice(0, first).filter(s => s.role === 'tool').length;
+  const compressed = new Set<number>();
+  const fixed = new Set<number>();
   const names = new Map<string, string>();
   for (const step of projected) {
     for (const call of step.toolCalls ?? []) names.set(call.id, call.name);
@@ -62,24 +66,39 @@ export function projectResults<T extends Step>(steps: readonly T[], options: {
     const available = Math.max(0, remaining - earlierTools * stubOverhead);
     const policy = options.project?.(name, id, step.content);
     let content = policy?.content ?? step.content;
-    if (policy?.compressed) compressedCount++;
+    if (policy?.compressed) compressed.add(i);
+    if (policy?.fixed) fixed.add(i);
     if (!policy?.fixed) {
       const size = Buffer.byteLength(JSON.stringify({ ...step, content }));
-      const omitted = JSON.stringify({ status: 'omitted', reason: '旧结果超出预算，必要时按页读取' });
       if (size > 6_000 && available > 4_000) {
         content = JSON.stringify({ status: 'partial', excerpt: content.slice(0, 900),
           message: '仅保留开头，请按需缩小范围或分页读取。' });
-        compressedCount++;
+        compressed.add(i);
       } else if (size > available && Buffer.byteLength(omitted) < Buffer.byteLength(content)) {
         content = omitted;
-        compressedCount++;
+        compressed.add(i);
       }
     }
     const next = content === step.content ? step : { ...step, content };
     projected[i] = next;
     remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
   }
-  return { projected, compressedCount };
+  // 先试完整投影。必要时从最早一组开始缩减，最后一组始终保持调用和回执配对。
+  let start = 0;
+  if (options.fits && projected.length && !options.fits(projected)) {
+    for (let i = 1; i < projected.length; i++) {
+      const step = projected[i]!;
+      if (step.role === 'assistant') {
+        for (let j = start; j < i; j++) if (projected[j]!.role === 'tool') compressed.add(j);
+        start = i;
+      } else if (step.role === 'tool' && !fixed.has(i) && Buffer.byteLength(step.content) > Buffer.byteLength(omitted)) {
+        projected[i] = { ...step, content: omitted };
+        compressed.add(i);
+      } else continue;
+      if (options.fits(projected.slice(start))) break;
+    }
+  }
+  return { projected: projected.slice(start), compressedCount: discarded + compressed.size };
 }
 
 export function excerptText(text: string, limit: number): string {

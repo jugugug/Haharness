@@ -51,3 +51,16 @@ test('长回执区分摘录和省略，校准在边界内，摘录保留头尾',
   assert.equal(calibrate(1, 1000, 10), 1.5);
   assert.equal(calibrate(1, 1, 1000), 0.75);
 });
+
+test('按宿主计量候选，只淘汰必要的旧组，固定回执和最新证据保留', () => {
+  const steps = [...pair('old', 'a'.repeat(400)), ...pair('last', '证据'.repeat(100))];
+  const checked = projectResults(steps, { fits: candidate => candidate.length <= 2 });
+  assert.deepEqual(checked.projected, steps.slice(2));
+  assert.equal(checked.compressedCount, 1);
+  const pressure = projectResults(steps, { fits: () => false, project: (_, id, content) => ({
+    content, fixed: id === 'last',
+  }) });
+  assert.deepEqual(pressure.projected, steps.slice(2));
+  assert.equal(pressure.compressedCount, 1);
+  assert.deepEqual(projectResults(steps, { fits: () => true }).projected, steps);
+});

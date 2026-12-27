@@ -3,14 +3,14 @@ import { Extracts } from './summary.js';
 import { noRetention } from '@haharness/memory';
 import { Execution } from './execution.js';
 import { moduleResolver, type DiscoveryMode } from './sources.js';
-import { runLoop, remainingBudget, recordUsage, revisionDefaults } from '@haharness/loop';
+import { runLoop, type StepBudget, remainingBudget, recordUsage, revisionDefaults } from '@haharness/loop';
 import { researchLimits, research, mentionChoices, normalizeTasks, resolveMentions, type Discovery } from '@haharness/ability';
 import { chatTools, markCitations } from './tools.js';
 import { calibrate, excerptText as excerptDraft, ContextOverflow, createBuilder } from '@haharness/context';
 import type { RunContext, Runtime } from '@haharness/hacore';
 import { ModelError, OutputLimitError, type ModelMessage, type TextMessage } from '@haharness/model';
-import { generateReply } from '../chat.js';
-import { chatTaskLimits, requestBudget, stepHint, stepRoom } from '../budget.js';
+import { generateReply, planRequest } from '../chat.js';
+import { chatTaskLimits, stepHint, stepRoom } from '../budget.js';
 import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
 import { History, message } from './history.js';
 import {
@@ -633,16 +633,15 @@ export class Conversations {
       const { steps: stepsLeft, calls: callsLeft } = remainingBudget(limits.revision, limits.task,
         { steps: execution.progress.step, calls: totalCallsSoFar });
       const nextHasTools = stepsLeft > 1 && callsLeft > 0;
-      const previewRoom = stepRoom(modules.counter, previewBg, [previewPromptTier0], previewImagesTier0);
+      const budget = { remaining: nextHasTools ? stepsLeft - 1 : 0, calls: callsLeft, summary: false, stalled: false, excess: 0 };
+      const previewRoom = stepRoom(modules.counter, previewBg, [previewPromptTier0], previewImagesTier0, budget);
       const nextTools = nextHasTools
         ? tools.select(tools.previewTools(mentionIds, wantsWeb, effectiveSkip, newLocalFiles, extraPrivate),
-          stepsLeft - 1, callsLeft, previewRoom)
+          budget.remaining, callsLeft, previewRoom.forTool)
         : [];
-      const previewSystem = previewBg.system + stepHint(nextTools, latestSteps.length, {
-        remaining: stepsLeft - 1, calls: callsLeft, summary: false, stalled: false, excess: 0,
-      });
-      const minTask = tools.previewMinimalTask();
-      const previewStepBudget = previewRoom(nextTools);
+      const previewSystem = previewBg.system + stepHint(nextTools, latestSteps.length, budget);
+      const minTask = tools.previewTask(true);
+      const previewStepBudget = previewRoom.forResults(nextTools);
       const projectedPreviewSteps = latestSteps.length
         ? tools.projectSteps(latestSteps, previewStepBudget, nextTools,
           { research: willHaveResearch, excludeAttachments: effectiveSkip === true })
@@ -651,8 +650,11 @@ export class Conversations {
       const materials = previewBg.materials.map(m => m.id === 'task' && minTask
         ? { ...m, text: JSON.stringify({ 当前任务清单: minTask }) } : m);
       try {
-        createBuilder(modules.counter)(requestBudget({ system: previewSystem, materials, factor },
-          [previewPrompt], previewImages, previewWorking));
+        const plan = planRequest(history, [previewPrompt], previewImages,
+          { ...previewBg, system: previewSystem, materials }, previewWorking);
+        const build = createBuilder(modules.counter);
+        const first = build(plan.input);
+        plan.finish(plan.summarize(first) ? build(plan.input) : first);
       } catch (err) {
         if (err instanceof ContextOverflow) {
           throw new Error('追加内容超出当前任务上下文容量，请缩短内容或减少资料后重试。');
@@ -729,7 +731,7 @@ export class Conversations {
       if (abilityInfo) bg.system += '\n' + abilityInfo;
       if (modules.planner && tools.task && core.has(runLoop) && ids.has(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;
       let minimalTaskUsed = false;
-      const currentTask = tools.task?.context();
+      const currentTask = preview ? tools.previewTask() : tools.task?.context();
       if (currentTask) {
         bg.materials.push({ id: 'task', group: 'work', priority: 100,
           text: JSON.stringify({ 当前任务清单: currentTask }) });
@@ -791,8 +793,8 @@ export class Conversations {
     this.active.set(id, { execution, controller, flush });
     try {
       start(thread);
-      const room = () => stepRoom(modules.counter, background(), current.map(m => m.content),
-        current.reduce((n, m) => n + (m.images?.length ?? 0), 0));
+      const room = (budget: StepBudget) => stepRoom(modules.counter, background(), current.map(m => m.content),
+        current.reduce((n, m) => n + (m.images?.length ?? 0), 0), budget);
       const reply = await generateReply(core, history, current, {
         signal,
         onDelta: (text) => {
@@ -842,11 +844,11 @@ export class Conversations {
             start(thread);
           }
         },
-        selectTools: (available, remaining, calls) =>
-          new Set(tools.select(available, remaining, calls, room()).map(t => t.id)),
-        projectSteps: (steps, activeTools) => {
+        selectTools: (available, remaining, calls, budget) =>
+          new Set(tools.select(available, remaining, calls, room(budget).forTool).map(t => t.id)),
+        projectSteps: (steps, activeTools, budget) => {
           latestSteps = steps;
-          return tools.projectSteps(steps, room()(activeTools), activeTools);
+          return tools.projectSteps(steps, room(budget).forResults(activeTools), activeTools);
         },
         onSteps: (steps) => {
           latestSteps = steps;
