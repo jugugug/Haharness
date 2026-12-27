@@ -1,10 +1,8 @@
-import { taskAccess } from './abilities.js';
-import { agentAccess } from './agent.js';
 import type { ChatModules } from './sources.js';
 import { recallTools, type RecallEntry } from '@haharness/memory';
-import { ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
+import { validateToolNames, ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
 import { memoryTools, noRetention, pageFields, unsafe, rankRecords } from '@haharness/memory';
-import { createCatalog, defineTool, normalizeTasks, ToolError, toolset, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
+import { taskAccess, agentAccess, research as researchAbility, createCatalog, defineTool, normalizeTasks, ToolError, toolset, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
 import type { History } from './history.js';
 import { historyCandidates, hasLocalFileDerivation } from './recall.js';
 import type { Execution } from './execution.js';
@@ -61,9 +59,17 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   const hasTaskFiles = () => !!hadAttachedFiles?.() || !!answer.reused?.length || !!user.materials?.some((m) => !m.message) ||
     revisionsOf(answer).some((r) => r.materials?.some((m) => !m.message));
   const { abilities } = modules;
-  const access = taskAccess(abilities, selected, execution, () => hasTaskFiles() || (!online() && hasAvailableFiles()), hasTaskFiles);
+  const access = taskAccess(abilities, selected, {
+    ...(execution && { request: execution.requestTools.bind(execution) }),
+    blocksNetworkRequest: () => hasTaskFiles() || (!online() && hasAvailableFiles()),
+    validateSelection(item) {
+      if (hasTaskFiles() && item.network) throw new Error('当前任务已包含本地文件，不能在运行中开启联网或联网能力。');
+    },
+  });
   const { grants } = access;
-  const research = modules.workspace(answer, grants);
+  const research = modules.workspace(() => grants.has(researchAbility.id), state => {
+    if (answer.run) answer.run.research = state;
+  });
   const online = () => networkEnabled || grants.permits('web.search') || grants.permits('web.read');
   if (noRetention(question)) answer.privateTurn = true;
   // 只接受本次检索签发的引用。真正读取时重新过滤当前库中的记录。
@@ -274,7 +280,9 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       return (tool.id === 'web.read' || tool.id === 'web.search') && !attached && (direct || permits(tool.id));
     };
   }
-  const agent = agentAccess(modules, base, visibility, access.askable);
+  const agent = agentAccess(modules, base, visibility, access.askable,
+    id => /^(agent|tools|memory|history|recall|task|research|attachment|web)\./.test(id));
+  validateToolNames(agent.tools.map(t => t.id));
   const catalog = createCatalog(agent.tools, (tool, args) => {
     if (!(agent.visible(tool) ?? visibility()(tool))) return false;
     if (tool.id === access.request.id) return access.policy(args);
@@ -339,9 +347,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       const url = result.sources[0]!.id;
       const excerpt = (result.data as {excerpt:string}).excerpt;
       if (pageUrl(url) && excerpt) {
-        research.reads.set(url, [...(research.reads.get(url) ?? []), excerpt]);
-        const ref = pageRefs.get(pageUrl(url));
-        if (ref) research.aliases.set(ref,url);
+        research.rememberPage(url, excerpt, pageRefs.get(pageUrl(url)));
       }
     }
     for (const item of result.sources ?? []) {

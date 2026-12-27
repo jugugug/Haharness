@@ -1,16 +1,20 @@
-import { defineTool, describe, taskGrants, type Ability, type Discovery } from '@haharness/ability';
-import type { Execution } from './execution.js';
+import { defineTool } from './tools.js';
+import { describe, type Choice } from './mentions.js';
+import { taskGrants } from './permissions.js';
+import type { Ability, Discovery } from './discovery.js';
 
-export function taskAccess(
-  abilities: Discovery,
-  selected: readonly string[],
-  execution: Execution | undefined,
-  blocksNetworkRequest: () => boolean,
-  hasTaskFiles: () => boolean = blocksNetworkRequest,
-) {
+export interface AccessHost {
+  request?: (choice: Choice, reason: string, signal: AbortSignal) => Promise<{ accepted: boolean; explicit: boolean }>;
+  blocksNetworkRequest(): boolean;
+  validateSelection(item: Ability): void;
+}
+
+export function taskAccess(abilities: Discovery, selected: readonly string[], host: AccessHost) {
+  let approved: string | undefined;
   const chosen = selected.map(id => {
     const item = abilities.resolve(id);
-    if (!item?.mentionable || hasTaskFiles() && item.network) throw new Error('请重新选择提及');
+    if (!item?.mentionable) throw new Error('请重新选择提及');
+    host.validateSelection(item);
     return item;
   });
   const candidates = abilities.discover({ requestable:true, available:true, limit: Number.MAX_SAFE_INTEGER })
@@ -20,15 +24,15 @@ export function taskAccess(
   const userSelected = new Set<string>(selected);
   const grants = taskGrants([...entries.values()], selected, abilities);
   function askable() {
-    if (!execution) return [];
-    const blockNet = blocksNetworkRequest();
+    if (!host.request) return [];
+    const blockNet = host.blocksNetworkRequest();
     return candidates.filter(item => grants.canAsk(item.id) && !(blockNet && item.network));
   }
   function grant(ids: readonly string[]) {
     const resolved = ids.map((id) => {
       const item = abilities.resolve(id);
       if (!item?.mentionable) throw new Error('请重新选择提及');
-      if (hasTaskFiles() && item.network) throw new Error('当前任务已包含本地文件，不能在运行中开启联网或联网能力。');
+      host.validateSelection(item);
       return item;
     });
     for (const item of resolved) {
@@ -47,7 +51,8 @@ export function taskAccess(
     },
     execute({id}) {
       const item = askable().find(c=>c.id===id);
-      if (!item) throw new Error('申请已过期');
+      if (!item || approved !== id) throw new Error('申请已过期');
+      approved = undefined;
       grants.decide(id,true);
       return {data:{granted:id},summary:'已允许本次' + item.title};
     },
@@ -81,15 +86,13 @@ export function taskAccess(
       }
     }
     const allowed = [...simEntries.values()].filter((c) => grants.has(c.id) || extraSet.has(c.id));
-    const blockNet = blockNetAfter ?? blocksNetworkRequest();
-    const pending = !execution ? [] : candidates.filter((item) =>
-      !extraSet.has(item.id) && grants.canAsk(item.id) && !(blockNet && item.network));
+    const pending = previewAskable(extraIds, blockNetAfter);
     return formatContext(allowed, pending, simSelected);
   }
   function previewAskable(extraIds: readonly string[], blockNetAfter?: boolean) {
-    if (!execution) return [];
+    if (!host.request) return [];
     const extraSet = new Set(extraIds);
-    const blockNet = blockNetAfter ?? blocksNetworkRequest();
+    const blockNet = blockNetAfter ?? host.blocksNetworkRequest();
     return candidates.filter((item) => !extraSet.has(item.id) && grants.canAsk(item.id) && !(blockNet && item.network));
   }
   return { grants, grant, request, context, previewContext, previewAskable, askable,
@@ -97,11 +100,14 @@ export function taskAccess(
       return args ? askable().some(c=>c.id===args.id) && 'ask' as const : !!askable().length;
     },
     async approve(id:unknown, reason:string, signal:AbortSignal) {
+      approved = undefined;
       const item = askable().find(c=>c.id===id);
-      if (!execution || !item) return false;
-      const outcome = await execution.requestTools(describe(item),reason,signal);
+      if (!host.request || !item) return false;
+      const outcome = await host.request(describe(item),reason,signal);
       if (!outcome.accepted && outcome.explicit) grants.decide(item.id,false);
-      return outcome.accepted;
+      if (!outcome.accepted || signal.aborted || !grants.canAsk(item.id)) return false;
+      approved = item.id;
+      return true;
     },
   };
 }

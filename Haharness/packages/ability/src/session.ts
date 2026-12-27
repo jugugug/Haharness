@@ -1,17 +1,26 @@
-import { createFinder, toolset, type Ability, type Candidate, type Tool, type ToolInfo, type Toolset } from '@haharness/ability';
-import { validateToolNames, type ToolDescription } from '@haharness/model';
-import type { ChatModules } from './sources.js';
+import { createFinder, type Candidate, type Guide, type LocalOperation } from './agent.js';
+import { toolset, type Tool, type ToolInfo, type Toolset } from './tools.js';
+import type { Ability, Discovery } from './discovery.js';
+
+type Schema = Pick<Tool, 'id' | 'description' | 'parameters'>;
+type Listed<T> = readonly { id: string; value: T }[];
+export interface AgentDirectory {
+  discovery: 'off' | 'direct' | 'search';
+  guides: Listed<Guide>;
+  local: Listed<LocalOperation>;
+  abilities: Discovery;
+}
 
 // 宿主只把显式安装的公开说明、本地只读扩展和当前可用的既有操作交给 Agent。
-export function agentAccess(modules: ChatModules, base: Toolset,
-  allowed: () => (tool: ToolInfo) => boolean, askable: () => readonly Ability[]) {
+export function agentAccess(modules: AgentDirectory, base: Toolset,
+  allowed: () => (tool: ToolInfo) => boolean, askable: () => readonly Ability[], reserved: (id: string) => boolean = () => false) {
   const search = modules.discovery === 'search';
   const guides = search ? modules.guides : [];
   const local = new Map<string, { tool: Tool; active: () => boolean; terms: readonly string[] }>();
   const extensions = modules.discovery === 'off' ? [] : [...modules.local].sort((a, b) => a.id.localeCompare(b.id, 'en'));
   for (const { id, value } of extensions) {
     const tool = value.create();
-    if (tool.id !== id || tool.effects.network || tool.effects.writes || /^(agent|tools|memory|history|recall|task|research|attachment|web)\./.test(id))
+    if (tool.id !== id || tool.effects.network || tool.effects.writes || reserved(id))
       throw new Error('本地扩展必须使用独立名称并且只读、离线');
     local.set(id, { tool, terms: value.terms ?? tool.terms ?? [],
       active: () => tool.available !== false && (value.available?.() ?? true) });
@@ -41,7 +50,6 @@ export function agentAccess(modules: ChatModules, base: Toolset,
   const finder = createFinder(candidates, new Set(local.keys()));
   const find = finder.tool.id;
   const tools = toolset(base, [...local.values()].map(t => t.tool), search ? [finder.tool] : []);
-  validateToolNames(tools.map(t => t.id));
   const ids = new Set(tools.map(t => t.id));
   for (const id of [...guides.map(g => g.id), ...modules.abilities.discover({ requestable: true,
     limit: Number.MAX_SAFE_INTEGER }).map(a => a.id)]) {
@@ -58,8 +66,8 @@ export function agentAccess(modules: ChatModules, base: Toolset,
   }
 
   // 先保留已有能力，再为本次命中的参数定义留出空间。没有后续操作机会时收起查找。
-  function select(input: readonly ToolDescription[], remaining: number, calls: number,
-    room: (schemas: readonly ToolDescription[]) => number) {
+  function select(input: readonly Schema[], remaining: number, calls: number,
+    room: (schemas: readonly Schema[]) => number) {
     const chosen = input.filter(t => t.id !== find && (!search || !local.has(t.id)));
     const optional = input.filter(t => t.id !== find && search && local.has(t.id));
     const lookup = input.find(t => t.id === find);

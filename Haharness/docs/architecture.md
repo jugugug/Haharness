@@ -12,7 +12,7 @@
 
 [Hacore](../packages/hacore/README.md) 的 Capability 连接输入输出与单个实现。可选的 `assemble` 同时收集多来源 `Point<T>` 声明。来源负责定义，使用方持共享契约查询。目录和调用视图按宿主隔离。应用按任务装配，原始目录不进入模型请求。见 [0019](decisions/0019-discovery.md)。
 
-从 [桌面入口](../apps/chat/src/desktop/main.ts) 追踪一次请求时，先看 [来源装配](../apps/chat/src/desktop/sources.ts) 选了哪些能力，再看 [Chat 任务策略](../apps/chat/src/desktop/tools.ts) 和 [Agent 可见范围](../apps/chat/src/desktop/agent.ts)。提及、预检和实际操作绑定同一任务。旧的程序式调用入口仍可用。
+从 [桌面入口](../apps/chat/src/desktop/main.ts) 追踪一次请求时，先看 [来源装配](../apps/chat/src/desktop/sources.ts) 选了哪些能力，再看 [Chat 任务策略](../apps/chat/src/desktop/tools.ts) 和 [Agent 可见范围](../packages/ability/src/session.ts)。提及、预检和实际操作绑定同一任务。旧的程序式调用入口仍可用。
 
 模型看到常用工具和按需提供的 `agent.find`。可查对象由 [Ability](../packages/ability/src/agent.ts) 按公开用途匹配。Loop 在每步开始时从当时目录取得可用工具，按资源限制缩减。Model 负责检查模型协议中的名称冲突。查找后的定义只进入后续请求，收尾不提供工具。
 
@@ -135,7 +135,7 @@ core.run(report) ───► report
 
 ## 行内提及与任务授权
 
-[0016](decisions/0016-ability.md) 将原 Tools 升级为 Ability。Hacore 继续提供程序调用契约。[发现来源](../apps/chat/src/desktop/abilities.ts)读取已有定义，按可提及、可申请、可用性筛选。chat:choices 按输入的查询返回展示字段。草稿在内存中保留行内对象，发送或运行中修订时只附 ID 和位置。Conversations 校验后保存展示快照。模型得到本任务允许使用及可申请的能力说明，自行决定如何回答。
+[0016](decisions/0016-ability.md) 将原 Tools 升级为 Ability。Hacore 继续提供程序调用契约。[发现来源](../apps/chat/src/desktop/sources.ts)读取已有定义，按可提及、可申请、可用性筛选。chat:choices 按输入的查询返回展示字段。草稿在内存中保留行内对象，发送或运行中修订时只附 ID 和位置。Conversations 校验后保存展示快照。模型得到本任务允许使用及可申请的能力说明，自行决定如何回答。
 
 [研究资源](decisions/0015-research.md)沿用任务授权。Ability 的 taskGrants 在本次运行内维护允许和拒绝集合，新增 `grant(item)` 支持在运行中核验并授予用户明确新选中的可提及能力（保留既有拒绝记录，且不覆写已变更授权），同步更新工具目录、网址白名单与研究预算；携带文件与联网研究双向冲突在生效前拦截。tools.request 沿用 Execution 的单次票据和 approve 回调，授权在执行前复查后生效。Loop 每步获取有效上限和工具目录。Context 窗口大小保持不变，研究临时记录、网页编号与读取摘要只在任务闭包内，诊断只增加超额次数信息和研究统计。
 

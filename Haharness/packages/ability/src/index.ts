@@ -6,3 +6,6 @@ export * from './mentions.js';
 export * from './permissions.js';
 export * from './tools.js';
 export * from './web.js';
+export * from './research.js';
+export * from './access.js';
+export * from './session.js';

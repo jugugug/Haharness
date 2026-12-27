@@ -6,7 +6,7 @@
 
 当前分支 `dev/hacore-discovery` 从 `dev/chat-006-008` 的 `20e283d` 创建。前三阶段已完成，尚未合并、推送或发布。[CORE-001](completed.md#core-001-跨模块声明与发现) 在 `3700b49` 增加按类型发现，[CORE-002](completed.md#core-002-chat-迁移既有来源) 在 `56ffa43` 迁移现有来源，[CORE-003](completed.md#core-003-agent-按用途查找) 接入按用途查找。设计、控制边界和回退见[决定 0019](../Haharness/docs/decisions/0019-discovery.md)。
 
-- 从 [Hacore 目录](../Haharness/packages/hacore/src/directory.ts)、[Chat 来源](../Haharness/apps/chat/src/desktop/sources.ts)和[任务筛选](../Haharness/apps/chat/src/desktop/agent.ts)复核。新提供方接入时将实现放在其所属包中，向已经共享的契约声明。涉及新权限须明确外发和授权范围。
+- 从 [Hacore 目录](../Haharness/packages/hacore/src/directory.ts)、[Chat 来源](../Haharness/apps/chat/src/desktop/sources.ts)和[任务筛选](../Haharness/packages/ability/src/session.ts)复核。新提供方接入时将实现放在其所属包中，向已经共享的契约声明。涉及新权限须明确外发和授权范围。
 - [验收记录](../Haharness/docs/evaluation.md#跨模块发现验收)含离线、Electron 和真实 Flash 对照，真实请求共 114 次，未发送日常资料。本轮授权不延续。下一步由负责人决定是否进入 DeepSeek 专项。账户设置、模型选择、供应商新工具和真实网页验证未包含在前三阶段。
 
 ## 上一轮交接

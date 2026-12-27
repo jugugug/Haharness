@@ -1,5 +1,7 @@
-import { defineTool, toolset, ToolError, type ToolBundle, type taskGrants } from '@haharness/ability';
-import type { Message } from './protocol.js';
+import { defineTool, toolset, ToolError } from './tools.js';
+import type { ToolBundle } from './permissions.js';
+
+export interface ResearchProgress { records: number; matched: number; domains: number }
 
 export const research: ToolBundle = {
   id: 'deep_research', title: '深度研究', icon: 'telescope', network: true,
@@ -8,11 +10,18 @@ export const research: ToolBundle = {
   tools: ['web.search', 'web.read', 'research.record', 'research.sources', 'research.list', 'research.verify'],
 };
 
-export function workspace(answer: Message, grants: ReturnType<typeof taskGrants>) {
-  const active = () => grants.has(research.id);
+export const researchLimits = {
+  revision: { steps: 40, calls: 80, duration: 1_200_000 },
+  task: { steps: 100, calls: 200, duration: 2_700_000, recoveries: 5 },
+} as const;
+
+export function researchWorkspace(active: () => boolean, report: (state: ResearchProgress) => void) {
+  let progress: ResearchProgress | undefined;
   function started(id: string) {
-    if (answer.run && active() && research.tools.includes(id))
-      answer.run.research ??= { records: 0, matched: 0, domains: 0 };
+    if (!progress && active() && research.tools.includes(id)) {
+      progress = { records: 0, matched: 0, domains: 0 };
+      report({ ...progress });
+    }
   }
   const aliases = new Map<string,string>();
   const reads = new Map<string, string[]>();
@@ -40,7 +49,7 @@ export function workspace(answer: Message, grants: ReturnType<typeof taskGrants>
         if (!reads.has(url)) throw new ToolError('请先用 web.read 读取该链接的摘要');
         if (notes.length >= 40) throw new ToolError('记录已满，请整理现有发现');
         const id = notes.push({url, finding});
-        if (answer.run?.research) answer.run.research.records = id;
+        if (progress) { progress.records = id; report({ ...progress }); }
         return { data: { id }, summary: '已记录发现 ' + id };
       },
     }),
@@ -54,8 +63,11 @@ export function workspace(answer: Message, grants: ReturnType<typeof taskGrants>
           throw new ToolError('摘要中未匹配到这段原话，请核对编号及至少八个字符的摘录');
         note.quote = quote;
         const verified = notes.filter(n => n.quote);
-        if (answer.run?.research) Object.assign(answer.run.research, { matched: verified.length,
-          domains: new Set(verified.map(n => new URL(n.url).hostname)).size });
+        if (progress) {
+          progress.matched = verified.length;
+          progress.domains = new Set(verified.map(n => new URL(n.url).hostname)).size;
+          report({ ...progress });
+        }
         return { data: { matched: true, url: note.url }, summary: '摘录与返回摘要一致' };
       },
     }),
@@ -69,11 +81,12 @@ export function workspace(answer: Message, grants: ReturnType<typeof taskGrants>
       },
     }),
   );
-  return { tools, started, active, reads, aliases,
-    resources: () => active() ? {
-      revision: { steps: 40, calls: 80, duration: 1_200_000 },
-      task: { steps: 100, calls: 200, duration: 2_700_000, recoveries: 5 },
-    } : undefined,
+  return { tools, started, active,
+    rememberPage(url: string, excerpt: string, ref?: string) {
+      reads.set(url, [...(reads.get(url) ?? []), excerpt]);
+      if (ref) aliases.set(ref, url);
+    },
+    resources: () => active() ? researchLimits : undefined,
     recent: () => ({
       已读摘要数: aliases.size,
       最近摘要: Array.from(aliases).slice(-4).map(([ref,url])=>({ref,url,摘要:reads.get(url)?.[0]?.slice(0,220)})),

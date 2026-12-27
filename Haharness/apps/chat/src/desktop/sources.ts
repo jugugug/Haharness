@@ -2,7 +2,7 @@ import { assemble, definePoint, type Directory, type RunContext, type Runtime, t
 import { abilityDirectory, abilityPoint, createTaskManager, guidePoint, localOperationPoint, taskAbility, taskInstructions,
   toolset, webOperations, webTools, type TaskManager, type Tool, type Toolset } from '@haharness/ability';
 import { lookupWeb } from '@haharness/model';
-import { research, workspace } from './research.js';
+import { research, researchWorkspace as workspace } from '@haharness/ability';
 
 // 每个任务绑定自己的工具与状态。目录只持有工厂，不持有会话、缓存或授权。
 interface Bindings {

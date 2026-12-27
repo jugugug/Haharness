@@ -35,7 +35,7 @@
 
 - 在 [Ability](../packages/ability/src/index.ts) 内组织 `manage/task`。让它拥有任务名称、状态、有序步骤、合法变更、模型使用说明和自己的工具定义。复用 [通用 Tool](../packages/ability/src/tools.ts) 的参数校验、执行事件和错误返回。通过包入口导出，保持包可在没有 Electron 和真实模型时测试。
 - 从 [Chat 工具装配](../apps/chat/src/desktop/tools.ts) 中拆出 `task.plan` 的业务逻辑。Chat 负责绑定本次运行、审批、预算和界面事件。现有 Web、记忆等操作保留在各自归属处，不为目录整齐迁移无关功能。避免旧计划和新 Task 并行维护两份进度。
-- 通过[已有能力来源](../apps/chat/src/desktop/abilities.ts)提供可提及的 Task 描述，界面能用 `Task` 或“任务”找到它。复用 [Ability 发现](decisions/0016-ability.md) 与行内选择。手打、粘贴和历史文本不会变成有效选择。即使基础操作默认可用，也能区分模型自主建单和用户明确选中。
+- 通过[已有能力来源](../packages/ability/src/access.ts)提供可提及的 Task 描述，界面能用 `Task` 或“任务”找到它。复用 [Ability 发现](decisions/0016-ability.md) 与行内选择。手打、粘贴和历史文本不会变成有效选择。即使基础操作默认可用，也能区分模型自主建单和用户明确选中。
 
 **最小操作建议**　支持一条调用创建整份清单、按稳定步骤标识局部更新、查询当前状态、结束或取消。沿用扁平工具参数即可，无须为每个动词新增工具。操作名可自行确定。取消或重排后，旧序号不能误改另一项。非法标识、过期更新和重复回执不得破坏进度。
 

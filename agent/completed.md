@@ -4,6 +4,10 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-006 研究与能力申请
+
+**已完成 · 2026-12-27 · 未发布**　[Ability](../Haharness/packages/ability/README.md) 提供研究工作区、申请与发现状态。Chat 注入确认、可见范围和进度回调。新增[独立用例](../Haharness/packages/ability/test/session.test.ts)，217 项离线测试及示例通过。
+
 ## CORE-005 统一召回与来源
 
 **已完成 · 2026-12-27 · 未发布**　[统一召回](../Haharness/packages/memory/src/recall-tools.ts)接收 Chat 筛选的可见前缀、未完成稿和历史。概览遵守历史开关。新增[撤权、引用和遗忘原子性回归](../Haharness/packages/memory/test/personal.test.ts)，214 项离线测试及示例通过。
@@ -14,7 +18,7 @@
 
 ## CORE-003 Agent 按用途查找
 
-**已完成 · 2026-12-27 · 未发布**　原先模型需要提前收到所有可调用工具。现在 [Ability](../Haharness/packages/ability/src/agent.ts) 支持按用途找工具、公开说明和可申请项。[Chat](../Haharness/apps/chat/src/desktop/agent.ts) 先筛权限、保留常用操作，下一步按预算提供新定义。用户拒绝、修订或撤权后重新过滤。默认用本地词法匹配，新增只读操作以虚构来源验证，查找可能增加一次或多次模型请求。
+**已完成 · 2026-12-27 · 未发布**　原先模型需要提前收到所有可调用工具。现在 [Ability](../Haharness/packages/ability/src/agent.ts) 支持按用途找工具、公开说明和可申请项。[Chat](../Haharness/packages/ability/src/session.ts) 先筛权限、保留常用操作，下一步按预算提供新定义。用户拒绝、修订或撤权后重新过滤。默认用本地词法匹配，新增只读操作以虚构来源验证，查找可能增加一次或多次模型请求。
 
 [专项用例](../Haharness/apps/chat/test/agent.test.ts) 和 `npm run check` 211/211、本地示例及 Electron 模拟网络回归通过。真实 Flash 最终对照 11/11，新问法 6/6。调试与验收累计 114 次模型请求，未使用真实网页或日常资料。见[验证记录](../Haharness/docs/evaluation.md#跨模块发现验收)与[回退方式](../Haharness/docs/decisions/0019-discovery.md#代价与回退)。
 
@@ -46,7 +50,7 @@
 
 **2026-12-26 · 未发布 · 第二轮修复 · CHAT-006 / 修订原子性与上下文预算**　关联 [CHAT-006](#chat-006-harness-运行中修订任务)。基线 `23b33ca` 中，修订容量预检使用旧授权的系统提示与工具目录，且未计入既有工作步骤与修订后 `superseded`/`minimalTask` 变化；空库首问 `test` 流出 `first paragraph` 后提交 `@深度研究 ` + 16,250 个 `r` 会通过预检并中断原推理，随后才在真正请求时触发 `CONTEXT_OVERFLOW`。
 
-**修复**　在 [abilities.ts](../Haharness/apps/chat/src/desktop/abilities.ts) 增加无副作用 `previewContext` / `previewAskable`，在 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 增加无副作用 `previewTools`、`previewMinimalTask` 与支持 `dryRun`/`previewRevise` 的 `projectSteps`，在 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 按候选修订生效后的系统提示、能力说明、实际工具定义（与 Loop 同构的 `{ id, description, parameters }`）、既有工作步骤及最大降级底线直接调用 `@haharness/context` 的 `createBuilder()` 做一致校验；全部通过才更新权限、提交修订并中断旧推理。
+**修复**　在 [access.ts](../Haharness/packages/ability/src/access.ts) 增加无副作用 `previewContext` / `previewAskable`，在 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 增加无副作用 `previewTools`、`previewMinimalTask` 与支持 `dryRun`/`previewRevise` 的 `projectSteps`，在 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 按候选修订生效后的系统提示、能力说明、实际工具定义（与 Loop 同构的 `{ id, description, parameters }`）、既有工作步骤及最大降级底线直接调用 `@haharness/context` 的 `createBuilder()` 做一致校验；全部通过才更新权限、提交修订并中断旧推理。
 
 **验证**　先在 [running-revisions.test.ts](../Haharness/apps/chat/test/running-revisions.test.ts) 复现 `@深度研究 ` + 16,250 `r` 未抛出异常的原问题，修复后验证：① 临界超限输入被原子拒绝且不中断原推理信号，原回答正常完成、总调用数为 1、无修订记录与权限污染；② 相邻可容纳输入成功修订一次并实际带入 `web.search` / `research.record`，粘贴同名纯文本不获权；③ 携带活跃 Task 与既有工具结果时，降序探测到首个通过预检的临界长度后实际下一推理无 `CONTEXT_OVERFLOW`。`npm run check` 187/187 通过。
 
@@ -138,7 +142,7 @@
 
 - **统一校验与原子提交**：提取共用校验模块 [validate.ts](../Haharness/apps/chat/src/desktop/validate.ts)（供 [main.ts](../Haharness/apps/chat/src/desktop/main.ts) 与 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 复用），取消 2,000 字与 8 次硬限制，改由普通发送校验、累计资料容量（16 片段 / 4 图 / 12,000 字）、上下文试算（含工具定义）与任务总预算（40 步 / 60 调用 / 15 分钟）共同约束。[execution.ts](../Haharness/apps/chat/src/desktop/execution.ts) 先原子校验冲突、容量与提及，再中断旧推理、取消过期确认并递增修订号；校验失败不改原任务、不扣修订预算、不自动排队。
 - **可见旧稿与兼容结构**：在 [protocol.ts](../Haharness/apps/chat/src/desktop/protocol.ts) 定义结构化 `Revision`（含 `before`、`materials`、`mentions`、`submitted`）及 `revisionsOf` 兼容旧 `additions`，保持单 `[user, assistant]` 时间线配对不变。[conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 与 [recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 仅在有可见正文时记录 `before`（绝不混入内部思考、工具协议或已清除的临时输出），按 4 级预算降级与首尾摘录注入模型请求，避免无限重放；兼容重开、导出、编辑、重新生成、重试与续写，历史提及不重新授权。
-- **资料复用与动态权限**：[attachments.ts](../Haharness/apps/chat/src/desktop/attachments.ts) 统一计入首轮与修订资料并支持预览选区、仅本轮/本会话复用、撤销复用与删除联动（含 `revision` 参数穿过 [preload.cts](../Haharness/apps/chat/src/desktop/preload.cts) 与 [use-chat.ts](../Haharness/apps/chat/ui/use-chat.ts)）。[permissions.ts](../Haharness/packages/ability/src/permissions.ts) 新增 `taskGrants.grant(item)` 支持运行中按目录复查授予新选中的 Ability（保留既有拒绝记录，不覆写已变更授权）；[abilities.ts](../Haharness/apps/chat/src/desktop/abilities.ts) 与 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 双向阻断「联网任务追加文件」与「含文件任务追加联网能力」，动态更新工具目录、URL 范围与研究预算。[loop/src/index.ts](../Haharness/packages/loop/src/index.ts) 区分用户显式拒绝与因修订取消确认，后者不永久写入 `refused`。
+- **资料复用与动态权限**：[attachments.ts](../Haharness/apps/chat/src/desktop/attachments.ts) 统一计入首轮与修订资料并支持预览选区、仅本轮/本会话复用、撤销复用与删除联动（含 `revision` 参数穿过 [preload.cts](../Haharness/apps/chat/src/desktop/preload.cts) 与 [use-chat.ts](../Haharness/apps/chat/ui/use-chat.ts)）。[permissions.ts](../Haharness/packages/ability/src/permissions.ts) 新增 `taskGrants.grant(item)` 支持运行中按目录复查授予新选中的 Ability（保留既有拒绝记录，不覆写已变更授权）；[access.ts](../Haharness/packages/ability/src/access.ts) 与 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 双向阻断「联网任务追加文件」与「含文件任务追加联网能力」，动态更新工具目录、URL 范围与研究预算。[loop/src/index.ts](../Haharness/packages/loop/src/index.ts) 区分用户显式拒绝与因修订取消确认，后者不永久写入 `refused`。
 - **停止后自然接续**：[recall-tools.ts](../Haharness/packages/memory/src/recall-tools.ts)、[recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 与 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 在用户于停止/截断/中断后自然说出「继续」「接着上面写」时按需提供最近未完成可见草稿，不强制续写无关新问题，也不凭自然语言恢复旧联网、写入或失效资料权限。运行时指令升级为 `chat-4.7.0`（[instructions.ts](../Haharness/apps/chat/src/desktop/instructions.ts)）。
 
 **验证**

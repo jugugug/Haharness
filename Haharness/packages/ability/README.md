@@ -50,7 +50,7 @@ function connect(readTools: () => Toolset) {
 }
 ```
 
-上例演示小型工具集合中的单个提及。真实应用逐一 resolve 用户所选 ID，再合入当前允许申请的项目，避免受列表分页限制。见 [Chat 适配](../../apps/chat/src/desktop/abilities.ts)。普通 Tool 可以在 defineTool 中声明 mentionable，toolSource 从 effects 读取联网标记并只授予该操作。其他对象由所属来源返回 Ability 描述，不要求实现 execute。
+上例演示小型工具集合中的单个提及。真实应用逐一 resolve 用户所选 ID，再合入当前允许申请的项目，避免受列表分页限制。见 [任务授权](src/access.ts)。普通 Tool 可以在 defineTool 中声明 mentionable，toolSource 从 effects 读取联网标记并只授予该操作。其他对象由所属来源返回 Ability 描述，不要求实现 execute。
 
 需要选择具体对象的来源可按需提供 targets.search 和 targets.resolve。查询时返回公开引用，选择后按引用复查。子项不继承父级工具范围，宿主需按完整引用检查访问。参阅[模拟来源](test/discovery.test.ts)。
 
@@ -93,3 +93,11 @@ ToolBundle 声明 ID、标题、说明和操作 ID。taskGrants(entries, selecte
 - `task.manage` 沿用扁平工具参数，按 `action` 支持 `create`、`update`、`view`、`finish` 和 `cancel`：步骤拥有单调递增的稳定 ID（`s1`、`s2`…），取消或重排不重编号；`start` 在 `create` 接受 `1..N`/`first`，在 `update` 仅接受单个稳定步骤 ID；`step` 与 `after` 仅接受单个步骤 ID，拒绝多个标识或数字序号；`step+text` 仅允许修改 `pending`/`in_progress` 步骤，禁止修改 `completed`/`cancelled` 步骤，混合非法变更整体回滚。
 - 同一修订下已有 `active` 清单时拒绝 `create` 覆盖，由模型显式 `update` 或 `cancel` 后重建；`update` 支持单次合并完成当前步并开始下一步，全部有效步骤完成时自动结项；`finish` 不自动补勾未完成项。`createTaskManager` 对 `create`/`update`/`finish`/`cancel` 提供按 `{taskId, version, revision}` 生效的连续重复提交拦截，不影响 `view` 读取、状态变化后的后续操作、用户修订及取消重建的新任务。
 - `summarizeTask` 与 `normalizeTasks` 构成统一进度统计与旧版 `plans` 只读兼容边界，避免前后端重复计算进度。
+
+## 每任务状态
+
+- [taskAccess](src/access.ts) 提供 `tools.request`、申请说明和预览。宿主校验选择与网络限制，通过 `request` 返回接受和是否明确表态。只有明确拒绝才阻止本任务再次申请。实际执行复查可申请范围。
+- [agentAccess](src/session.ts) 将目录与宿主可见性合成查询候选。任务修订清空命中和过期回执。宿主提供保留命名空间、上下文余量及当前开放策略。
+- [researchWorkspace](src/research.ts) 提供 `deep_research` 的工作区和四个操作。宿主通过 `rememberPage` 交付已成功读取的摘要，用回调接收统计快照。核对仅证明摘录和已读摘要一致。工作区不联网，不持有聊天回答或数据库。
+
+[独立示例与测试](test/session.test.ts) 覆盖相互隔离的工作区、拒绝与取消、发现结果过期。
