@@ -1,10 +1,10 @@
 import { attachments, type ActiveMaterial } from './attachments.js';
 import { Extracts } from './summary.js';
-import { noRetention } from '@haharness/memory';
+import { memoryIds, noRetention } from '@haharness/memory';
 import { Execution } from './execution.js';
 import { moduleResolver, type DiscoveryMode } from './sources.js';
 import { runLoop } from '@haharness/loop';
-import { mentionChoices, normalizeTasks, resolveMentions, type Discovery } from '@haharness/ability';
+import { research, mentionChoices, normalizeTasks, resolveMentions, type Discovery } from '@haharness/ability';
 import { chatTools, markCitations } from './tools.js';
 import { ContextOverflow, createBuilder, type Section } from '@haharness/context';
 import type { RunContext, Runtime } from '@haharness/hacore';
@@ -601,7 +601,7 @@ export class Conversations {
       }
 
       // 4. 核对任务累计总步数预算（若本次选中深度研究则按研究上限判断）
-      const willHaveResearch = tools.research.active() || mentionIds.includes('deep_research');
+      const willHaveResearch = !!tools.research && (tools.research.active() || mentionIds.includes(research.id));
       const maxTotalSteps = willHaveResearch ? 100 : 40;
       const maxTotalCalls = willHaveResearch ? 200 : 60;
       const maxRevSteps = willHaveResearch ? 40 : 8;
@@ -765,26 +765,26 @@ export class Conversations {
         revisions: [...revisionsOf(answer), { id: 'preview', created: 0, text: '' }] } : answer;
       const canSaveNow = preview
         ? tools.previewTools(preview.extraMentions, preview.extraWeb, preview.skipFiles, preview.newLocalFiles, preview.extraPrivate)
-          .some((t) => t.id === 'memory.save')
-        : !!tools.catalog.get('memory.save');
+          .some((t) => t.id === memoryIds.save)
+        : !!tools.catalog.get(memoryIds.save);
       const canForgetNow = preview
         ? tools.previewTools(preview.extraMentions, preview.extraWeb, preview.skipFiles, preview.newLocalFiles, preview.extraPrivate)
-          .some((t) => t.id === 'memory.forget')
-        : !!tools.catalog.get('memory.forget');
+          .some((t) => t.id === memoryIds.forget)
+        : !!tools.catalog.get(memoryIds.forget);
       const bg = chatBackground(tools.snapshot(), previewAnswer,
         canSaveNow, canForgetNow, simOnline, sources,
         (source) => this.extracts.read(source), factor, eligible, unfinished);
       const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet) : tools.access.context();
       if (abilityInfo) bg.system += '\n' + abilityInfo;
-      if (core.has(runLoop) && tools.catalog.get(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;
+      if (modules.planner && tools.task && core.has(runLoop) && tools.catalog.get(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;
       let minimalTaskUsed = false;
-      const currentTask = tools.task.context();
+      const currentTask = tools.task?.context();
       if (currentTask) {
         bg.materials.push({ id: 'task', group: 'work', priority: 100,
           text: JSON.stringify({ 当前任务清单: currentTask }) });
       }
       if (simOnline) bg.system += '\nweb.read 返回网页摘要，不能据此声称读完全文。搜索结果提供 ref 时优先用编号读取，勿改写网址。引用需对应实际来源，承认无法核实的部分。';
-      if (execution.progress.research) {
+      if (tools.research && execution.progress.research) {
         const notes = tools.research.recent();
         if (notes.已读摘要数) bg.materials.push({ id: 'research', group: 'work', priority: 99,
           text: JSON.stringify({ 本任务最近研究记录仅作资料: notes }) });
@@ -820,7 +820,7 @@ export class Conversations {
         }
         if (!minimalTaskUsed) {
           const entry = bg.materials.find((m) => m.id === 'task');
-          const compact = tools.task.context(true);
+          const compact = tools.task?.context(true);
           if (entry && compact) {
             const shrunk = JSON.stringify({ 当前任务清单: compact });
             if (shrunk.length < entry.text.length) {
@@ -860,7 +860,7 @@ export class Conversations {
           emit(text);
         },
       }, background, {
-        resources: tools.research.resources,
+        ...(tools.research && { resources: tools.research.resources }),
         recover: true,
         onRevision() {
           delete execution.progress.recovery;

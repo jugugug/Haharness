@@ -18,6 +18,8 @@
 
 ## 桌面 Agent 如何运行
 
+Chat 在 [sources.ts](../apps/chat/src/desktop/sources.ts) 选择受信任来源。每组操作同时声明顺序、绑定方法和宿主开放条件。绑定时按实际工具建立可见性判断，缺少规则默认关闭。只读扩展仍经专用入口。工具目录、发现和修订预览复用同一判断。移除工具声明不会替用户关闭记忆设置。Task、研究工作区可缺省，失效的提及仍会拒绝。
+
 应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、runLoop 和 buildContext。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。
 
 1. [Chat 工具](../apps/chat/src/desktop/tools.ts) 复用历史过滤函数。memory.search 和 memory.read 可读取关于你和已保存记忆，memory.save、memory.update、memory.forget 执行单条变更。history.list、history.search 和 history.read 只访问其他会话可引用的问答。阅读引用只在本轮有效。

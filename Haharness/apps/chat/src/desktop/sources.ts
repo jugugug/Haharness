@@ -9,13 +9,26 @@ interface Bindings {
   memory: Toolset;
   recall: Toolset;
   files: Toolset;
-  task: TaskManager;
+  task: TaskManager | undefined;
   history: Toolset;
+  searchHistory: Tool;
+  overview: Tool;
   web: Parameters<typeof webTools>;
-  research: ReturnType<typeof workspace>;
+  research: ReturnType<typeof workspace> | undefined;
   request: Tool;
 }
+// 宿主对每组操作明确选择开放条件。提供方的名称和提及描述不产生授权。
+interface Exposure {
+  canAsk(): boolean;
+  permits(id: string): boolean;
+  personal(id: string): boolean;
+  history(): boolean;
+  recall(): boolean;
+  attachments: boolean;
+  web(id: string): boolean;
+}
 interface Group {
+  readonly visible: (scope: Exposure, id: string) => boolean;
   readonly order: number;
   readonly bind: (input: Bindings) => Toolset;
   readonly needsWeb?: boolean;
@@ -27,16 +40,17 @@ const studies = definePoint<typeof workspace>('chat.research');
 const taskSource: Source = { id: 'ability.manage', install({ offer }) {
   offer(abilityPoint, taskAbility.id, taskAbility);
   offer(planning, taskAbility.id, Object.freeze({ create: createTaskManager, instructions: taskInstructions }));
-  offer(operations, taskAbility.id, { order: 40, bind: ({ task }) => [task.tool] });
+  offer(operations, taskAbility.id, { order: 40, visible: () => true, bind: ({ task }) => task ? [task.tool] : [] });
 } };
 const webSource: Source = { id: 'ability.web', install({ offer }) {
   for (const item of webOperations) offer(abilityPoint, item.id, item);
-  offer(operations, 'web', { order: 60, needsWeb: true, bind: ({ web }) => webTools(...web) });
+  offer(operations, 'web', { order: 60, needsWeb: true, visible: (scope, id) => scope.web(id), bind: ({ web }) => webTools(...web) });
 } };
-const studySource: Source = { id: 'chat.research', install({ offer }) {
+const studySource: Source = { id: 'ability.research', install({ offer }) {
   offer(abilityPoint, research.id, research);
   offer(studies, research.id, workspace);
-  offer(operations, research.id, { order: 70, needsWeb: true, bind: input => input.research.tools });
+  offer(operations, research.id, { order: 70, needsWeb: true,
+    visible: (scope, id) => scope.permits(id), bind: input => input.research?.tools ?? [] });
 } };
 
 // 保持既有模型工具次序，来源内部新增条目无需在菜单、预检或执行器逐个登记。
@@ -46,18 +60,22 @@ const localSource: Source = { id: 'chat.local', install({ offer }) {
     description: '在输入框键入 @ 后从候选中选中能力。粘贴同名文字不会授权。提及只在本次任务有效，可以只问用途。',
     terms: ['添加提及', '怎么选中', '粘贴', '授权', '操作指南', 'mention'],
   });
-  offer(operations, 'memory', { order: 10, bind: input => input.memory });
-  offer(operations, 'recall', { order: 20, bind: input => input.recall });
-  offer(operations, 'attachments', { order: 30, bind: input => input.files });
+  offer(operations, 'attachments', { order: 30, visible: scope => scope.attachments, bind: input => input.files });
+} };
+const memorySource: Source = { id: 'memory.personal', install({ offer }) {
+  offer(operations, 'memory', { order: 10, visible: (scope, id) => scope.personal(id), bind: input => input.memory });
+  offer(operations, 'recall', { order: 20, visible: scope => scope.recall(), bind: input => input.recall });
+  offer(operations, 'overview', { order: 51, visible: scope => scope.history(), bind: input => [input.overview] });
 } };
 const historySource: Source = { id: 'chat.history', install({ offer }) {
-  offer(operations, 'history', { order: 50, bind: input => input.history });
+  offer(operations, 'search', { order: 50, visible: scope => scope.history(), bind: input => [input.searchHistory] });
+  offer(operations, 'history', { order: 52, visible: scope => scope.history(), bind: input => input.history });
 } };
-const requestSource: Source = { id: 'chat.permissions', install({ offer }) {
-  offer(operations, 'permissions', { order: 80, bind: input => [input.request] });
+const requestSource: Source = { id: 'ability.permissions', install({ offer }) {
+  offer(operations, 'permissions', { order: 80, visible: scope => scope.canAsk(), bind: input => [input.request] });
 } };
 export const chatSources: readonly Source[] = Object.freeze([
-  localSource, historySource, webSource, studySource, taskSource, requestSource,
+  memorySource, localSource, historySource, webSource, studySource, taskSource, requestSource,
 ]);
 
 // 兼容只注入调用视图的程序。装配目录也按 Conversations 实例隔离。
@@ -67,16 +85,26 @@ export function chatModules(directory: Directory, core: RunContext, discovery: D
   const groups = [...directory.all(operations)].sort((a, b) => a.value.order - b.value.order || a.id.localeCompare(b.id));
   const hasWeb = core.has(lookupWeb) && groups.some(group => group.id === 'web');
   const webIds = new Set(webOperations.map(item => item.id));
-  const abilities = abilityDirectory(directory, item => hasWeb || !item.tools?.some(id => webIds.has(id)));
-  const planners = directory.all(planning);
-  const researchGroups = directory.all(studies);
-  if (planners.length !== 1 || researchGroups.length !== 1) throw new Error('Chat 需要任务管理与研究来源');
+  const planner = directory.all(planning);
+  const study = directory.all(studies);
+  if (planner.length > 1 || study.length > 1) throw new Error('任务管理或研究来源重复');
+  const abilities = abilityDirectory(directory, item => {
+    if (item.id === taskAbility.id && !planner.length) return false;
+    if (item.id === research.id && !study.length) return false;
+    return hasWeb || !item.tools?.some(id => webIds.has(id));
+  });
   const enabled = groups.filter(group => hasWeb || !group.value.needsWeb);
   return {
-    abilities, hasWeb, planner: planners[0]!.value, workspace: researchGroups[0]!.value,
+    abilities, hasWeb, planner: planner[0]?.value, workspace: hasWeb ? study[0]?.value : undefined,
     discovery, guides: directory.all(guidePoint), local: directory.all(localOperationPoint),
     bind(input: Bindings) {
-      return toolset(...enabled.flatMap(group => group.value.bind(input)));
+      const policies = new Map<string, Group['visible']>();
+      const tools = toolset(...enabled.map(({ value }) => {
+        const bound = value.bind(input);
+        for (const tool of bound) policies.set(tool.id, value.visible);
+        return bound;
+      }));
+      return { tools, visible: (scope: Exposure, id: string) => policies.get(id)?.(scope, id) ?? false };
     },
   };
 }

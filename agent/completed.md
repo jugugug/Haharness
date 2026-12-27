@@ -4,6 +4,10 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-007 来源声明与装配
+
+**已完成 · 2026-12-27 · 未发布**　[Chat 装配](../Haharness/apps/chat/src/desktop/sources.ts)以绑定工具和宿主策略决定可见性。Task 与研究可缺省，未声明开放策略的工具不会自动出现。[来源回归](../Haharness/apps/chat/test/discovery.test.ts)、219 项离线测试、示例及 Electron 通过。
+
 ## CORE-006 研究与能力申请
 
 **已完成 · 2026-12-27 · 未发布**　[Ability](../Haharness/packages/ability/README.md) 提供研究工作区、申请与发现状态。Chat 注入确认、可见范围和进度回调。新增[独立用例](../Haharness/packages/ability/test/session.test.ts)，217 项离线测试及示例通过。

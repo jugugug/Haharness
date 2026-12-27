@@ -30,6 +30,14 @@ export const pageFields = {
   limit: { type: 'integer', minimum: 1, maximum: 10, optional: true, description: '每页条数，默认 5' },
 } as const;
 
+export const memoryIds = Object.freeze({
+  search: 'memory.search', read: 'memory.read', save: 'memory.save', update: 'memory.update', forget: 'memory.forget',
+});
+
+export function memoryInvalidates(id: string) {
+  return id === memoryIds.update || id === memoryIds.forget;
+}
+
 export interface MemoryChange {
   label: string;
   added?: string;
@@ -99,7 +107,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
   }
   const tools = toolset(
     defineTool({
-      id: 'memory.search', title: '搜索记忆', effects: read,
+      id: memoryIds.search, title: '搜索记忆', effects: read,
       description: '仅查个人资料，作品或一般回忆请用 recall.search，按内容或类型检索，省略 query 列出可用记忆。更新或遗忘前先取得本轮 ref。',
       fields: { query: { type: 'string', maxLength: 160, optional: true }, ...pageFields },
       execute({ query = '', offset = 0, limit = 5 }) {
@@ -112,7 +120,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
       },
     }),
     defineTool({
-      id: 'memory.read', title: '阅读记忆', effects: read,
+      id: memoryIds.read, title: '阅读记忆', effects: read,
       description: '通过本轮记忆搜索返回的 ref 阅读完整记录。', fields: { ref },
       execute(input) {
         const note = resolve(input.ref);
@@ -120,17 +128,17 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
       },
     }),
     defineTool({
-      id: 'memory.save', title: '保存记忆', effects: write, fields: { text, category },
+      id: memoryIds.save, title: '保存记忆', effects: write, fields: { text, category },
       description: '保存新的稳定个人信息或用户明确要求保存的事实。已知信息不重复写入。疑问、引用、假设和临时任务不要保存。',
       execute: (input) => remember(input.text, input.category),
     }),
     defineTool({
-      id: 'memory.update', title: '更新记忆', effects: write, fields: { ref, text, category: { ...category, optional: true } },
+      id: memoryIds.update, title: '更新记忆', effects: write, fields: { ref, text, category: { ...category, optional: true } },
       description: '仅当用户给出同一事实的新值或纠正旧事实时，用新原文替换一条已检索的记忆，保留原来的用途。目标不唯一先澄清。',
       execute: (input) => remember(input.text, input.category, resolve(input.ref)),
     }),
     defineTool({
-      id: 'memory.forget', title: '遗忘记忆', effects: write, fields: { ref },
+      id: memoryIds.forget, title: '遗忘记忆', effects: write, fields: { ref },
       description: '仅在用户明确要求遗忘指定的一条记忆时，用本轮 ref 删除。禁止批量删除，清空请引导用户到设置确认。',
       execute(input) {
         const note = deletion(input.ref);
@@ -158,5 +166,10 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     approved = note.id;
     return true;
   }
-  return { tools, current, modified, canSave, approveDeletion };
+  function available(id: string, writable: boolean) {
+    if (id === memoryIds.search || id === memoryIds.read) return true;
+    if (!writable) return false;
+    return id === memoryIds.forget || ((id === memoryIds.save || id === memoryIds.update) && canSave());
+  }
+  return { tools, current, modified, available, approveDeletion };
 }

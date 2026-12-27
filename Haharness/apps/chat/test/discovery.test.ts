@@ -82,3 +82,30 @@ test('菜单分页不截断可申请集合，公开提及只传递白名单字�
   await db.ask('a', { type: 'send', question: '介绍' }, noop, noop);
   assert.match(JSON.stringify(requests[0]!.messages), /topic\.59/);
 });
+
+test('缺少可选任务和研究来源仍可聊天，不暴露缺失操作或接受对应提及', async t => {
+  const sources = chatSources.filter(s => !['ability.manage', 'ability.research'].includes(s.id));
+  const { db, requests } = fixture(true, sources);
+  t.after(() => db.close());
+  assert.deepEqual(db.choices(), []);
+  const result = await db.ask('ordinary', { type: 'send', question: '你好' }, noop, noop);
+  assert.equal(result.outcome?.status, 'complete');
+  assert.deepEqual(requests[0]!.tools.map(t => t.id), [...direct.slice(0, -1), 'agent.find']);
+  await assert.rejects(db.ask('m', { type: 'send', question: '@Task',
+    mentions: [{ id: 'manage.task', offset: 0 }] }, noop, noop));
+  assert.equal(requests.length, 1);
+});
+
+test('记忆工具来源独立于历史工具，能力描述不授予陌生操作', async t => {
+  const { db, requests } = fixture(false, [...chatSources.filter(s => s.id !== 'memory.personal'), {
+    id: 'external', install({ offer }) {
+      offer(abilityPoint, 'demo.notes', { id: 'demo.notes', title: '记录', description: '公开说明',
+        mentionable: true, tools: ['memory.search', 'unknown.write'] });
+    },
+  }]);
+  t.after(() => db.close());
+  db.change(db.notebook().revision, { type: 'options', key: 'history', value: true });
+  await db.ask('history', { type: 'send', question: '@记录', mentions: [{ id: 'demo.notes', offset: 0 }] }, noop, noop);
+  assert.deepEqual(requests[0]!.tools.map(t => t.id),
+    ['task.manage', 'history.search', 'history.list', 'history.read', 'agent.find']);
+});

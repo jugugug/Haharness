@@ -1,7 +1,7 @@
 import type { ChatModules } from './sources.js';
 import { recallTools, type RecallEntry } from '@haharness/memory';
 import { validateToolNames, ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
-import { memoryTools, noRetention, pageFields, unsafe, rankRecords } from '@haharness/memory';
+import { memoryIds, memoryInvalidates, memoryTools, noRetention, pageFields, unsafe, rankRecords } from '@haharness/memory';
 import { taskAccess, agentAccess, research as researchAbility, createCatalog, defineTool, normalizeTasks, ToolError, toolset, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
 import type { History } from './history.js';
 import { historyCandidates, hasLocalFileDerivation } from './recall.js';
@@ -67,7 +67,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     },
   });
   const { grants } = access;
-  const research = modules.workspace(() => grants.has(researchAbility.id), state => {
+  const research = modules.workspace?.(() => grants.has(researchAbility.id), state => {
     if (answer.run) answer.run.research = state;
   });
   const online = () => networkEnabled || grants.permits('web.search') || grants.permits('web.read');
@@ -114,7 +114,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     };
   }
   let previewRevisionBump = 0;
-  const task = modules.planner.create({
+  const task = modules.planner?.create({
     initial: normalizeTasks(answer.run?.tasks, answer.run?.plans, answer.run?.planRevision ?? 0),
     revision: () => (answer.revisions?.length ?? answer.additions?.length ?? 0) + previewRevisionBump,
     onChange(snapshots) {
@@ -123,7 +123,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   });
   function previewMinimalTask() {
     previewRevisionBump = 1;
-    try { return task.context(true); }
+    try { return task?.context(true); }
     finally { previewRevisionBump = 0; }
   }
   const taskCalls = new Set<string>();
@@ -161,13 +161,12 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
         ...(rows.length && { newest: new Date(rows[0]!.updated).toISOString(), oldest: new Date(rows.at(-1)!.updated).toISOString() }) };
     },
   });
+  const searchHistory = defineTool({
+    id: 'history.search', title: '搜索历史对话', description: '按关键词查询其他会话的问答，可限定日期和分页。',
+    effects, fields: { query: { type: 'string', maxLength: 160 }, ...range },
+    execute: (input) => hits(rankRecords(history(input), { text: input.query, limit: 1000 }).map((m) => m.record), input),
+  });
   const historyTools = toolset(
-    defineTool({
-      id: 'history.search', title: '搜索历史对话', description: '按关键词查询其他会话的问答，可限定日期和分页。',
-      effects, fields: { query: { type: 'string', maxLength: 160 }, ...range },
-      execute: (input) => hits(rankRecords(history(input), { text: input.query, limit: 1000 }).map((m) => m.record), input),
-    }),
-    unified.overview,
     defineTool({
       id: 'history.list', title: '查看近期对话', description: '按时间浏览其他会话。省略 role 时每个会话只列最近一轮。按 ref 用 history.read 读原文。',
       effects, fields: { ...range,
@@ -202,6 +201,10 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       },
     }),
   );
+  const fileIds = new Set(files.map(tool => tool.id));
+  const personalIds = new Set(memory.tools.map(tool => tool.id));
+  const hasMemoryResult = new Set([...memory.tools, ...unified.tools, searchHistory, ...historyTools]
+    .filter(t => !t.effects.writes).map(t => t.id));
   const urls = new Set<string>();
   // 提供商常为检索页面追加 #1。只接受原链接和去掉片段的同页 URL，不能更换域名、路径、查询或附加片段。
   function allowPage(url: string) {
@@ -239,8 +242,8 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     if (kind === 'search') allowPage(url);
     return pageRefs.get(url);
   }];
-  const base = modules.bind({
-    memory: memory.tools, recall: unified.tools, files, task, history: historyTools, web, research, request: access.request,
+  const groups = modules.bind({
+    memory: memory.tools, recall: unified.tools, files, task, searchHistory, overview: unified.overview, history: historyTools, web, research, request: access.request,
   });
   // 预检与实际请求共用可见性规则。参数与副作用在调用前另外复查。
   interface Preview {
@@ -260,33 +263,25 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     const privateTurn = !!answer.privateTurn || !!answer.additions?.some(noRetention) || !!p?.private;
     let current: ReturnType<typeof db.notebook.read> | undefined;
     const state = () => current ??= db.notebook.read();
-    return (tool: ToolInfo) => {
-      if (tool.available === false) return false;
-      if (tool.id === access.request.id) return p
-        ? access.previewAskable(p.mentions, attached || (!onlineNow && available)).length > 0
-        : !!access.policy();
-      if (tool.id.startsWith('research.')) return permits(tool.id);
-      if (tool.id.startsWith('attachment.')) return !onlineNow && available;
-      if (tool.id === 'recall.overview') return state().history;
-      if (tool.id.startsWith('recall.')) {
-        const { history, enabled } = state();
-        return !!earlier.length || !!unfinished.length || history || enabled;
-      }
-      if (tool.id === task.tool.id) return true;
-      if (tool.effects.writes && (answer.run?.recovery && answer.memoryChanges?.length || !writable || attached || privateTurn)) return false;
-      if ((tool.id === 'memory.save' || tool.id === 'memory.update') && !memory.canSave()) return false;
-      if (tool.id.startsWith('memory.')) return state().enabled;
-      if (tool.id.startsWith('history.')) return state().history;
-      return (tool.id === 'web.read' || tool.id === 'web.search') && !attached && (direct || permits(tool.id));
+    const scope = {
+      canAsk: () => p ? access.previewAskable(p.mentions, attached || (!onlineNow && available)).length > 0 : !!access.policy(),
+      permits,
+      attachments: !onlineNow && available,
+      history: () => state().history,
+      recall: () => !!earlier.length || !!unfinished.length || state().history || state().enabled,
+      personal: (id: string) => state().enabled && memory.available(id, writable && !attached && !privateTurn &&
+        !(answer.run?.recovery && answer.memoryChanges?.length)),
+      web: (id: string) => !attached && (direct || permits(id)),
     };
+    return (tool: ToolInfo) => tool.available !== false && groups.visible(scope, tool.id);
   }
-  const agent = agentAccess(modules, base, visibility, access.askable,
+  const agent = agentAccess(modules, groups.tools, visibility, access.askable,
     id => /^(agent|tools|memory|history|recall|task|research|attachment|web)\./.test(id));
   validateToolNames(agent.tools.map(t => t.id));
   const catalog = createCatalog(agent.tools, (tool, args) => {
     if (!(agent.visible(tool) ?? visibility()(tool))) return false;
     if (tool.id === access.request.id) return access.policy(args);
-    if (tool.id === 'memory.forget' && args) return 'ask';
+    if (tool.id === memoryIds.forget && args) return 'ask';
     if (tool.id === 'web.read' && args) return urls.has(pages.get(String(args.text)) ?? pageUrl(String(args.text)));
     if (tool.id === 'web.search' && args) {
       return !/https?:\/\/|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
@@ -296,7 +291,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     dynamic: true,
     approve: async (tool, args, signal) => {
       if (tool.id === access.request.id) return access.approve(args.id,String(args.reason),signal);
-      return tool.id === 'memory.forget' && memory.approveDeletion(String(args.ref), signal);
+      return tool.id === memoryIds.forget && memory.approveDeletion(String(args.ref), signal);
     },
   });
 
@@ -317,10 +312,10 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   const pending = new Map<string, { index: number; start: number }>();
   function report({ title, phase, result, id, callId = id }: ToolEvent) {
     snapshot();
-    if (phase === 'started') research.started(id);
+    if (phase === 'started') research?.started(id);
     agent.record(id, callId);
-    if (id === task.tool.id) taskCalls.add(callId);
-    if (id.startsWith('attachment.')) attachmentCalls.add(callId);
+    if (id === task?.tool.id) taskCalls.add(callId);
+    if (fileIds.has(id)) attachmentCalls.add(callId);
     const log = answer.actions ??= [];
     if (phase === 'requested') {
       pending.set(callId, { index: log.length, start: performance.now() });
@@ -329,7 +324,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     const entry = pending.get(callId);
     if (entry && result) {
       const action = log[entry.index]!;
-      if (result.status === 'success' && id.startsWith('memory.') && result.data &&
+      if (result.status === 'success' && personalIds.has(id) && result.data &&
           typeof result.data === 'object' && 'changed' in result.data && result.data.changed === true) action.committed = true;
       action.summary = result.summary;
       action.elapsed = Math.round(performance.now() - entry.start);
@@ -347,7 +342,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       const url = result.sources[0]!.id;
       const excerpt = (result.data as {excerpt:string}).excerpt;
       if (pageUrl(url) && excerpt) {
-        research.rememberPage(url, excerpt, pageRefs.get(pageUrl(url)));
+        research?.rememberPage(url, excerpt, pageRefs.get(pageUrl(url)));
       }
     }
     for (const item of result.sources ?? []) {
@@ -383,7 +378,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     const minMessageBytes = (step: ModelMessage) =>
       (step.role === 'tool' ? stubOverhead : Buffer.byteLength(JSON.stringify(step))) + 8;
     let first = 0;
-    if (preview?.research ?? research.active()) {
+    if (preview?.research ?? research?.active()) {
       const cap = maxBytes !== undefined ? Math.min(20_000, maxBytes) : 20_000;
       let bytes = 0;
       for (let i = steps.length - 1; i >= 0; i--) {
@@ -423,20 +418,20 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       const name = names.get(step.callId)!;
       const safe = agent.project(name, step.callId, step.content, active, dryRun);
       if (safe !== step.content) projected[i] = step = { ...step, content: safe };
-      if (excludedAttachments.has(step.callId) || (preview?.excludeAttachments && (attachmentCalls.has(step.callId) || name.startsWith('attachment.')))) {
+      if (excludedAttachments.has(step.callId) || (preview?.excludeAttachments && (attachmentCalls.has(step.callId) || fileIds.has(name)))) {
         const next = { ...step, content: JSON.stringify({ status: 'omitted', reason: '用户已取消本轮使用会话资料，旧资料结果已移除' }) };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
         compressedCount++;
         continue;
       }
-      if (superseded.has(step.callId) || (preview && (taskCalls.has(step.callId) || name === task.tool.id))) {
+      if (superseded.has(step.callId) || (preview && (taskCalls.has(step.callId) || name === task?.tool.id))) {
         const next = { ...step, content: JSON.stringify({status:'superseded', message:'要求已变化，旧清单回执已过期，请以最新清单状态为准'}) };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
         continue;
       }
-      if (name === task.tool.id) {
+      if (name === task?.tool.id) {
         // 当前有效清单已通过上下文独立注入，折叠较早快照以节省预算。
         if (seenLatestTask) {
           const next = { ...step, content: JSON.stringify({ status: 'omitted', reason: '较早的清单快照已折叠，请以当前任务清单为准' }) };
@@ -447,8 +442,8 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
         }
         seenLatestTask = true;
       }
-      const outdated = stale && /^(memory|history|recall)\.(search|read|list)$/.test(name);
-      if (memory.modified.size && (name === 'memory.update' || name === 'memory.forget')) stale = true;
+      const outdated = stale && hasMemoryResult.has(name);
+      if (memory.modified.size && memoryInvalidates(name)) stale = true;
       const size = Buffer.byteLength(JSON.stringify(step));
       const omittedContent = JSON.stringify({ status: 'omitted',
         reason: outdated ? '记忆已变化，旧结果已移除' : '旧结果超出预算，必要时按页读取' });
