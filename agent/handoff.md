@@ -1,14 +1,14 @@
 # 当前交接
 
-更新于 2026-12-27 · [开发背景](context.md) · [开发待办](backlog.md) · [已完成任务](completed.md) · [协作与发布](delivery.md)
+更新于 2026-12-28 · [开发背景](context.md) · [开发待办](backlog.md) · [已完成任务](completed.md) · [协作与发布](delivery.md)
 
 ## 下一项工作
 
-**[MODEL-001](backlog.md#model-001-deepseek-api-接入与能力完善) 待 Codex 独立复审，通过后另行安排真实 DeepSeek API 联调与实测授权**。了解背景与模块边界见[重构动机](../Haharness/docs/decisions/0019-discovery.md#为什么要重构)、[组件归属](../Haharness/docs/decisions/0020-components.md)和[主模型与 Agent 可用能力](../Haharness/docs/decisions/0021-deepseek.md)，按[专项计划管理](agent.md#专项计划管理)继续保留待办与计划，暂不归档结项，暂不接其他厂商。
+**[MODEL-001](backlog.md#model-001-deepseek-api-接入与能力完善) 已完成五阶段真实 DeepSeek API 联调实测，待 Codex 独立复审**。了解背景与模块边界见[重构动机](../Haharness/docs/decisions/0019-discovery.md#为什么要重构)、[组件归属](../Haharness/docs/decisions/0020-components.md)和[主模型与 Agent 可用能力](../Haharness/docs/decisions/0021-deepseek.md)，按[专项计划管理](agent.md#专项计划管理)暂保留待办与计划，复审通过后由负责人确认是否归档结项。暂不接其他厂商。
 
-- **起点**　`dev/harness-components` 在 `592038f` 之后已完成 [MODEL-001](backlog.md#model-001-deepseek-api-接入与能力完善) 全部五个阶段（`7fe7ccd`、`dae1266`、`ba827c1`、`5ec794b`、`bc6b12e`）、首轮审查六项修复与统一模型/思考设置控件（`ce7b272`、`73d0836`、`22a1ad6`、`4e0127a`），以及第二轮复审四项修复：`9e527a9`（常驻串行解析 Worker 与父进程按需固定 `@napi-rs/canvas` 句柄，消除 Electron Skia 卸载崩溃）、`0ecf467`（TTS 复用 `remark`/`rehype` 语法树由宿主单次提取可见正文）、`f11b669`（连续录音会话资源与放行归属隔离）、`8b51458`（模型浮层四边视口钳位与内部滚动）与本轮文档同步。均仅本地提交，未推送、合并或发布。
-- **当前推进路径**　本轮四项修复均已完成离线回归与 3 轮全量 Electron 桌面模拟验证，交由 Codex 独立复审；复审通过后再向负责人申请当轮真实 DeepSeek API 费用授权与实测。关键入口：[deepseek/](../Haharness/packages/model/src/deepseek/)、[account.ts](../Haharness/apps/chat/src/desktop/account.ts)、[parse-local.ts](../Haharness/apps/chat/src/desktop/parse-local.ts)、[media-services.ts](../Haharness/apps/chat/src/desktop/media-services.ts)、[speech-text.ts](../Haharness/apps/chat/src/desktop/speech-text.ts) 与 [model-picker.tsx](../Haharness/apps/chat/ui/model-picker.tsx)。
-- **前序结果**　[跨模块发现](../Haharness/docs/evaluation.md#跨模块发现验收)与[组件归属](../Haharness/docs/evaluation.md#harness-组件归属验收)已验收，详见[归档](completed.md)。上轮 DeepSeek 实测已结束，176/500 次，授权不延续。真实调用按[日常验证](delivery.md#日常验证)另行确认。
+- **起点**　`dev/harness-components` 在 `4c6ca9a` 之后已完成本轮授权的真实 DeepSeek API 全五阶段联调（实际消耗 **168/300** 次出站请求，余额 `9.46 → 9.00 CNY`，本轮授权已结束不延续）：登记 [TD-010](technical-debt.md#td-010-数学公式朗读仍会外发-latex-隐藏注释)（暂不改代码）、修复 [research-live.mjs](../Haharness/apps/chat/test/research-live.mjs) 独立 Search/Fetch 端点白名单、新增 [model-001-live.mjs](../Haharness/apps/chat/test/model-001-live.mjs) 全五阶段联调脚本，并同步评估记录与交接。全部改动仅本地提交，未推送、合并或发布。
+- **当前推进路径**　生产代码与真实 DeepSeek API 全部五阶段接口一次兼容通过（含 `/models` `effort.supported_levels`、`/user/balance`、`Flash`/`Pro` 4 档思考与工具往返、原生与辅助识图、独立 Search/Fetch/图片搜索/OCR、TTS→ASR 闭环、JSON Output、Beta 前缀续写、KV Cache 命中及 `behavior.mjs --live` 22/22），交由 Codex 独立复审。关键入口：[deepseek/](../Haharness/packages/model/src/deepseek/)、[account.ts](../Haharness/apps/chat/src/desktop/account.ts)、[parse-local.ts](../Haharness/apps/chat/src/desktop/parse-local.ts)、[media-services.ts](../Haharness/apps/chat/src/desktop/media-services.ts)、[speech-text.ts](../Haharness/apps/chat/src/desktop/speech-text.ts) 与 [model-picker.tsx](../Haharness/apps/chat/ui/model-picker.tsx)。
+- **前序结果**　[跨模块发现](../Haharness/docs/evaluation.md#跨模块发现验收)、[组件归属](../Haharness/docs/evaluation.md#harness-组件归属验收)与 [MODEL-001 阶段验收](../Haharness/docs/evaluation.md#model-001-阶段验收)均已留档。本轮 300 次 DeepSeek 联调授权已结束（168/300 次），后续真实调用需按[日常验证](delivery.md#日常验证)另行确认。
 - **保留边界**　[CHAT-001 至 003](backlog.md#chat-001-隔轮追问图片时可能凭空回答)仍独立跟踪。遗忘时新增的关联检查无法追补过去已经删除的记忆。第二阶段调整模型与预算时一并修复 [TD-004 的多轮摘要超限](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。旧附件缺少标识的保守恢复与极端断电下 250 ms 刷盘窗口的限制仍在。
 
 ## 开发基线

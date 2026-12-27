@@ -6,17 +6,17 @@
 
 ## MODEL-001 DeepSeek API 接入与能力完善
 
-**开发中 · 五阶段及两轮 Codex 复审修复均已完成离线/桌面验收，待 Codex 复审 · 基线 4e0127a · 2026-12-27 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [验收记录](../Haharness/docs/evaluation.md#model-001-阶段验收) · [交接基线](handoff.md#下一项工作)
+**开发中 · 五阶段离线/桌面及真实 DeepSeek API 联调实测通过，待 Codex 独立复审 · 基线 4c6ca9a · 2026-12-28 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [验收记录](../Haharness/docs/evaluation.md#model-001-阶段验收) · [交接基线](handoff.md#下一项工作)
 
-**现状与目标**　全部五个阶段、首轮审查六项修复与统一「模型与思考设置」浮层交互，以及第二轮复审发现的四项问题修复（Electron `skia.win32-x64-msvc.node` 卸载原生崩溃、TTS 复用 `remark`/`rehype` 语法树单次提取可见正文、连续录音会话异步竞态隔离、窄窗模型浮层四边钳位与内部滚动）均已完成实现、离线回归（`npm run check` **279/279** 与本地示例）及 3 轮全量 Electron 桌面回归验收（含明暗/窄窗展开态实图核验）。真实 DeepSeek API 实测尚未执行（须待 Codex 独立复审通过后另行申请当轮费用授权）；按要求保留本待办及专项计划，暂不归档结项。
+**现状与目标**　全部五个阶段、两轮 Codex 独立复审修复及本轮授权的真实 DeepSeek API 全五阶段联调实测均已通过：离线回归 `npm run check` **279/279** 与本地示例通过，3 轮全量 `npm run test:desktop` 零崩溃通过；真实 DeepSeek API 联调实际使用 **168/300** 次出站请求（余额 `9.46 → 9.00 CNY`，消耗 `0.46 CNY`），覆盖账户与余额、双模型 4 档思考强度与工具往返、Flash 原生与 Pro 辅助识图审批流、Pro Task/记忆、独立 Search/Fetch/图片搜索/OCR、`research-live.mjs` 3/3、TTS→ASR 闭环、JSON Output、Beta 前缀续写、KV Cache 实测及 `behavior.mjs --live` **22/22** 全绿。同步登记 [TD-010](technical-debt.md#td-010-数学公式朗读仍会外发-latex-隐藏注释)（暂不改代码）。按要求暂不归档结项，待 Codex 独立复审后再决定收尾归档。
 
 | 阶段 | 交付与验收入口 | 状态 |
 | --- | --- | --- |
-| 1 | [账户、密钥验证、余额与安全存储](plans/MODEL-001-deepseek.md#第一阶段-账户与凭据) | 已验收（离线） |
-| 2 | [Flash / Pro 与思考强度、草稿和运行配置隔离](plans/MODEL-001-deepseek.md#第二阶段-输入框选模与思考强度) | 已验收（离线） |
-| 3 | [双模型贯通、Pro 使用 Flash 辅助识图](plans/MODEL-001-deepseek.md#第三阶段-双模型贯通与辅助识图) | 已验收（离线） |
-| 4 | [独立搜索、网页抓取、图片搜索与 OCR](plans/MODEL-001-deepseek.md#第四阶段-独立搜索抓取图片搜索与-ocr) | 已验收（离线） |
-| 5 | [语音识别与合成、JSON 输出、前缀续写及缓存统计](plans/MODEL-001-deepseek.md#第五阶段-语音与其他模型能力) | 已验收（离线） |
+| 1 | [账户、密钥验证、余额与安全存储](plans/MODEL-001-deepseek.md#第一阶段-账户与凭据) | 已验收（离线 + 实测） |
+| 2 | [Flash / Pro 与思考强度、草稿和运行配置隔离](plans/MODEL-001-deepseek.md#第二阶段-输入框选模与思考强度) | 已验收（离线 + 实测） |
+| 3 | [双模型贯通、Pro 使用 Flash 辅助识图](plans/MODEL-001-deepseek.md#第三阶段-双模型贯通与辅助识图) | 已验收（离线 + 实测） |
+| 4 | [独立搜索、网页抓取、图片搜索与 OCR](plans/MODEL-001-deepseek.md#第四阶段-独立搜索抓取图片搜索与-ocr) | 已验收（离线 + 实测） |
+| 5 | [语音识别与合成、JSON 输出、前缀续写及缓存统计](plans/MODEL-001-deepseek.md#第五阶段-语音与其他模型能力) | 已验收（离线 + 实测） |
 
 **验收底线**　分别核对实际请求、模型身份、授权、费用和外发范围。不得静默换主模型或丢弃资料，账户操作不开放给 Agent。只做 DeepSeek，排除 FIM。云端持久文件和自动电脑操作另行设计。分阶段验证和更新状态，未完阶段继续保留在待办。
 
