@@ -30,9 +30,14 @@
 
 ## TD-004 运行中追加的容量预检、工具结果预估与最终请求的预算口径
 
-**维护风险 · Chat / Loop / Context · 已部分消除，剩余暂缓**　[CORE-008](completed.md#core-008-上下文与执行预算) 已合并容量、输出预留、分组和步骤提示。桌面通过 [installContext](../Haharness/packages/context/src/index.ts) 复用同一估算器。[追加预检](../Haharness/apps/chat/src/desktop/conversations.ts)与[正式请求](../Haharness/apps/chat/src/chat.ts)共用 [Chat 预算](../Haharness/apps/chat/src/budget.ts)和 [Loop 剩余额度](../Haharness/packages/loop/src/index.ts)。
+**部分已修复 · Chat / Loop / Context**　[CORE-008](completed.md#core-008-上下文与执行预算) 已合并容量、输出预留、分组和步骤提示。桌面通过 [installContext](../Haharness/packages/context/src/index.ts) 复用同一估算器。[追加预检](../Haharness/apps/chat/src/desktop/conversations.ts)与[正式请求](../Haharness/apps/chat/src/chat.ts)共用 [Chat 预算](../Haharness/apps/chat/src/budget.ts)和 [Loop 剩余额度](../Haharness/packages/loop/src/index.ts)。
 
-**2026-12-27 复现并转修复**　已确认旧版在有历史摘录或改过记忆后恢复时可能先中断、再溢出，且默认计数器会提前省略放得下的原文。处理与回归见 [CORE-011](completed.md#core-011-追加预检与回执容量)。以下只保留预估的固有限制与兼容路径。
+**2026-12-27 已修复**　旧版在有历史摘录或改过记忆后恢复时可能先中断、再溢出，且默认计数器会提前省略放得下的原文。处理与回归见 [CORE-011](completed.md#core-011-追加预检与回执容量)。
+
+**已复现，待随 [MODEL-001 第二阶段](../Haharness/docs/deepseek-plan.md#第二阶段-输入框选模与思考强度)调整 DeepSeek 模型与上下文预算时一并处理**　普通多轮对话中，[stepRoom](../Haharness/apps/chat/src/budget.ts) 试算工具回执时没有计入早期历史摘录。回执单独放得下，但加入摘录后超限，且没有可降级的自动复用资料、旧稿或 Task 时，[planRequest](../Haharness/apps/chat/src/chat.ts) 会报 `CONTEXT_OVERFLOW`。此时仍有可能通过缩减回执保留摘录并完成请求。该场景无需运行中追加。
+
+- **复现**　2026-12-27 在 `7e0e516` 上用桌面默认计数器、内存库和模拟模型开启历史引用。参考会话保存问题 `TOPIC` 和约 1,450 个汉字的回答。当前会话先完成一轮约 350 字问、800 字答，再发长问题，依次调用 `history.search`、`history.read`。12,500 字时成功，12,600、12,800、13,000 字时摘要超限，13,100 字时回执被省略又能完成。对失败样本只将读取回执替换为省略标记，重新计量即可容纳摘录。含决定、理由、待办的多句摘录会扩大触发范围。样本长度只供复现，不能写成固定阈值。
+- **验收**　用 Flash、Pro 对应计数器覆盖完整回执与摘录能共存、缩减回执后能共存、最小必要内容仍超限三种情况。前两种应能继续请求，尽量保留最新原文、调用配对和有效摘录，最后一种明确报错。保留 [CORE-011 的临界回归](../Haharness/docs/evaluation.md#组件收尾回归)，避免再次提前省略可容纳的原文。
 
 **剩余边界**　工具仍在执行时只有占位回执，预检也无法预知真实模型用量。旧宿主若绕过 `installContext` 只注册自定义构建器，或仅提供调用视图，同步预检仍使用默认字节计数。预检不得执行工具、变更授权或中断原任务。正式请求仍须检查是否溢出。
 
