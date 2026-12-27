@@ -27,7 +27,7 @@
 
 ### 连续追问与运行中修订
 
-[统一查询](../apps/chat/src/desktop/recall-tools.ts)在过滤后合并记忆、本会话早期问答和其他会话的历史，并在停止/截断/中断后允许按需读取本会话最近可见未完成草稿（`unfinished`，不含已删或失效资料，不恢复旧权限）；凡经自然续写或统一检索读取文件派生的未完成记录，均向后续回答传承 `localOnly` 会话隔离标记，防止被其他会话的历史检索命中。引用绑定本次运行，读取复查来源。当前会话以可用的时间线前缀为界，禁止越过编辑位置。固定决定、长句摘录和上轮有效计划由 Chat 提交给 Context。应用优先级与用户原话标记保留在桌面层。
+[统一查询](../packages/memory/src/recall-tools.ts)在过滤后合并记忆、本会话早期问答和其他会话的历史，并在停止/截断/中断后允许按需读取本会话最近可见未完成草稿（`unfinished`，不含已删或失效资料，不恢复旧权限）；凡经自然续写或统一检索读取文件派生的未完成记录，均向后续回答传承 `localOnly` 会话隔离标记，防止被其他会话的历史检索命中。引用绑定本次运行，读取复查来源。当前会话以可用的时间线前缀为界，禁止越过编辑位置。固定决定、长句摘录和上轮有效计划由 Chat 提交给 Context。应用优先级与用户原话标记保留在桌面层。
 
 [附件](../apps/chat/src/desktop/attachments.ts)按原消息、可选修订标识（`revision`）和片段索引回查，合并计算首轮、修订与已复用材料的累计容量（最多 16 片段 / 4 图 / 12,000 字）。自动重发只延续上一轮直接附带的文件，后续由 attachment.list 与 attachment.read 按需选取。同一任务内的会话资料复用状态由共享 `effectiveSkipFiles(user, reply)` 按「用户最后一次明确选择」判定：运行中取消「可用会话资料」（`skipFiles: true`）会立即清空已复用集合、隐藏 `attachment.*` 工具并屏蔽旧工具回执，且在同一任务连续追加、继续生成、继续任务、重试、重新生成与重开 SQLite 后持续生效（直至用户显式重新勾选），同时不永久关闭原文件在独立新一轮中的复用许可。删除附件时同时为受影响修订旧稿标记 `beforeDetached` 并保留 `localOnly`，本地仍可查看，但重建请求、重新生成、重试与跨会话检索均不再带入。获准重用的片段进入当前用户消息，回答仅存来源位置。单轮限制、双向文件↔联网互斥和删除后的排除仍生效。详见 [0011](decisions/0011-continuity.md) 与 [0018](decisions/0018-running-messages.md)。
 
@@ -127,7 +127,7 @@ core.run(report) ───► report
 
 [Model](../packages/model/src/generate-text.ts) 分类错误，[Loop](../packages/loop/src/index.ts) 通过 Hacore 执行模型请求，发出 TraceEvent 并按调用方选择恢复。[Chat](../apps/chat/src/desktop/conversations.ts) 关联上下文估算、压缩数与用户介入。[History](../apps/chat/src/desktop/history.ts) 在任务结束时写入 SQLite run_trace，通过受限 IPC 按 runId 取回。诊断失败不会撤销回答。进程突然退出可能没有终态追踪。
 
-[工具目录](../apps/chat/src/desktop/tools.ts) 仅在允许历史引用时提供 recall.overview、history.list。范围沿用 historyCandidates。浏览时可传 since、until、role、order、session、offset、limit。省略角色和会话编号时仍为每会话最近一轮。session 是本次运行的临时编号。恢复时[重新校验来源](../apps/chat/src/desktop/recall-tools.ts)，旧调用协议不跨运行复用。
+[工具目录](../apps/chat/src/desktop/tools.ts) 仅在允许历史引用时提供 recall.overview、history.list。范围沿用 historyCandidates。浏览时可传 since、until、role、order、session、offset、limit。省略角色和会话编号时仍为每会话最近一轮。session 是本次运行的临时编号。恢复时[重新校验来源](../packages/memory/src/recall-tools.ts)，旧调用协议不跨运行复用。
 
 ## 修订预算
 

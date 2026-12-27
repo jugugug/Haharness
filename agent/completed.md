@@ -4,6 +4,10 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-005 统一召回与来源
+
+**已完成 · 2026-12-27 · 未发布**　[统一召回](../Haharness/packages/memory/src/recall-tools.ts)接收 Chat 筛选的可见前缀、未完成稿和历史。概览遵守历史开关。新增[撤权、引用和遗忘原子性回归](../Haharness/packages/memory/test/personal.test.ts)，214 项离线测试及示例通过。
+
 ## CORE-004 个人记忆归位
 
 **已完成 · 2026-12-27 · 未发布**　[个人记忆](../Haharness/packages/memory/README.md)接管 Notebook、五个工具、基础候选与使用说明。宿主提供关联标识和确认回调。新增[无 Chat 测试](../Haharness/packages/memory/test/personal.test.ts)，离线 212 项及示例通过。
@@ -82,7 +86,7 @@
 
 **2026-12-26 · 未发布 · 第二轮修复 · CHAT-006 / 自然续写与跨会话检索**　关联 [CHAT-006](#chat-006-harness-运行中修订任务)。基线 `23b33ca` 中 `prepare()` 跳过未完成轮次后另行将文件派生的可见正文注入 `unfinished`，漏设 `answer.localOnly = true`，导致续写回答在开启历史引用时被其他会话 `history.search` 命中。
 
-**修复**　在 [recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 抽出统一的 `hasLocalFileDerivation(q, a)`；在 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 注入 `unfinished` 时若原未完成轮次属于文件派生则标记 `answer.localOnly = true`；在 [recall-tools.ts](../Haharness/apps/chat/src/desktop/recall-tools.ts) 与 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 增加 `onLocalOnly` 回调，凡通过 `recall.search`/`recall.read`/`restore` 接触本会话文件派生未完成记录均立即标记 `answer.localOnly = true`。
+**修复**　在 [recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 抽出统一的 `hasLocalFileDerivation(q, a)`；在 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 注入 `unfinished` 时若原未完成轮次属于文件派生则标记 `answer.localOnly = true`；在 [recall-tools.ts](../Haharness/packages/memory/src/recall-tools.ts) 与 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 增加 `onLocalOnly` 回调，凡通过 `recall.search`/`recall.read`/`restore` 接触本会话文件派生未完成记录均立即标记 `answer.localOnly = true`。
 
 **验证**　先在 [running-revisions.test.ts](../Haharness/apps/chat/test/running-revisions.test.ts) 复现续写回答 `localOnly=undefined` 的原问题，修复后覆盖追加仅本轮文件（`ORANGE-CODE-665`）与首发仅本轮文件（`MANGO-CODE-442`）的自然续写及 `recall.search`/`recall.read` 路径，确认不重放仅本轮原件、派生轮次及重开后保持 `localOnly=true`，开启历史引用时会话 B 通过 `history.search`/`history.list`/`recall.search(all)` 均 0 命中而阳性对照普通会话正常命中，关闭历史引用无历史工具。`npm run check` 187/187 通过。
 
@@ -90,7 +94,7 @@
 
 **2026-12-26 · 未发布 · 第二轮修复 · CHAT-006 / 资料删除与历史重放**　关联 [CHAT-006](#chat-006-harness-运行中修订任务)。基线 `23b33ca` 中删除附件仅移除附件数组并标记原回答 `detached`，但修订中的 `revision.before` 在重新生成/重试时仍随请求发出，且重新生成成功后的新回答丢失 `localOnly` 隔离标记。
 
-**修复**　在 [protocol.ts](../Haharness/apps/chat/src/desktop/protocol.ts) 为 `Revision` 增加 `beforeDetached?: boolean`；[conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 的 `detach` 在删除首轮或修订附件时为受影响及后续轮次的派生 `before` 标记 `beforeDetached = true` 并设置 `detached = true` 与 `localOnly = true`；`selectVisibleDrafts`、`visiblePartialOf`、[recall-tools.ts](../Haharness/apps/chat/src/desktop/recall-tools.ts) 与 `annotate(decision)` 均跳过 `beforeDetached`；`prepare()` 在重新生成/重试时继承 `beforeDetached`（含兼容无该字段的旧 `detached` 记录）并保留 `answer.localOnly = true`；[recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 的 `historyCandidates` 同步排除含 `beforeDetached` 的轮次。
+**修复**　在 [protocol.ts](../Haharness/apps/chat/src/desktop/protocol.ts) 为 `Revision` 增加 `beforeDetached?: boolean`；[conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 的 `detach` 在删除首轮或修订附件时为受影响及后续轮次的派生 `before` 标记 `beforeDetached = true` 并设置 `detached = true` 与 `localOnly = true`；`selectVisibleDrafts`、`visiblePartialOf`、[recall-tools.ts](../Haharness/packages/memory/src/recall-tools.ts) 与 `annotate(decision)` 均跳过 `beforeDetached`；`prepare()` 在重新生成/重试时继承 `beforeDetached`（含兼容无该字段的旧 `detached` 记录）并保留 `answer.localOnly = true`；[recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 的 `historyCandidates` 同步排除含 `beforeDetached` 的轮次。
 
 **验证**　先在 [running-revisions.test.ts](../Haharness/apps/chat/test/running-revisions.test.ts) 复现删除 `BLUE-490` 后立即重新生成仍外发标记的原问题，修复后覆盖运行中追加文件与首次发送文件两种来源、立即重新生成、关闭重开重新生成、失败重试、`resume` 阻断、跨会话 `history.search` 零命中，以及保留未删除有效文件（`KEEP-VALID-229`）、独立引用（`QUOTE-KEEP-314`）与有效用户修订要求的对照组。`npm run check` 187/187 通过。
 
@@ -135,7 +139,7 @@
 - **统一校验与原子提交**：提取共用校验模块 [validate.ts](../Haharness/apps/chat/src/desktop/validate.ts)（供 [main.ts](../Haharness/apps/chat/src/desktop/main.ts) 与 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 复用），取消 2,000 字与 8 次硬限制，改由普通发送校验、累计资料容量（16 片段 / 4 图 / 12,000 字）、上下文试算（含工具定义）与任务总预算（40 步 / 60 调用 / 15 分钟）共同约束。[execution.ts](../Haharness/apps/chat/src/desktop/execution.ts) 先原子校验冲突、容量与提及，再中断旧推理、取消过期确认并递增修订号；校验失败不改原任务、不扣修订预算、不自动排队。
 - **可见旧稿与兼容结构**：在 [protocol.ts](../Haharness/apps/chat/src/desktop/protocol.ts) 定义结构化 `Revision`（含 `before`、`materials`、`mentions`、`submitted`）及 `revisionsOf` 兼容旧 `additions`，保持单 `[user, assistant]` 时间线配对不变。[conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 与 [recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 仅在有可见正文时记录 `before`（绝不混入内部思考、工具协议或已清除的临时输出），按 4 级预算降级与首尾摘录注入模型请求，避免无限重放；兼容重开、导出、编辑、重新生成、重试与续写，历史提及不重新授权。
 - **资料复用与动态权限**：[attachments.ts](../Haharness/apps/chat/src/desktop/attachments.ts) 统一计入首轮与修订资料并支持预览选区、仅本轮/本会话复用、撤销复用与删除联动（含 `revision` 参数穿过 [preload.cts](../Haharness/apps/chat/src/desktop/preload.cts) 与 [use-chat.ts](../Haharness/apps/chat/ui/use-chat.ts)）。[permissions.ts](../Haharness/packages/ability/src/permissions.ts) 新增 `taskGrants.grant(item)` 支持运行中按目录复查授予新选中的 Ability（保留既有拒绝记录，不覆写已变更授权）；[abilities.ts](../Haharness/apps/chat/src/desktop/abilities.ts) 与 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 双向阻断「联网任务追加文件」与「含文件任务追加联网能力」，动态更新工具目录、URL 范围与研究预算。[loop/src/index.ts](../Haharness/packages/loop/src/index.ts) 区分用户显式拒绝与因修订取消确认，后者不永久写入 `refused`。
-- **停止后自然接续**：[recall-tools.ts](../Haharness/apps/chat/src/desktop/recall-tools.ts)、[recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 与 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 在用户于停止/截断/中断后自然说出「继续」「接着上面写」时按需提供最近未完成可见草稿，不强制续写无关新问题，也不凭自然语言恢复旧联网、写入或失效资料权限。运行时指令升级为 `chat-4.7.0`（[instructions.ts](../Haharness/apps/chat/src/desktop/instructions.ts)）。
+- **停止后自然接续**：[recall-tools.ts](../Haharness/packages/memory/src/recall-tools.ts)、[recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 与 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 在用户于停止/截断/中断后自然说出「继续」「接着上面写」时按需提供最近未完成可见草稿，不强制续写无关新问题，也不凭自然语言恢复旧联网、写入或失效资料权限。运行时指令升级为 `chat-4.7.0`（[instructions.ts](../Haharness/apps/chat/src/desktop/instructions.ts)）。
 
 **验证**
 

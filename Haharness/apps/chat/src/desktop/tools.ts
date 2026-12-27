@@ -1,12 +1,12 @@
 import { taskAccess } from './abilities.js';
 import { agentAccess } from './agent.js';
 import type { ChatModules } from './sources.js';
-import { recallTools } from './recall-tools.js';
+import { recallTools, type RecallEntry } from '@haharness/memory';
 import { ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
 import { memoryTools, noRetention, pageFields, unsafe, rankRecords } from '@haharness/memory';
 import { createCatalog, defineTool, normalizeTasks, ToolError, toolset, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
 import type { History } from './history.js';
-import { historyCandidates } from './recall.js';
+import { historyCandidates, hasLocalFileDerivation } from './recall.js';
 import type { Execution } from './execution.js';
 import { revisionsOf, type Evidence, type Message } from './protocol.js';
 
@@ -124,8 +124,36 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   const superseded = new Set<string>();
   const attachmentCalls = new Set<string>();
   const excludedAttachments = new Set<string>();
-  const unified = recallTools(thread, earlier, memory.current, history, () => db.notebook.excluded(), issue, refs, unfinished, () => {
-    answer.localOnly = true;
+  const unified = recallTools({
+    snapshot: memory.current, issue, refs,
+    onLocalOnly: () => { answer.localOnly = true; },
+    current() {
+      const entries: RecallEntry[] = [];
+      const blocked = db.notebook.excluded();
+      for (const [q, a] of earlier) {
+        if (blocked.has(q.id) || blocked.has(a.id) || a.privateTurn || a.memoryEvent || a.detached) continue;
+        entries.push({ kind: 'history', scope: thread, id: q.id, title: '本会话', updated: q.updated,
+          text: '用户：' + q.content + '\n助手：' + a.content,
+          ...(hasLocalFileDerivation(q, a) && { localOnly: true }) });
+      }
+      for (const [q, a] of unfinished) {
+        if (blocked.has(q.id) || blocked.has(a.id) || a.privateTurn || a.memoryEvent || a.detached) continue;
+        const revs = revisionsOf(a);
+        const promptText = [q.content, ...revs.map((r) => r.text)].join('\n');
+        const replyText = a.content.trim() || [...revs].reverse().find((r) => !r.beforeDetached && r.before?.trim())?.before?.trim() || '';
+        entries.push({ kind: 'history', scope: thread, id: q.id, title: '本会话（未完成）', updated: a.updated,
+          text: '用户：' + promptText + (replyText ? '\n助手（未完成）：' + replyText : ''),
+          ...(hasLocalFileDerivation(q, a) && { localOnly: true }) });
+      }
+      return entries;
+    },
+    history: () => history().map(r => ({ kind: 'history', scope: r.scope, id: r.id, title: r.title,
+      updated: r.updated, text: '用户：' + r.q.content + '\n助手：' + r.response })),
+    overview() {
+      const rows = history().sort((a,b) => b.updated - a.updated);
+      return { conversations: new Set(rows.map(t => t.scope)).size, userMessages: rows.length,
+        ...(rows.length && { newest: new Date(rows[0]!.updated).toISOString(), oldest: new Date(rows.at(-1)!.updated).toISOString() }) };
+    },
   });
   const historyTools = toolset(
     defineTool({
@@ -133,18 +161,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       effects, fields: { query: { type: 'string', maxLength: 160 }, ...range },
       execute: (input) => hits(rankRecords(history(input), { text: input.query, limit: 1000 }).map((m) => m.record), input),
     }),
-    defineTool({
-      id: 'recall.overview', title: '概览历史范围', effects, fields: {},
-      description: '汇总可访问的其他会话数、用户消息数、日期范围和可见个人记忆数量，不代表完整聊天库。',
-      execute() {
-        const rows = history().sort((a,b) => b.updated - a.updated);
-        const count = new Set(rows.map(t => t.scope)).size;
-        const state = memory.current();
-        return { data: { conversations: count, userMessages: rows.length,
-          ...(rows.length && { newest: new Date(rows[0]!.updated).toISOString(), oldest: new Date(rows.at(-1)!.updated).toISOString() }),
-          ...(state.enabled && { memories: state.notes.length }) }, summary: count + ' 个会话 · ' + rows.length + ' 条用户消息' };
-      },
-    }),
+    unified.overview,
     defineTool({
       id: 'history.list', title: '查看近期对话', description: '按时间浏览其他会话。省略 role 时每个会话只列最近一轮。按 ref 用 history.read 读原文。',
       effects, fields: { ...range,
@@ -447,7 +464,12 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     return projected;
   }
   function restore(evidence: Evidence[]) {
-    try { return unified.restore(evidence); }
+    try {
+      const local = evidence.filter(item => item.kind !== 'web');
+      const excerpts = unified.restore(local);
+      for (const item of local) delete item.cited;
+      return excerpts;
+    }
     catch { throw new ModelError('来源已变化，无法沿用旧结果。请重新执行。'); }
   }
   function revise() {

@@ -128,3 +128,4 @@ export * from './personal.js';
 export * from './notebook.js';
 export * from './memory-tools.js';
 export * from './instructions.js';
+export * from './recall-tools.js';
