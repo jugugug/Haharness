@@ -4,6 +4,12 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CORE-003 Agent 按用途查找
+
+**已完成 · 2026-12-27 · 未发布**　原先模型需要提前收到所有可调用工具。现在 [Ability](../Haharness/packages/ability/src/agent.ts) 支持按用途找工具、公开说明和可申请项。[Chat](../Haharness/apps/chat/src/desktop/agent.ts) 先筛权限、保留常用操作，下一步按预算提供新定义。用户拒绝、修订或撤权后重新过滤。默认用本地词法匹配，新增只读操作以虚构来源验证，查找可能增加一次或多次模型请求。
+
+[专项用例](../Haharness/apps/chat/test/agent.test.ts) 和 `npm run check` 211/211、本地示例及 Electron 模拟网络回归通过。真实 Flash 最终对照 11/11，新问法 6/6。调试与验收累计 114 次模型请求，未使用真实网页或日常资料。见[验证记录](../Haharness/docs/evaluation.md#跨模块发现验收)与[回退方式](../Haharness/docs/decisions/0019-discovery.md#代价与回退)。
+
 ## CORE-002 Chat 迁移既有来源
 
 **已完成 · 2026-12-27 · 未发布**　[Chat](../Haharness/apps/chat/src/desktop/sources.ts) 按同一份装配生成提及、申请和任务工具，预检复用可见性规则。缺少网页实现时隐藏依赖项并拒绝联网。迁移前后五种请求的完整工具定义、系统说明与菜单相同。见 [0019](../Haharness/docs/decisions/0019-discovery.md) 和[回归用例](../Haharness/apps/chat/test/discovery.test.ts)。`npm run check` 198/198 与本地示例通过，Electron 模拟网络回归通过，未写系统剪贴板。

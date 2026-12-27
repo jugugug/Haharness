@@ -1,4 +1,5 @@
 import { taskAccess } from './abilities.js';
+import { agentAccess } from './agent.js';
 import type { ChatModules } from './sources.js';
 import { recallTools } from './recall-tools.js';
 import { memoryTools, noRetention, pageFields, unsafe } from './memory-tools.js';
@@ -207,7 +208,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     if (kind === 'search') allowPage(url);
     return pageRefs.get(url);
   }];
-  const allTools = modules.bind({
+  const base = modules.bind({
     memory: memory.tools, recall: unified.tools, files, task, history: historyTools, web, research, request: access.request,
   });
   // 预检与实际请求共用可见性规则。参数与副作用在调用前另外复查。
@@ -226,7 +227,8 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     const attached = p?.attached ?? hasTaskFiles();
     const available = p?.available ?? hasAvailableFiles();
     const privateTurn = !!answer.privateTurn || !!answer.additions?.some(noRetention) || !!p?.private;
-    const state = () => db.notebook.read();
+    let current: ReturnType<typeof db.notebook.read> | undefined;
+    const state = () => current ??= db.notebook.read();
     return (tool: ToolInfo) => {
       if (tool.available === false) return false;
       if (tool.id === access.request.id) return p
@@ -247,8 +249,9 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       return (tool.id === 'web.read' || tool.id === 'web.search') && !attached && (direct || permits(tool.id));
     };
   }
-  const catalog = createCatalog(allTools, (tool, args) => {
-    if (!visibility()(tool)) return false;
+  const agent = agentAccess(modules, base, visibility, access.askable);
+  const catalog = createCatalog(agent.tools, (tool, args) => {
+    if (!(agent.visible(tool) ?? visibility()(tool))) return false;
     if (tool.id === access.request.id) return access.policy(args);
     if (tool.id === 'memory.forget' && args) return 'ask';
     if (tool.id === 'web.read' && args) return urls.has(pages.get(String(args.text)) ?? pageUrl(String(args.text)));
@@ -270,7 +273,8 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       mentions: extraIds, web: extraWeb, attached: hasTaskFiles() || newLocalFiles, private: extraPrivate,
       available: skipFiles === true ? false : skipFiles === false ? files.length > 0 : hasAvailableFiles(),
     });
-    return allTools.filter(visible).map(({ id, description, parameters }) => ({ id, description, parameters }));
+    return agent.tools.filter(t => agent.visible(t, true) ?? visible(t))
+      .map(({ id, description, parameters }) => ({ id, description, parameters }));
   }
 
   function snapshot() {
@@ -281,6 +285,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   function report({ title, phase, result, id, callId = id }: ToolEvent) {
     snapshot();
     if (phase === 'started') research.started(id);
+    agent.record(id, callId);
     if (id === task.tool.id) taskCalls.add(callId);
     if (id.startsWith('attachment.')) attachmentCalls.add(callId);
     const log = answer.actions ??= [];
@@ -339,12 +344,15 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   }
   // 只替换过期或过长的返回内容，保留每个调用 ID 和工具结果的对应关系。
   // maxBytes 由宿主按剩余上下文预算传入，确保当前任务清单、固定决定与用户输入不被工具历史挤掉。
-  function projectSteps(steps: readonly ModelMessage[], maxBytes?: number, dryRun = false, previewResearch?: boolean, previewExcludeAttachments?: boolean, previewRevise = false) {
+  function projectSteps(steps: readonly ModelMessage[], maxBytes?: number, activeTools?: readonly ToolDescription[],
+    preview?: { research: boolean; excludeAttachments: boolean }) {
+    const dryRun = !!preview;
+    const active = activeTools && new Set(activeTools.map(t => t.id));
     const stubOverhead = 192;
     const minMessageBytes = (step: ModelMessage) =>
       (step.role === 'tool' ? stubOverhead : Buffer.byteLength(JSON.stringify(step))) + 8;
     let first = 0;
-    if (previewResearch ?? research.active()) {
+    if (preview?.research ?? research.active()) {
       const cap = maxBytes !== undefined ? Math.min(20_000, maxBytes) : 20_000;
       let bytes = 0;
       for (let i = steps.length - 1; i >= 0; i--) {
@@ -376,20 +384,22 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     }
     let seenLatestTask = false;
     for (let i = projected.length - 1; i >= 0; i--) {
-      const step = projected[i]!;
+      let step = projected[i]!;
       if (step.role !== 'tool') continue;
       earlierTools--;
       const reserve = earlierTools * stubOverhead;
       const available = Math.max(0, remaining - reserve);
       const name = names.get(step.callId)!;
-      if (excludedAttachments.has(step.callId) || (previewExcludeAttachments && (attachmentCalls.has(step.callId) || name.startsWith('attachment.')))) {
+      const safe = agent.project(name, step.callId, step.content, active, dryRun);
+      if (safe !== step.content) projected[i] = step = { ...step, content: safe };
+      if (excludedAttachments.has(step.callId) || (preview?.excludeAttachments && (attachmentCalls.has(step.callId) || name.startsWith('attachment.')))) {
         const next = { ...step, content: JSON.stringify({ status: 'omitted', reason: '用户已取消本轮使用会话资料，旧资料结果已移除' }) };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
         compressedCount++;
         continue;
       }
-      if (superseded.has(step.callId) || (previewRevise && (taskCalls.has(step.callId) || name === task.tool.id))) {
+      if (superseded.has(step.callId) || (preview && (taskCalls.has(step.callId) || name === task.tool.id))) {
         const next = { ...step, content: JSON.stringify({status:'superseded', message:'要求已变化，旧清单回执已过期，请以最新清单状态为准'}) };
         projected[i] = next;
         remaining = Math.max(0, remaining - Buffer.byteLength(JSON.stringify(next)));
@@ -433,6 +443,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     catch { throw new ModelError('来源已变化，无法沿用旧结果。请重新执行。'); }
   }
   function revise() {
+    agent.revise();
     for (const id of taskCalls) superseded.add(id);
     taskCalls.clear();
     delete answer.cursor;
@@ -443,5 +454,6 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   function enableNetwork() {
     networkEnabled = true;
   }
-  return { access, research, task, online, hasTaskFiles, enableNetwork, excludeSessionFiles, allowUrls, previewTools, previewMinimalTask, revise, restore, catalog, report, snapshot, projectSteps };
+  return { access, research, task, online, hasTaskFiles, enableNetwork, excludeSessionFiles, allowUrls, previewTools,
+    select: agent.select, previewMinimalTask, revise, restore, catalog, report, snapshot, projectSteps };
 }

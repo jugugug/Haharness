@@ -12,6 +12,10 @@
 
 [Hacore](../packages/hacore/README.md) 的 Capability 连接输入输出与单个实现。可选的 `assemble` 同时收集多来源 `Point<T>` 声明。来源负责定义，使用方持共享契约查询。目录和调用视图按宿主隔离。应用按任务装配，原始目录不进入模型请求。见 [0019](decisions/0019-discovery.md)。
 
+从 [桌面入口](../apps/chat/src/desktop/main.ts) 追踪一次请求时，先看 [来源装配](../apps/chat/src/desktop/sources.ts) 选了哪些能力，再看 [Chat 任务策略](../apps/chat/src/desktop/tools.ts) 和 [Agent 可见范围](../apps/chat/src/desktop/agent.ts)。提及、预检和实际操作绑定同一任务。旧的程序式调用入口仍可用。
+
+模型看到常用工具和按需提供的 `agent.find`。可查对象由 [Ability](../packages/ability/src/agent.ts) 按公开用途匹配。Loop 在每步开始时从当时目录取得可用工具，按资源限制缩减。Model 负责检查模型协议中的名称冲突。查找后的定义只进入后续请求，收尾不提供工具。
+
 ## 桌面 Agent 如何运行
 
 应用只启动现有 Electron 入口。主进程注册 generateText、generateMessage、lookupWeb、runLoop 和 buildContext。Chat 在每次请求时创建独立工具目录，宿主绑定当前会话、设置和联网授权。前端通过 ask、control、stop 等受限桥接操作参与运行。

@@ -4,6 +4,31 @@
 
 多个来源共享 [abilityPoint](src/sources.ts)。用 `offer(abilityPoint, item.id, item)` 提交描述，宿主通过 `abilityDirectory(runtime, available)` 过滤缺失依赖，继续使用同一个 `discover` 和 `resolve`。动态目标查询只在需要时发生。提及菜单展示 20 条，任务授权按引用核验，申请集合独立于菜单分页。见 [Chat 装配](../../apps/chat/src/desktop/sources.ts)。
 
+## Agent 按用途查找
+
+任何被宿主选中的可信来源都能声明公开说明或本地只读工具。下例可放在拥有该功能的包中。
+
+```ts
+import type { Source } from '@haharness/hacore';
+import { defineTool, guidePoint, localOperationPoint } from '@haharness/ability';
+
+export const hall: Source = { id: 'hall', install({ offer }) {
+  offer(guidePoint, 'hall.guide', { title: '寄存须知', description: '凭卡取物。' });
+  offer(localOperationPoint, 'hall.color', {
+    terms: ['寄存柜', '领物牌'],
+    create: () => defineTool({
+      id: 'hall.color', title: '查看寄存牌颜色', description: '查询展馆使用的寄存牌颜色',
+      effects: { network: false, writes: false }, fields: {},
+      execute: () => ({ data: '绿色', summary: '已查到颜色' }),
+    }),
+  });
+} };
+```
+
+由宿主将来源加入 `assemble`。工具工厂每任务绑定一次，不能在绑定或查询中读取业务数据。需要动态限制时提供无副作用的 `available()`。工具可在定义中指定 `terms`，本地扩展的同名字段优先。公开文字可能经查找结果进入模型，禁止放入私有正文、内部路径或凭据。
+
+[createFinder](src/agent.ts) 接收宿主过滤后的候选。按标题、用途词与说明本地排序，每次最多三项。模型能区分公开说明、可申请对象和已获准展示的工具。宿主必须对实际参数、授权与副作用再次判断。见 [Chat 用例](../../apps/chat/test/agent.test.ts)。
+
 ## 发现已有对象
 
 宿主把已有管理器的本地描述查询交给 createDiscovery。管理器负责创建和移除对象。每次输入 @ 查询当前可用且声明了 mentionable 的条目。只开放 requestable 表示允许模型申请。未声明的标记默认关闭。发现时不读取正文或执行工具。

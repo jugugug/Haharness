@@ -14,6 +14,8 @@ type Input<F extends Fields> = {
 /** 仅用于可直接展示的业务提示。其他异常统一脱敏。 */
 export class ToolError extends Error {}
 export interface ToolInfo extends Omit<Ability, 'network' | 'tools'> {
+  /** 仅用于本地用途匹配。 */
+  readonly terms?: readonly string[];
   readonly effects: { readonly network: boolean; readonly writes: boolean; readonly independent?: boolean };
 }
 export interface ToolContext {
@@ -58,6 +60,7 @@ export function defineTool<const F extends Fields>(spec: ToolInfo & {
   const required = Object.freeze(entries.filter(([, f]) => !f.optional).map(([key]) => key));
   return Object.freeze({
     ...info, effects: Object.freeze({ ...info.effects }),
+    ...(info.terms && { terms: Object.freeze([...info.terms]) }),
     parameters: Object.freeze({ type: 'object', properties, required, additionalProperties: false }),
     valid(input: Record<string, unknown>) {
       return Object.keys(input).every((key) => Object.hasOwn(properties, key)) && entries.every(([key, field]) => {

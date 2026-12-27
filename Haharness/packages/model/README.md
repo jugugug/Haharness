@@ -2,6 +2,8 @@
 
 向 Hacore 注册 `model.generateText` 文本生成能力。当前实现只请求 DeepSeek。运行在 Node.js 22.16 及以上，使用内置 `fetch`。
 
+对按需提供的工具，宿主可先调用 `validateToolNames(ids)` 检查整组名称是否符合协议且编码后唯一。例如 `abc_d.e` 与 `abc.d_e` 会映射到同一个名称。每次请求编码时仍会检查实际工具。
+
 ```ts
 import { createHacore } from '@haharness/hacore';
 import { createDeepSeek, generateText } from '@haharness/model';

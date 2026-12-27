@@ -1,3 +1,4 @@
+export * from './agent.js';
 export * from './discovery.js';
 export * from './sources.js';
 export * from './manage/task.js';

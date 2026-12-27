@@ -16,6 +16,8 @@ export function webTools(lookup: WebLookup, reference?: (url: string, kind: 'rea
   const cache = new Map<string, Awaited<ReturnType<WebLookup>>>();
   return toolset(...webOperations.map(({kind,id,title,description}) => defineTool({
     id, title,
+    terms: kind === 'search' ? ['新闻', '最新消息', '网上', '网页搜索', '互联网', 'web']
+      : ['阅读网页', '打开链接', '读取网址'],
     description: kind === 'read' && reference
       ? '阅读网页摘要，text 优先填写本次搜索返回的 ref（例如 w1）。也可填写本轮用户给出的完整网址，禁止改写。'
       : description,

@@ -1,5 +1,5 @@
 import { assemble, definePoint, type Directory, type RunContext, type Runtime, type Source } from '@haharness/hacore';
-import { abilityDirectory, abilityPoint, createTaskManager, taskAbility, taskInstructions,
+import { abilityDirectory, abilityPoint, createTaskManager, guidePoint, localOperationPoint, taskAbility, taskInstructions,
   toolset, webOperations, webTools, type TaskManager, type Tool, type Toolset } from '@haharness/ability';
 import { lookupWeb } from '@haharness/model';
 import { research, workspace } from './research.js';
@@ -41,6 +41,11 @@ const studySource: Source = { id: 'chat.research', install({ offer }) {
 
 // 保持既有模型工具次序，来源内部新增条目无需在菜单、预检或执行器逐个登记。
 const localSource: Source = { id: 'chat.local', install({ offer }) {
+  offer(guidePoint, 'chat.mention', {
+    title: '在输入框提及能力',
+    description: '在输入框键入 @ 后从候选中选中能力。粘贴同名文字不会授权。提及只在本次任务有效，可以只问用途。',
+    terms: ['添加提及', '怎么选中', '粘贴', '授权', '操作指南', 'mention'],
+  });
   offer(operations, 'memory', { order: 10, bind: input => input.memory });
   offer(operations, 'recall', { order: 20, bind: input => input.recall });
   offer(operations, 'attachments', { order: 30, bind: input => input.files });
@@ -56,7 +61,9 @@ export const chatSources: readonly Source[] = Object.freeze([
 ]);
 
 // 兼容只注入调用视图的程序。装配目录也按 Conversations 实例隔离。
-export function chatModules(directory: Directory, core: RunContext) {
+export type DiscoveryMode = 'search' | 'direct' | 'off';
+
+export function chatModules(directory: Directory, core: RunContext, discovery: DiscoveryMode) {
   const groups = [...directory.all(operations)].sort((a, b) => a.value.order - b.value.order || a.id.localeCompare(b.id));
   const hasWeb = core.has(lookupWeb) && groups.some(group => group.id === 'web');
   const webIds = new Set(webOperations.map(item => item.id));
@@ -67,6 +74,7 @@ export function chatModules(directory: Directory, core: RunContext) {
   const enabled = groups.filter(group => hasWeb || !group.value.needsWeb);
   return {
     abilities, hasWeb, planner: planners[0]!.value, workspace: researchGroups[0]!.value,
+    discovery, guides: directory.all(guidePoint), local: directory.all(localOperationPoint),
     bind(input: Bindings) {
       return toolset(...enabled.flatMap(group => group.value.bind(input)));
     },
@@ -76,9 +84,9 @@ export type ChatModules = ReturnType<typeof chatModules>;
 
 export function moduleResolver() {
   let defaults: Directory | undefined;
-  return (runtime: Runtime | RunContext) => {
+  return (runtime: Runtime | RunContext, discovery: DiscoveryMode = 'search') => {
     const core = 'core' in runtime ? runtime.core : runtime;
     const directory = 'core' in runtime ? runtime : defaults ??= assemble(chatSources);
-    return { core, modules: chatModules(directory, core) };
+    return { core, modules: chatModules(directory, core, discovery) };
   };
 }

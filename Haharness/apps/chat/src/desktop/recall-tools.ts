@@ -70,7 +70,8 @@ export function recallTools(thread: string, earlier: [Message, Message][],
   const tools = toolset(
     defineTool({
       id: 'recall.search', title: '查找记忆与对话', effects,
-      description: '找以前的内容、作品、决定或不确定存在哪里的记忆，优先用此工具。默认合并已授权来源。可省略关键词按时间列举，原文用 recall.read。',
+      terms: ['以前', '上次', '过去的决定', '聊天记录', '之前讨论'],
+      description: '仅查用户的个人记忆和聊天历史，无法查询独立业务记录。找以前聊过的内容、作品、决定或记忆时优先用此工具。默认合并已授权来源，省略关键词按时间列举，原文用 recall.read。',
       fields: { query: { type: 'string', maxLength: 160, optional: true },
         scope: { type: 'string', maxLength: 10, optional: true, description: 'all 默认，current 本会话，memory 个人记忆，history 其他会话' },
         ...pageFields },

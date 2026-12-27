@@ -1,10 +1,10 @@
 # Haharness Chat 下一阶段开发计划
 
-初始范围确认于 2026-12-24 · 状态更新于 2026-12-26 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
+初始范围确认于 2026-12-24 · 状态更新于 2026-12-27 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
 ## 跨模块发现 · 2026-12-27
 
-按[决定 0019](decisions/0019-discovery.md)依次交付 Hacore 类型目录、Chat 来源迁移、Agent 按需查找。第一步已通过[内核验收](../../agent/completed.md#core-001-跨模块声明与发现)。后两步见[待办](../../agent/backlog.md)。新增 DeepSeek 工具另议。
+前三阶段已完成，未发布。按[决定 0019](decisions/0019-discovery.md)依次交付 [Hacore 类型目录](../../agent/completed.md#core-001-跨模块声明与发现)、[Chat 来源迁移](../../agent/completed.md#core-002-chat-迁移既有来源)、[Agent 按用途查找](../../agent/completed.md#core-003-agent-按用途查找)。见[离线、桌面与 Flash 验收](evaluation.md#跨模块发现验收)。DeepSeek 账户、模型选择与新工具另行安排。
 
 ## 运行中追加消息与诊断入口 · 已完成三轮开发与复审修复（未发布）
 

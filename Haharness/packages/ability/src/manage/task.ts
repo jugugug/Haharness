@@ -242,6 +242,7 @@ export function createTaskManager(options: TaskManagerOptions = {}): TaskManager
   const tool = defineTool({
     id: 'task.manage',
     title: '管理任务清单',
+    terms: ['Task', '待办', '规划', '任务拆解', '进度', '分步骤', '计划'],
     description: '多步骤清单。action: create(title+steps)|update(按步骤ID改)|view|finish|cancel。简单问题免用。',
     effects: { network: false, writes: false },
     fields: {

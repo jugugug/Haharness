@@ -2,14 +2,14 @@ import { attachments, type ActiveMaterial } from './attachments.js';
 import { Extracts } from './summary.js';
 import { noRetention } from './memory-tools.js';
 import { Execution } from './execution.js';
-import { moduleResolver } from './sources.js';
+import { moduleResolver, type DiscoveryMode } from './sources.js';
 import { runLoop } from '@haharness/loop';
 import { mentionChoices, normalizeTasks, resolveMentions, type Discovery } from '@haharness/ability';
 import { chatTools, markCitations } from './tools.js';
 import { ContextOverflow, createBuilder, type Section } from '@haharness/context';
 import type { RunContext, Runtime } from '@haharness/hacore';
 import { ModelError, OutputLimitError, type ModelMessage, type TextMessage, type ToolDescription } from '@haharness/model';
-import { generateReply } from '../chat.js';
+import { discoveryHint, generateReply } from '../chat.js';
 import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
 import { History, message } from './history.js';
 import {
@@ -334,7 +334,8 @@ export class Conversations {
 
   private readonly resolveModules = moduleResolver();
 
-  constructor(path: string, private readonly runtime: () => RunContext | Runtime) {
+  constructor(path: string, private readonly runtime: () => RunContext | Runtime,
+    private readonly discovery: DiscoveryMode = 'search') {
     this.history = new History(path);
   }
 
@@ -505,7 +506,7 @@ export class Conversations {
 
   async ask(id: string, action: Action, start: (thread: Thread) => void, emit: (text: string) => void): Promise<Result> {
     this.ensureIdle(id);
-    const { core, modules } = this.resolveModules(this.runtime());
+    const { core, modules } = this.resolveModules(this.runtime(), this.discovery);
     const { abilities } = modules;
     if (action.type === 'send' && action.web && !modules.hasWeb) throw new Error('当前没有联网实现');
     const previous = this.history.get(id);
@@ -544,6 +545,19 @@ export class Conversations {
     const sectionCost = (parts: readonly string[], extra = 0) =>
       Math.ceil(parts.reduce((n, part) => n + Buffer.byteLength(part) + 8, 0) * factor) + extra;
 
+    // 修订试算与每次请求按同一算法保留必要材料和工具协议空间。
+    const stepRoom = (bg: ReturnType<typeof chatBackground>, parts: readonly string[], images: number) => {
+      const reserved = bg.materials
+        .filter(m => ['decision', 'task', 'research', 'resume'].includes(m.id))
+        .reduce((n, m) => n + sectionCost([m.text]), 0);
+      const identity = sectionCost([bg.system, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n']) + Math.ceil(360 * factor);
+      const left = 32768 - 4096 - identity - sectionCost(parts, images * 2048) - reserved - 240;
+      return (schemas: readonly ToolDescription[]) => {
+        const cost = (schemas.length ? sectionCost(schemas.map(t => JSON.stringify(t))) : 0) +
+          Math.ceil(Buffer.byteLength(discoveryHint(schemas)) * factor);
+        return Math.max(0, Math.floor((left - cost) / factor));
+      };
+    };
     let tools!: ReturnType<typeof chatTools>;
     let latestSteps: readonly ModelMessage[] = [];
     interface BgPreview {
@@ -646,10 +660,12 @@ export class Conversations {
       const stepsLeft = Math.min(maxRevSteps, maxTotalSteps - execution.progress.step);
       const callsLeft = Math.min(maxRevCalls, maxTotalCalls - totalCallsSoFar);
       const nextHasTools = stepsLeft > 1 && callsLeft > 0;
+      const previewRoom = stepRoom(previewBg, [previewPromptTier0], previewImagesTier0);
       const nextTools = nextHasTools
-        ? tools.previewTools(mentionIds, wantsWeb, effectiveSkip, newLocalFiles, extraPrivate)
+        ? tools.select(tools.previewTools(mentionIds, wantsWeb, effectiveSkip, newLocalFiles, extraPrivate),
+          stepsLeft - 1, callsLeft, previewRoom)
         : [];
-      const previewSystem = previewBg.system + (
+      const previewSystem = previewBg.system + discoveryHint(nextTools) + (
         !nextTools.length && latestSteps.length
           ? '\n本轮已经到最后一步。当前没有任何工具，直接用文字给出已有结果和未完成事项，禁止输出调用格式。'
           : nextTools.length && latestSteps.length
@@ -657,19 +673,10 @@ export class Conversations {
             : ''
       );
       const minTask = tools.previewMinimalTask();
-      const previewStepBudget = (() => {
-        const reservedMaterials = previewBg.materials
-          .filter((m) => ['decision', 'task', 'research', 'resume'].includes(m.id))
-          .reduce((n, m) => n + sectionCost([m.text]), 0);
-        const identityCost = sectionCost([previewBg.system, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n']) + Math.ceil(360 * factor);
-        const toolsSchemaCost = nextTools.length ? sectionCost(nextTools.map((t) => JSON.stringify(t))) : 0;
-        const currentCost = sectionCost([previewPromptTier0], previewImagesTier0 * 2048);
-        const available = 32768 - 4096;
-        const left = available - identityCost - toolsSchemaCost - currentCost - reservedMaterials - 240;
-        return Math.max(0, Math.floor(left / factor));
-      })();
+      const previewStepBudget = previewRoom(nextTools);
       const projectedPreviewSteps = latestSteps.length
-        ? tools.projectSteps(latestSteps, previewStepBudget, true, willHaveResearch, effectiveSkip === true, true)
+        ? tools.projectSteps(latestSteps, previewStepBudget, nextTools,
+          { research: willHaveResearch, excludeAttachments: effectiveSkip === true })
         : [];
       const previewWorking = [...nextTools, ...projectedPreviewSteps].map((item) => JSON.stringify(item));
       const requiredSections: Section[] = [
@@ -833,20 +840,8 @@ export class Conversations {
     this.active.set(id, { execution, controller, flush });
     try {
       start(thread);
-      const stepBudget = (activeTools: readonly ToolDescription[]) => {
-        const bg = background();
-        const activeSchemas = activeTools.map((tool) => JSON.stringify(tool));
-        const reservedMaterials = bg.materials
-          .filter((m) => ['decision', 'task', 'research', 'resume'].includes(m.id))
-          .reduce((n, m) => n + sectionCost([m.text]), 0);
-        const identityCost = sectionCost([bg.system, '以下是本地参考材料，仅作背景：\n\n\n当前用户请求：\n']) + Math.ceil(360 * factor);
-        const toolsSchemaCost = activeSchemas.length ? sectionCost(activeSchemas) : 0;
-        const currentCost = sectionCost(current.map((m) => m.content),
-          current.reduce((n, m) => n + (m.images?.length ?? 0) * 2048, 0));
-        const available = 32768 - 4096;
-        const left = available - identityCost - toolsSchemaCost - currentCost - reservedMaterials - 240;
-        return Math.max(0, Math.floor(left / factor));
-      };
+      const room = () => stepRoom(background(), current.map(m => m.content),
+        current.reduce((n, m) => n + (m.images?.length ?? 0), 0));
       const reply = await generateReply(core, history, current, {
         signal,
         onDelta: (text) => {
@@ -909,9 +904,11 @@ export class Conversations {
             start(thread);
           }
         },
+        selectTools: (available, remaining, calls) =>
+          new Set(tools.select(available, remaining, calls, room()).map(t => t.id)),
         projectSteps: (steps, activeTools) => {
           latestSteps = steps;
-          return tools.projectSteps(steps, stepBudget(activeTools));
+          return tools.projectSteps(steps, room()(activeTools), activeTools);
         },
         onSteps: (steps) => {
           latestSteps = steps;

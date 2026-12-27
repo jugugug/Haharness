@@ -54,7 +54,7 @@ test('跨多步检索记忆、历史、网页并阅读，保留来源和一条�
   assert.ok(!requests.at(-1)!.some((s) => s.startsWith('web.')));
   db.change(db.notebook().revision, { type: 'options', key: 'history', value: false });
   await ask('c', '普通问题');
-  assert.deepEqual(requests.at(-1), ['memory.search', 'memory.read', 'memory.save', 'memory.update', 'memory.forget', 'recall.search', 'recall.read', 'task.manage', 'tools.request']);
+  assert.deepEqual(requests.at(-1), ['memory.search', 'memory.read', 'memory.save', 'memory.update', 'memory.forget', 'recall.search', 'recall.read', 'task.manage', 'tools.request', 'agent.find']);
 });
 
 test('无本轮来源的链接和伪造的记忆引用不会触发读取，动态关闭设置阻止旧权限继续工作', async (t) => {

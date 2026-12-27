@@ -7,6 +7,10 @@ function wireName(name: string) {
   return key;
 }
 
+export function validateToolNames(ids: readonly string[]) {
+  if (new Set(ids.map(wireName)).size !== ids.length) throw new ModelError('模型工具名称冲突。');
+}
+
 export function encode({ tools, messages }: MessageInput) {
   const names = new Map<string, string>();
   const functions = tools.map(({ id, description, parameters }) => {

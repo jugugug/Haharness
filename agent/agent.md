@@ -37,11 +37,11 @@
 | --- | --- |
 | `apps/<name>/` | 可运行产品的入口、界面、环境配置与能力装配 |
 | `packages/<name>/` | 可复用的实现或跨包共享的契约，按实际需求建包 |
-| `packages/hacore/` | 与产品无关的能力契约和本地调用机制 |
+| `packages/hacore/` | 与产品无关的能力契约、本地调用、声明和按类型查询 |
 | `packages/memory/` | 通用分区记录、检索与 SQLite 实现 |
 | `packages/context/` | 通用预算、分组选择与上下文报告，产品定义组织策略 |
 | `packages/model/` | 文本、结构化消息、联网查询契约与 DeepSeek 请求实现 |
-| `packages/ability/` | Ability 发现、行内提及、任务权限、工具定义与执行 |
+| `packages/ability/` | 公开用途匹配、Ability 发现、行内提及、任务权限、工具定义与执行 |
 | `packages/loop/` | 独立于产品的多步工具调用与终止条件 |
 | `apps/chat/src/` | CLI 和桌面共用的 Chat 逻辑、运行环境装配与 CLI 入口 |
 | `apps/chat/src/desktop/` | Electron 主进程、受限预加载桥、SQLite 会话记录 |

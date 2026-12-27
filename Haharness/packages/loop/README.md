@@ -2,6 +2,8 @@
 
 宿主将 boundedLoop 注册给 runLoop，搭配 model.generateMessage 和每轮的工具目录使用。整个循环处于一次 Hacore 调用路径中。宿主可替换循环实现。
 
+可选的 `selectTools(available, remaining, calls)` 返回本步保留的 ID 集合。后两个参数包含本步可用的工具步骤数和调用次数。Loop 只取该集合与当前目录的交集，沿用目录顺序。投影、预算和整批调用校验使用同一份列表。查找后新增的工具要等下一步，收尾与总结恢复不提供工具。
+
 ```ts
 core.register(runLoop, boundedLoop);
 const answer = await core.run(runLoop, {

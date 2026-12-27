@@ -26,6 +26,7 @@ function fixture(network: boolean, sources: readonly Source[] = chatSources) {
 }
 
 test('声明装配顺序不影响提及、原有工具顺序、参数和申请说明。查询与介绍均不加载网页实现', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 27) });
   const cases = [
     { question: '你好' },
     { question: '介绍 @Task', mentions: [{ id: 'manage.task', offset: 3 }] },
@@ -42,8 +43,9 @@ test('声明装配顺序不影响提及、原有工具顺序、参数和申请�
       assert.equal(result.thread.messages.at(-1)?.status, 'complete');
     }
     assert.deepEqual(requests.map(r => r.tools.map(t => t.id)), [
-      [...direct, 'tools.request'], [...direct, 'tools.request'], [...direct, ...web, 'tools.request'],
-      [...direct, ...web, 'research.sources', 'research.record', 'research.verify', 'research.list'],
+      [...direct, 'tools.request', 'agent.find'], [...direct, 'tools.request', 'agent.find'],
+      [...direct, ...web, 'tools.request', 'agent.find'],
+      [...direct, ...web, 'research.sources', 'research.record', 'research.verify', 'research.list', 'agent.find'],
     ]);
     assert.equal(loads(), 0);
     samples.push(requests.map(({ tools, messages }) => ({ tools, system: messages[0]?.content })));
@@ -60,7 +62,7 @@ test('缺少网页实现时隐藏研究与申请，拒绝失效的提及或联�
     mentions: [{ id: 'deep_research', offset: 0 }] }, noop, noop), /重新选择/);
   assert.equal(db.list().length, 0);
   await db.ask('a', { type: 'send', question: '你好' }, noop, noop);
-  assert.deepEqual(requests[0]!.tools.map(t => t.id), direct);
+  assert.deepEqual(requests[0]!.tools.map(t => t.id), [...direct, 'agent.find']);
   assert.doesNotMatch(JSON.stringify(requests[0]!.messages), /deep_research/);
 });
 

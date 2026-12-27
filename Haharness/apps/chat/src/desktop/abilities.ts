@@ -42,7 +42,7 @@ export function taskAccess(
     description: '当完成用户目标确实需要额外能力时，单独请求本任务授权。拒绝后按已有权限回答。',
     effects: {network:false,writes:false},
     fields: {
-      id: {type:'string',maxLength:120,description:'逐字填写可申请能力的 ID，当前可选 ' + candidates.map(c=>c.id).join('、')},
+      id: {type:'string',maxLength:120,description:'逐字填写当前可申请能力的 ID，见本任务最新的可申请列表'},
       reason: {type:'string',maxLength:160,description:'简述用途，不含私密内容'},
     },
     execute({id}) {
@@ -92,7 +92,7 @@ export function taskAccess(
     const blockNet = blockNetAfter ?? blocksNetworkRequest();
     return candidates.filter((item) => !extraSet.has(item.id) && grants.canAsk(item.id) && !(blockNet && item.network));
   }
-  return { grants, grant, request, context, previewContext, previewAskable,
+  return { grants, grant, request, context, previewContext, previewAskable, askable,
     policy(args?: Readonly<Record<string,unknown>>) {
       return args ? askable().some(c=>c.id===args.id) && 'ask' as const : !!askable().length;
     },

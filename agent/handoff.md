@@ -1,15 +1,21 @@
 # 当前交接
 
-更新于 2026-12-26 · [开发背景](context.md) · [开发待办](backlog.md) · [已完成任务](completed.md) · [协作与发布](delivery.md)
+更新于 2026-12-27 · [开发背景](context.md) · [开发待办](backlog.md) · [已完成任务](completed.md) · [协作与发布](delivery.md)
 
 ## 下一项工作
 
-当前分支 `dev/hacore-discovery` 延续 `20e283d` 的修复。[CORE-001](completed.md#core-001-跨模块声明与发现) 与 [CORE-002](completed.md#core-002-chat-迁移既有来源) 已完成，继续 [CORE-003](backlog.md)。下列上一轮复验与发布边界保留。
+当前分支 `dev/hacore-discovery` 从 `dev/chat-006-008` 的 `20e283d` 创建。前三阶段已完成，尚未合并、推送或发布。[CORE-001](completed.md#core-001-跨模块声明与发现) 在 `3700b49` 增加按类型发现，[CORE-002](completed.md#core-002-chat-迁移既有来源) 在 `56ffa43` 迁移现有来源，[CORE-003](completed.md#core-003-agent-按用途查找) 接入按用途查找。设计、控制边界和回退见[决定 0019](../Haharness/docs/decisions/0019-discovery.md)。
+
+- 从 [Hacore 目录](../Haharness/packages/hacore/src/directory.ts)、[Chat 来源](../Haharness/apps/chat/src/desktop/sources.ts)和[任务筛选](../Haharness/apps/chat/src/desktop/agent.ts)复核。新提供方接入时将实现放在其所属包中，向已经共享的契约声明。涉及新权限须明确外发和授权范围。
+- [验收记录](../Haharness/docs/evaluation.md#跨模块发现验收)含离线、Electron 和真实 Flash 对照，真实请求共 114 次，未发送日常资料。本轮授权不延续。下一步由负责人决定是否进入 DeepSeek 专项。账户设置、模型选择、供应商新工具和真实网页验证未包含在前三阶段。
+
+## 上一轮交接
+
 
 [运行中追加消息第三轮及复审专项修复](completed.md#chat-013-重新生成回滚时误发队列或丢失追加)（第三轮 `f69d3d8` 处理 `CHAT-011`、`CHAT-013`、`CHAT-014`，随后针对 `f69d3d8` 独立复审发现的 `CHAT-013` 同名附件合并与顺序错乱完成专项修复）已在开发分支 `dev/chat-006-008` 完成失败复现、修复、全量离线回归（**192/192** + 本地示例）与全量 Electron 桌面回归（含真实关闭重启及旧版 SQLite 恢复验证），并同步归档至[已完成任务](completed.md)（未发布、未推送远端、未合并 `main`）。
 
 1. 待负责人复核本次 `CHAT-013` 同名附件身份与顺序专项修复（及前三轮全部回归），并决定是否合并 `main` 或准备发布。
-2. 未验证边界：桌面自动化基于模拟网络、100% 系统缩放与合成输入法事件；150% 系统缩放与原生中文输入法仍待真机人工抽检；`CHAT-013` 已覆盖优雅关闭重开与真实 Electron 重启，极端强杀/断电落在 250 ms 未刷盘窗口内仍受既有流式刷盘机制约束；旧版缺少 `attachment` 字段的多片段记录按保守策略逐段独立按原序恢复（不重排、不丢失，但不再猜测归并）。本轮未发起真实 DeepSeek 付费请求、未打开日常会话库。
+2. 未验证边界：桌面自动化基于模拟网络、100% 系统缩放与合成输入法事件；150% 系统缩放与原生中文输入法仍待真机人工抽检；`CHAT-013` 已覆盖优雅关闭重开与真实 Electron 重启，极端强杀/断电落在 250 ms 未刷盘窗口内仍受既有流式刷盘机制约束；旧版缺少 `attachment` 字段的多片段记录按保守策略逐段独立按原序恢复（不重排、不丢失，但不再猜测归并）。该轮未发起真实 DeepSeek 付费请求、未打开日常会话库。
 3. 原有未结问题仍见[开发待办](backlog.md)（`CHAT-001`、`CHAT-002`、`CHAT-003`），不在本轮范围。
 
 ## 第三轮复审专项修复（CHAT-013 同名附件身份与顺序）
@@ -41,13 +47,13 @@
 
 ## 开发基线
 
-- 当前开发分支 `dev/chat-006-008` 从 `dev/chat-005`（`2458ec8`，保留[桌面窗口图标](../Haharness/apps/chat/src/desktop/main.ts)与 [CHAT-005](completed.md#chat-005-切换联网时输入框上移) 两次修复 `472c750`、`009275a`）创建，包含首轮交付（`23b33ca`）、第二轮复审登记（`4fa45bc`）、第二轮修复（`af470b6`）、第三轮修复（`f69d3d8`）与本次专项修复提交。尚未推送远端或合并至 `main`。
+- 当前分支的上游 `dev/chat-006-008` 从 `dev/chat-005`（`2458ec8`，保留[桌面窗口图标](../Haharness/apps/chat/src/desktop/main.ts)与 [CHAT-005](completed.md#chat-005-切换联网时输入框上移) 两次修复 `472c750`、`009275a`）创建，包含首轮交付（`23b33ca`）、第二轮复审登记（`4fa45bc`）、第二轮修复（`af470b6`）、第三轮修复（`f69d3d8`）与专项修复 `dac3514`。尚未推送远端或合并至 `main`。
 - 稳定版 [v0.0.6](../CHANGELOG.md#v006) 对应 `fda8c1e`，包含桌面外观、任务恢复、双层预算、研究授权、Ability 和轻量 Task。实现与验收见[开发计划](../Haharness/docs/roadmap.md)、[行为评估](../Haharness/docs/evaluation.md)和[任务归档](completed.md)。
 - 暂缓范围见[开发计划](../Haharness/docs/roadmap.md#暂缓范围)。分组重做、项目空间、记忆提及及跨产品复用当前决定仍待确认。
 
 ## 桌面复验
 
-在内层 `Haharness/` 运行 `npm run check`（当前 **192/192** 与本地示例通过）。桌面改动再运行 `npm run test:desktop`（可选 `--round2` / `--round3` / `--recovery-order` 快速单跑专项），使用临时用户目录和模拟网络。手动启动只用 `npm run haharness`。不打开日常会话库，既往真实 DeepSeek 付费授权不跨轮沿用。
+在内层 `Haharness/` 运行 `npm run check`（当前 **211/211** 与本地示例通过）。桌面改动再运行 `npm run test:desktop`（可选 `--round2` / `--round3` / `--recovery-order` 快速单跑专项），使用临时用户目录和模拟网络。手动启动只用 `npm run haharness`。不打开日常会话库，既往真实 DeepSeek 付费授权不跨轮沿用。
 
 - [Harness 回归](../Haharness/apps/chat/test/running-revisions.test.ts)（14 组集成回归）与[Loop 单测](../Haharness/packages/loop/test/loop.test.ts)、[桌面操作回归](../Haharness/apps/chat/test/agent-desktop.mjs)、[外观回归](../Haharness/apps/chat/test/appearance.mjs)、[工作区回归](../Haharness/apps/chat/test/workspace.mjs)共同覆盖明暗主题、窄窗、长文定位、统一主输入框状态机、同任务资料复选框生命周期、独立队列三路隔离（含手动联网与独立深度思考）、重新生成回滚终态与含文件/图片/引用的追加恢复卡（跨再次重生成、真实关闭重启、同名附件身份与精确顺序、旧版记录保守恢复）、无工具纯聊天隐藏执行日志、回答「更多（`···`）」诊断入口以及 `checkComposerStability` 零位移检查。
 - 自动化验证基于 100% 缩放与合成输入法事件；150% 系统缩放与原生输入法仍待真机人工复核。

@@ -49,6 +49,8 @@ export interface LoopInput {
   maxTokens?: number;
   maxDuration?: number;
   onState?: (state: RunState) => void;
+  /** 宿主只能从当前目录缩减本步工具。参数分别为剩余可用工具的步骤数与调用次数。 */
+  selectTools?: (tools: readonly ToolDescription[], remaining: number, calls: number) => ReadonlySet<string>;
   /** 在发出下一次请求之前可重做上下文预算，或拒绝继续。 */
   prepare?: (core: RunContext, tools: readonly ToolDescription[], steps: readonly ModelMessage[], budget: { excess: number; remaining: number; calls: number; stalled: boolean; summary: boolean }) =>
     Promise<readonly ModelMessage[]>;
@@ -219,8 +221,10 @@ async function run(input: LoopInput, core: RunContext, signal: AbortSignal, rene
     const mode = recovery ?? 'normal';
     if (mode !== 'normal') input.onRecovery?.(mode);
     const final = finishEarly || left === 1 || mode === 'summary' || seen.size >= callLimit;
-    const tools = !final ? catalog.list().map(({ id, description, parameters }) =>
+    const available = !final ? catalog.list().map(({ id, description, parameters }) =>
       ({ id, description, parameters })) : [];
+    const selected = !final && input.selectTools?.(available, left - 1, callLimit - seen.size);
+    const tools = selected ? available.filter(t => selected.has(t.id)) : available;
     const projected = input.projectSteps?.(steps, tools) ?? steps;
     // 恢复总结只提供已投影的回执，不重放协议、推理或失败片段。
     // 数字游标只用于下一次工具请求。总结时改成明确的分页事实，避免被误解为总数。

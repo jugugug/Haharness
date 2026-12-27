@@ -33,6 +33,8 @@
 
 由使用方定义一次共享 `Point<T>`，在所属来源的同步 `install` 中用 `offer` 声明，宿主显式装配来源。不要为一种特性向内核新增枚举或业务依赖。目录保存轻量描述和工厂，可变元数据由契约捕获，执行状态按任务创建。测试重复、冲突、撤权及更换来源后对调用方的影响。见 [0019](../Haharness/docs/decisions/0019-discovery.md)。
 
+对 Agent 公开时先确定用途和可见范围。公开说明用 `guidePoint`，用户可以提及或模型可以申请的对象用 `abilityPoint`。按需加载的离线只读操作可以使用 `localOperationPoint`。涉及网络、写入或访问私有资料时明确接入宿主权限策略。应覆盖同批猜名、撤权、旧回执、预算不足和来源缺失。见[接入示例](../Haharness/packages/ability/README.md#agent-按用途查找)。
+
 ## 开放给 Agent 的 Ability
 
 参考 [0016](../Haharness/docs/decisions/0016-ability.md) 和 [Ability 接口](../Haharness/packages/ability/README.md)。先确定已有来源、公开描述、稳定 ID、使用范围与执行策略。已有来源内新增条目时在该条目声明 mentionable 或 requestable，不在编辑器或提及模块再登记一次。新类型的来源由宿主接入一次。目录只查本地描述，不加载正文、不执行操作。需要用户确认的写入和联网仍在执行前复查。

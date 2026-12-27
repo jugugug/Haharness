@@ -1,7 +1,13 @@
 import { runLoop, type LoopInput } from '@haharness/loop';
 import { buildContext, createBuilder, ContextOverflow, type ContextReport, type Section } from '@haharness/context';
 import type { RunContext } from '@haharness/hacore';
-import { generateText, ModelError, type GenerateTextInput, type TextMessage } from '@haharness/model';
+import { generateText, ModelError, type GenerateTextInput, type TextMessage, type ToolDescription } from '@haharness/model';
+
+export function discoveryHint(tools: readonly ToolDescription[]) {
+  return tools.some(t => t.id === 'agent.find')
+    ? '\n先判断资料来源。查询本地业务记录、专业服务或产品指南，若没有对应工具，第一步用 agent.find 查具体用途。只有涉及用户个人资料或过往对话才查记忆和聊天记录。没有合适结果时说明限制。'
+    : '';
+}
 
 type Options = Omit<GenerateTextInput, 'messages'>;
 
@@ -17,7 +23,7 @@ export interface Background {
 // 应用预算，不代表服务商的窗口上限。只裁剪完整问答，不影响保存的历史。
 export async function generateReply(core: RunContext, history: readonly TextMessage[],
   current: readonly TextMessage[], options: Options, background?: Background | (() => Background),
-  agent?: Pick<LoopInput, 'thinking' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'projectSteps' | 'onSteps' |
+  agent?: Pick<LoopInput, 'thinking' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'selectTools' | 'projectSteps' | 'onSteps' |
     'resources' | 'onRevision' | 'onRecovery' | 'onTrace' | 'recover' | 'checkpoint' | 'revisionSignal' | 'revision' | 'onState' | 'onRequest'>) {
   const read = () => typeof background === 'function' ? background() : background;
   if (agent && core.has(runLoop)) {
@@ -26,7 +32,8 @@ export async function generateReply(core: RunContext, history: readonly TextMess
       taskLimits: { steps: 40, calls: 60, recoveries: 5, duration: 900_000 },
       ...agent, ...options, signal: options.signal ?? new AbortController().signal, messages: [],
       prepare: (context, tools, steps, budget) => {
-        const source = read();
+        const original = read();
+        const source = original && { ...original, system: original.system + discoveryHint(tools) };
         const bg = source && budget.excess ? { ...source, system: source.system +
           '\n执行器反馈：上一批 ' + budget.excess + ' 项全部未执行。' + (tools.length ?
             '还可调用 ' + budget.calls + ' 次，请减少本批操作并优先核对关键来源，或直接回答。' : '直接总结已有资料和局限。') } : source;
