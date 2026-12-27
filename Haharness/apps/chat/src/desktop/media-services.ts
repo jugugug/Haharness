@@ -387,7 +387,7 @@ export async function runHostTts(
       text: cleanText,
       voiceId,
       format,
-      filterMarkdown: input.filterMarkdown ?? true,
+      filterMarkdown: input.filterMarkdown ?? false,
       ...(exec.signal ? { signal: exec.signal } : {}),
     });
   } catch (err) {

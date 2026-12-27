@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, Square, Upload, Volume2 } from 'lucide-react';
 import type { TtsVoiceId } from '../src/desktop/protocol.js';
-import { extractVisibleSpeechText } from '../src/desktop/speech-text.js';
 
 function cleanError(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
@@ -370,8 +369,7 @@ export function SpeakControls({ text, disabled }: { text: string; disabled?: boo
   async function startSpeak() {
     if (disabled || phase !== 'idle') return;
     stopPlayback();
-    const visibleText = extractVisibleSpeechText(text);
-    if (!visibleText) {
+    if (!text.trim()) {
       setError('当前回答没有可朗读的可见正文。');
       return;
     }
@@ -380,9 +378,10 @@ export function SpeakControls({ text, disabled }: { text: string; disabled?: boo
     setPhase('loading');
     setError('');
     try {
+      // 交由宿主 runHostTts 执行单次 Markdown 可见正文提取，避免前后端重复清理破坏可见代码正文
       const res = await window.chat.synthesizeSpeech(opId, {
         confirmed: true,
-        text: visibleText,
+        text,
         voiceId,
         format: 'wav',
         filterMarkdown: false,

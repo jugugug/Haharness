@@ -212,43 +212,74 @@ test('KV Cache 统计在 Chat + Loop 中如实传递，缺失不虚报，不重�
   assert.equal(a3.cacheMissTokens, undefined);
 });
 
-test('Issue #4: 语音朗读提取严格可见正文，剔除 HTML 注释、原始 HTML 块、链接目标 URL 与引用定义', async (t) => {
+test('Issue #4: 语音朗读基于 Markdown 语法树单次提取可见正文，剔除跨行引用、未使用脚注、HTML 与链接目标且保护代码正文', async (t) => {
+  // 1. Codex 复现场景：跨行引用链接定义 + 未使用的 GFM 脚注定义，界面仅显示「资料」
+  const codexSample = [
+    '[资料][test]',
+    '',
+    '[test]:',
+    '  https://example.org/REF-MARKER',
+    '',
+    '[^note]: UNUSED-FOOTNOTE',
+  ].join('\n');
+  assert.equal(extractVisibleSpeechText(codexSample), '资料');
+
+  // 2. 综合场景：标题、HTML 注释/原始块/内联标签、链接、图片 alt、已引用与未引用脚注、代码块与行内代码中的 Markdown/HTML
   const sample = [
     '# 标题一',
     '',
-    '可见开头 <!-- SECRET-HTML-COMMENT --> 继续。',
+    '可见开头 <!-- SECRET-HTML-COMMENT --> <span>内联可见</span> 继续。',
     '',
     '<div style="display:none">',
     'SECRET-HIDDEN-DIV-BLOCK',
     '</div>',
     '',
-    '请看 [公开指南](https://internal.example.invalid/secret?token=xyz "隐藏标题") 和 [引用链接][r1] 以及 ![蓝底图卡](https://cdn.example.invalid/img.png)。',
+    '请看 [公开指南](https://internal.example.invalid/secret?token=xyz "隐藏标题") 和 [引用链接][r1] 以及 ![蓝底图卡](https://cdn.example.invalid/img.png)[^used]。',
     '',
-    '[r1]: https://internal.example.invalid/ref-secret "ref-title"',
+    '[r1]:',
+    '  https://internal.example.invalid/ref-secret',
+    '  "ref-title"',
     '',
-    '行内代码 `<div>VISIBLE-CODE</div>` 保持可见。',
+    '[^used]: 被引用脚注可见说明。',
+    '[^unused]: NEVER-SEND-UNUSED-FOOTNOTE',
+    '',
+    '行内代码 `<div>VISIBLE-CODE</div>` 与 `[keep](https://code.example/keep)` 保持可见。',
+    '',
+    '```markdown',
+    '[literal][ref]',
+    '[ref]:',
+    '  https://code.example/LITERAL-KEEP',
+    '<!-- CODE-COMMENT-KEEP -->',
+    '```',
   ].join('\n');
 
   const extracted = extractVisibleSpeechText(sample);
   assert.match(extracted, /标题一/);
-  assert.match(extracted, /可见开头 继续。/);
+  assert.match(extracted, /可见开头 内联可见 继续。/);
   assert.match(extracted, /请看 公开指南 和 引用链接 以及 蓝底图卡。/);
+  assert.match(extracted, /被引用脚注可见说明。/);
   assert.match(extracted, /<div>VISIBLE-CODE<\/div>/);
+  assert.match(extracted, /\[keep\]\(https:\/\/code\.example\/keep\)/);
+  assert.match(extracted, /https:\/\/code\.example\/LITERAL-KEEP/);
+  assert.match(extracted, /<!-- CODE-COMMENT-KEEP -->/);
   assert.doesNotMatch(extracted, /SECRET-HTML-COMMENT/);
   assert.doesNotMatch(extracted, /SECRET-HIDDEN-DIV-BLOCK/);
   assert.doesNotMatch(extracted, /internal\.example\.invalid/);
   assert.doesNotMatch(extracted, /token=xyz/);
   assert.doesNotMatch(extracted, /cdn\.example\.invalid/);
   assert.doesNotMatch(extracted, /隐藏标题|ref-title/);
+  assert.doesNotMatch(extracted, /NEVER-SEND-UNUSED-FOOTNOTE/);
+  assert.doesNotMatch(extracted, /Footnotes|↩/);
 
-  // 仅含不可见 HTML 注释时，提取为空并在宿主侧直接拒绝外发（零网络调用）
+  // 仅含不可见内容（HTML 注释 / 未使用脚注 / 纯引用定义）时，提取为空并在宿主侧直接拒绝外发（零网络调用）
   assert.equal(extractVisibleSpeechText('<!-- ONLY-INVISIBLE -->'), '');
+  assert.equal(extractVisibleSpeechText('[^only]: UNUSED-ONLY\n\n[def]:\n  https://example.org/hidden'), '');
 
-  const sentTexts: string[] = [];
+  const sentBodies: Record<string, unknown>[] = [];
   const wav = makePcmWav(16000, 320);
   t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-    sentTexts.push(String(body.text));
+    sentBodies.push(body);
     return new Response(new Blob([wav]), { headers: { 'Content-Type': 'audio/wav' } });
   });
 
@@ -259,10 +290,19 @@ test('Issue #4: 语音朗读提取严格可见正文，剔除 HTML 注释、原�
     runHostTts(core, { confirmed: true, text: '<!-- ONLY-INVISIBLE -->' }),
     /没有可朗读的可见正文/,
   );
-  assert.equal(sentTexts.length, 0);
+  assert.equal(sentBodies.length, 0);
+
+  await runHostTts(core, { confirmed: true, text: codexSample });
+  assert.equal(sentBodies.length, 1);
+  assert.equal(sentBodies[0]?.text, '资料');
+  assert.equal(sentBodies[0]?.filter_markdown, false);
 
   await runHostTts(core, { confirmed: true, text: sample });
-  assert.equal(sentTexts.length, 1);
-  assert.doesNotMatch(sentTexts[0]!, /SECRET-HTML-COMMENT|SECRET-HIDDEN-DIV-BLOCK|internal\.example\.invalid|cdn\.example\.invalid/);
-  assert.match(sentTexts[0]!, /公开指南/);
+  assert.equal(sentBodies.length, 2);
+  const sentText = String(sentBodies[1]?.text);
+  assert.equal(sentBodies[1]?.filter_markdown, false);
+  assert.doesNotMatch(sentText, /SECRET-HTML-COMMENT|SECRET-HIDDEN-DIV-BLOCK|internal\.example\.invalid|cdn\.example\.invalid|NEVER-SEND-UNUSED-FOOTNOTE/);
+  assert.match(sentText, /公开指南/);
+  assert.match(sentText, /\[keep\]\(https:\/\/code\.example\/keep\)/);
+  assert.match(sentText, /<!-- CODE-COMMENT-KEEP -->/);
 });

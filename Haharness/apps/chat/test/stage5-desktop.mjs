@@ -68,7 +68,7 @@ export async function checkStage5Desktop(page, app) {
       }
       if (target.endsWith('/v1/tools/tts')) {
         const body = JSON.parse(String(init.body));
-        globalThis.s5Calls.push({ kind: 'tts', text: body.text, voiceId: body.voice_id });
+        globalThis.s5Calls.push({ kind: 'tts', text: body.text, voiceId: body.voice_id, filterMarkdown: body.filter_markdown });
         if (globalThis.s5FailTtsOnce) {
           globalThis.s5FailTtsOnce = false;
           return new Response('', { status: 503 });
@@ -170,22 +170,36 @@ export async function checkStage5Desktop(page, app) {
     await page.locator('.tts-panel').getByRole('button', { name: '停止朗读', exact: true }).click();
     await page.locator('.tts-panel').getByRole('button', { name: '确认朗读', exact: true }).waitFor();
 
-    // 4. Issue #4: 回答含 HTML 注释、隐藏块与 Markdown 链接目标时，TTS 仅发送可见正文
+    // 4. Issue #4: 回答含跨行引用、未使用脚注、HTML 注释与内联代码中的 Markdown 时，TTS 单次解析仅发送可见正文且不二次破坏代码
     await app.evaluate(() => {
       globalThis.s5Calls = [];
-      globalThis.s5AsrReplyText = '可见第一句 <!-- SECRET-COMMENT --> 见 [文档说明](https://secret.invalid/private?k=99) ![配图说明](https://cdn.invalid/pic.png)。';
+      globalThis.s5AsrReplyText = [
+        '可见第一句 <!-- SECRET-COMMENT --> 见 [资料][test] 与 ![配图说明](https://cdn.invalid/pic.png)，代码 `[keep](https://code.example/ok)` 保留。',
+        '',
+        '[test]:',
+        '  https://example.org/REF-MARKER',
+        '',
+        '[^note]: UNUSED-FOOTNOTE',
+      ].join('\n');
     });
     await input.fill('测试朗读可见正文提取');
     await input.press('Enter');
     await page.getByText(/可见第一句/).waitFor();
     const lastArticle = page.locator('article').last();
+    const renderedVisible = await lastArticle.locator('.markdown').innerText();
+    assert.ok(!renderedVisible.includes('REF-MARKER'));
+    assert.ok(!renderedVisible.includes('UNUSED-FOOTNOTE'));
+    assert.ok(renderedVisible.includes('[keep](https://code.example/ok)'));
+
     await lastArticle.getByLabel('朗读回答').click();
     await lastArticle.getByRole('button', { name: '确认朗读', exact: true }).click();
     await lastArticle.locator('.tts-panel').getByRole('button', { name: '停止朗读', exact: true }).waitFor();
     const visibleTtsCall = (await app.evaluate(() => globalThis.s5Calls)).find((c) => c.kind === 'tts');
-    assert.equal(visibleTtsCall?.text, '可见第一句 见 文档说明 配图说明。');
+    assert.equal(visibleTtsCall?.text, '可见第一句 见 资料 与 配图说明，代码 [keep](https://code.example/ok) 保留。');
+    assert.equal(visibleTtsCall?.filterMarkdown, false);
     assert.ok(!visibleTtsCall?.text.includes('SECRET-COMMENT'));
-    assert.ok(!visibleTtsCall?.text.includes('secret.invalid'));
+    assert.ok(!visibleTtsCall?.text.includes('REF-MARKER'));
+    assert.ok(!visibleTtsCall?.text.includes('UNUSED-FOOTNOTE'));
     assert.ok(!visibleTtsCall?.text.includes('cdn.invalid'));
     await lastArticle.locator('.tts-panel').getByRole('button', { name: '停止朗读', exact: true }).click();
 

@@ -236,7 +236,7 @@ function openWindow() {
         text: typeof rec.text === 'string' ? rec.text : '',
         voiceId: rec.voiceId === 'tide' ? 'tide' : 'stella',
         format: rec.format === 'pcm' ? 'pcm' : 'wav',
-        filterMarkdown: rec.filterMarkdown !== false,
+        filterMarkdown: rec.filterMarkdown === true,
       }, { signal: controller.signal, isRevoked: () => account.credentialDeletionEpoch() !== delEpoch });
       return {
         audio: res.audio,
