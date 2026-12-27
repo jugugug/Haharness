@@ -1,6 +1,22 @@
 # @haharness/memory
 
-宿主使用 `sqliteMemory(db, space)` 将一个 SQLite 连接绑定到固定命名空间。连接由宿主创建和关闭。无需模型，既可以同步调用，也可以通过 `registerMemory` 把同一实例注册到 Hacore。每个注册表只绑定一个实例，产品按需要划分命名空间，调用方不能通过查询参数切换空间。
+宿主使用 `sqliteMemory(db, space)` 创建绑定到固定命名空间的 Memory 实例，负责创建和关闭 SQLite 连接。调用方不能通过查询参数切换空间。读写和检索都无需模型。
+
+## 直接调用与可选的 Hacore 接入
+
+持有 Memory 实例的程序可以同步调用 `query` 和 `change`。桌面 Chat 通过这种方式管理 [会话记录](../../apps/chat/src/desktop/history.ts)（`chat` 空间）和[个人资料与设置](../../apps/chat/src/desktop/notebook.ts)（`personal` 空间）。
+
+Memory 还为程序提供四个可通过 Hacore 调用的 Capability，分别是 `memory.query`、`memory.change`、`memory.search` 和 `memory.recall`。产品决定是否注册，Hacore 按契约调用对应的实现。
+
+**当前 Chat 没有注册这四项。** 包内测试覆盖了[读写](test/memory.test.ts)和[检索](test/recall.test.ts)。保留这些契约供未来按需复用。如果其他组件需要通过 Hacore 组合调用或替换记忆实现，再评估接入。
+
+## 与 Agent 工具的区别
+
+Agent 使用的[记忆工具](../../apps/chat/src/desktop/memory-tools.ts)由 Chat 定义并检查权限。注册 Capability 不会自动向 Agent 开放工具。以同名的 `memory.search` 为例，Capability 在绑定空间内检索，向程序返回完整记录和匹配信息。Chat 工具只对本轮允许访问的个人记忆调用 `rankRecords`，向 Agent 返回摘录和本轮有效的引用，不调用同名 Capability。
+
+## 通过 Hacore 调用的示例
+
+`registerMemory` 将四个契约绑定到同一个 Memory 实例。每个 Hacore 注册表只能用这组契约绑定一个实例。
 
 ```ts
 import { DatabaseSync } from 'node:sqlite';
@@ -18,6 +34,8 @@ const notes = await core.run(queryMemory, { scope: 'demo', keyword: '验收' });
 await core.run(changeMemory, [{ remove: key }]);
 db.close();
 ```
+
+## 读写与检索规则
 
 - `memory.change` 批量处理按 scope 和 id 标识的记录。put 整条写入或替换，保留创建时间。at 可传毫秒时间戳。remove 只删除指定记录。关联规则由调用方决定，相关变更可放在同一批次，任一写入失败时整批回滚。
 - `memory.query` 在绑定空间内按插入顺序返回结果。scope、id、source、kind 精确匹配。since 和 until 按更新时间筛选，包含端点。keyword 为字面子串，ASCII 忽略大小写。省略 scope 可查该空间所有范围。
