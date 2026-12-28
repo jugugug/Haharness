@@ -37,6 +37,10 @@
     4. 本轮已创建 `task.manage` 清单时不再重复注入上轮 `上轮任务清单仅供衔接`。
   - **前后对照与保留现状**：`discuss-long-budget` 在 Flash 与 Pro 下均从 `turn1AssistantOption2Visible: false, turn2DoubtVisible: false` 改善为 **双项均为 `true`**；预算上限（Flash 32,768/2,400、Pro 65,536/3,200）、近两轮完整保护（priority 90）、`about` 保护与 `TD-004` 预检口径经核验合理，直接保留现状。
   - **离线验证**：在 [conversation.test.ts](../apps/chat/test/conversation.test.ts) 新增 2 组阶段三回归（受限长历史指代/回查/不挤掉用户摘录、改主意顺序/隐私与附件隔离/任务清单去重）；`npm run check` **315/315** 与本地示例通过。
+- **阶段四（工具提供方式与执行反馈优化，离线与模拟）**：
+  - 修复每步工具与系统指令的脱节（[chat.ts](../apps/chat/src/chat.ts)、[conversations.ts](../apps/chat/src/desktop/conversations.ts)、[instructions.ts](../apps/chat/src/desktop/instructions.ts)、[access.ts](../packages/ability/src/access.ts)、[memory/instructions.ts](../packages/memory/src/instructions.ts)）：`generateReply` 将 Loop 当步实际选出的 `tools` 传给 `background(tools)`，预检与 `projectSteps` 的 `stepRoom` 同步采用同一当步工具集，确保收尾无工具步（`tools=[]`）、总结恢复步、`selectTools` 裁减步（如剩余 1 步收起 `agent.find`）与拒绝授权后，系统指令绝不提及当步未提供的工具；`stepHint`（[budget.ts](../apps/chat/src/budget.ts)）仅在具备 `recall.overview`/`history.list` 时附带概览提示；[task.ts](../packages/ability/src/manage/task.ts) `taskInstructions` 末尾与讨论范围对齐（「仅讨论方案或简单问题不必建清单」）。
+  - **经核验保留现状的部分及依据**：① 首轮日常对话的工具目录开放策略（不按关键词隐藏记忆/回忆/任务/发现工具，避免削弱模型正常按需查证与跨模块发现能力，保持 `behavior.mjs`、`discovery.test.ts` 与 `tools.test.ts` 契约）；② `agent.find` 与 `discoveryHint`（已有 `discovery-live.mjs` 11/11 与 6/6 实测依据）；③ `selectTools` 裁减机制与 Loop/Context 回执投影、防重及失败/拒绝回执格式（已清晰区分 `success`/`denied`/`failed`/`invalid` 且折叠旧任务快照）。
+  - **前后对照与离线验证**：`delegate-final-step` 步 8（`tools=[]`）的 `system` 由 **4,337→1,867** 字节（Flash，-57.0%）与 **4,780→1,868** 字节（Pro，-60.9%），未提供工具引用由 **10/11 全部降为 0**；全量 12 组步次（Flash/Pro 各 12 行）`badToolRefs` 全部清零。在 [conversation.test.ts](../apps/chat/test/conversation.test.ts) 新增 2 组阶段四回归（收尾无工具/裁减/概览提示、混合记忆写入+联网失败+授权拒绝+防重）；`npm run check` **317/317** 与本地示例通过。
 
 ## MEM-002 「关于你」用户简介重构验收（离线与模拟）
 

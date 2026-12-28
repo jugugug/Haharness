@@ -8,7 +8,7 @@ import { researchLimits, research, mentionChoices, normalizeTasks, resolveMentio
 import { chatTools, markCitations } from './tools.js';
 import { calibrate, excerptText as excerptDraft, ContextOverflow, createBuilder } from '@haharness/context';
 import type { RunContext, Runtime } from '@haharness/hacore';
-import { deepSeekModel, getDeepSeekModelSpec, isDeepSeekModelId, ModelError, OutputLimitError, type ModelMessage, type ReasoningEffort, type TextMessage } from '@haharness/model';
+import { deepSeekModel, getDeepSeekModelSpec, isDeepSeekModelId, ModelError, OutputLimitError, type ModelMessage, type ReasoningEffort, type TextMessage, type ToolDescription } from '@haharness/model';
 import { generateReply, planRequest } from '../chat.js';
 import { chatTaskLimits, stepHint, stepRoom } from '../budget.js';
 import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
@@ -643,7 +643,7 @@ export class Conversations {
       skipFiles?: boolean | undefined;
       extraPrivate: boolean;
     }
-    let buildBackground!: (preview?: BgPreview) => ReturnType<typeof chatBackground> & { fallback: () => boolean };
+    let buildBackground!: (preview?: BgPreview, stepTools?: readonly ToolDescription[]) => ReturnType<typeof chatBackground> & { fallback: () => boolean };
 
     const execution = new Execution(answer, publish, (command) => {
       // 1. 复用普通发送的文本、资料、提及校验
@@ -720,7 +720,7 @@ export class Conversations {
       const previewImages = nativeVision ? previewParts.filter((p) => p.part.imageUrl).length : 0;
       const previewImagesTier0 = nativeVision ? previewPartsTier0.filter((p) => p.part.imageUrl).length : 0;
       const extraPrivate = noRetention(cleanText);
-      const previewBg = buildBackground({
+      const previewInput: BgPreview = {
         extraMentions: mentionIds,
         extraWeb: wantsWeb,
         newLocalFiles,
@@ -728,7 +728,8 @@ export class Conversations {
         hasVisibleDraft: !!beforeDraft,
         skipFiles: effectiveSkip,
         extraPrivate,
-      });
+      };
+      const basePreviewBg = buildBackground(previewInput);
       const totalCallsSoFar = Math.max(
         execution.progress.rounds?.at(-1)?.totalCalls ?? 0,
         latestSteps.filter((s) => s.role === 'tool').length,
@@ -737,11 +738,12 @@ export class Conversations {
         { steps: execution.progress.step, calls: totalCallsSoFar });
       const nextHasTools = stepsLeft > 1 && callsLeft > 0;
       const budget = { remaining: nextHasTools ? stepsLeft - 1 : 0, calls: callsLeft, summary: false, stalled: false, excess: 0 };
-      const previewRoom = stepRoom(modules.counter, previewBg, [previewPromptTier0], previewImagesTier0, budget, history, previewBg.budget);
+      const previewRoom = stepRoom(modules.counter, basePreviewBg, [previewPromptTier0], previewImagesTier0, budget, history, basePreviewBg.budget);
       const nextTools = nextHasTools
         ? tools.select(tools.previewTools(mentionIds, wantsWeb, effectiveSkip, newLocalFiles, extraPrivate),
           budget.remaining, callsLeft, previewRoom.forTool)
         : [];
+      const previewBg = buildBackground(previewInput, nextTools);
       const previewSystem = previewBg.system + stepHint(nextTools, latestSteps.length, budget);
       const minTask = tools.previewTask(true);
       const materials = previewBg.materials.map(m => m.id === 'task' && minTask
@@ -820,7 +822,7 @@ export class Conversations {
       { nativeVision, approved: !!answer.assistVision, allowedImages: shelf.images });
 
     const restored = checkpoint ? tools.restore(answer.evidence ?? []) : [];
-    buildBackground = (preview?: BgPreview) => {
+    buildBackground = (preview?: BgPreview, stepTools?: readonly ToolDescription[]) => {
       const simOnline = preview
         ? tools.online() || preview.extraWeb || preview.extraMentions.some((mid) => !!abilities.resolve(mid)?.network)
         : tools.online();
@@ -831,9 +833,11 @@ export class Conversations {
       const simBlockNet = simHasFiles || (!simOnline && simHasAvailable);
       const previewAnswer = preview ? { ...answer, ...(preview.extraPrivate && { privateTurn: true }),
         revisions: [...revisionsOf(answer), { id: 'preview', created: 0, text: '', ...(preview.hasVisibleDraft && { before: 'draft' }) }] } : answer;
-      const visible = preview
-        ? tools.previewTools(preview.extraMentions, preview.extraWeb, preview.skipFiles, preview.newLocalFiles, preview.extraPrivate)
-        : tools.catalog.list();
+      const visible = stepTools
+        ? stepTools
+        : preview
+          ? tools.previewTools(preview.extraMentions, preview.extraWeb, preview.skipFiles, preview.newLocalFiles, preview.extraPrivate)
+          : tools.catalog.list();
       const ids = new Set(visible.map(t => t.id));
       const currentTask = preview ? tools.previewTask() : tools.task?.context();
       const simHasAttachments = preview
@@ -851,7 +855,8 @@ export class Conversations {
           hasTask: !!currentTask,
           readAssistant: (reply) => this.extracts.readAssistant(reply),
         });
-      const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet) : tools.access.context();
+      const canRequest = ids.has('tools.request');
+      const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet, canRequest) : tools.access.context(canRequest);
       if (abilityInfo) bg.system += '\n' + abilityInfo;
       if (modules.planner && tools.task && core.has(runLoop) && ids.has(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;
       let minimalTaskUsed = false;
@@ -908,14 +913,14 @@ export class Conversations {
       };
       return { fallback, ...bg };
     };
-    const background = () => buildBackground();
+    const background = (stepTools?: readonly ToolDescription[]) => buildBackground(undefined, stepTools);
 
     this.history.save(thread, [user, answer], rollback ? [] : discarded, rollback);
     this.active.set(id, { execution, controller, flush });
     try {
       start(thread);
-      const room = (budget: StepBudget) => {
-        const bg = background();
+      const room = (budget: StepBudget, stepTools?: readonly ToolDescription[]) => {
+        const bg = background(stepTools);
         return stepRoom(modules.counter, bg, current.map(m => m.content),
           current.reduce((n, m) => n + (m.images?.length ?? 0), 0), budget, history, bg.budget);
       };
@@ -975,7 +980,7 @@ export class Conversations {
           new Set(tools.select(available, remaining, calls, room(budget).forTool).map(t => t.id)),
         projectSteps: (steps, activeTools, budget) => {
           latestSteps = steps;
-          return tools.projectSteps(steps, room(budget).forResults(activeTools), activeTools);
+          return tools.projectSteps(steps, room(budget, activeTools).forResults(activeTools), activeTools);
         },
         onSteps: (steps) => {
           latestSteps = steps;

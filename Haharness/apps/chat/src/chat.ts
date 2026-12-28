@@ -1,7 +1,7 @@
 import { runLoop, type LoopInput } from '@haharness/loop';
 import { buildContext, createBuilder, ContextOverflow, type ContextReport } from '@haharness/context';
 import type { RunContext } from '@haharness/hacore';
-import { generateText, ModelError, type GenerateTextInput, type TextMessage } from '@haharness/model';
+import { generateText, ModelError, type GenerateTextInput, type TextMessage, type ToolDescription } from '@haharness/model';
 
 import { chatTaskLimits, intro, boundary, planRequest, stepHint, type ContextBudgetLimits } from './budget.js';
 export { discoveryHint, planRequest } from './budget.js';
@@ -22,17 +22,17 @@ export interface Background {
 
 // 应用预算，不代表服务商的窗口上限。只裁剪完整问答，不影响保存的历史。
 export async function generateReply(core: RunContext, history: readonly TextMessage[],
-  current: readonly TextMessage[], options: Options, background?: Background | (() => Background),
+  current: readonly TextMessage[], options: Options, background?: Background | ((tools?: readonly ToolDescription[]) => Background),
   agent?: Pick<LoopInput, 'model' | 'thinking' | 'reasoningEffort' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'selectTools' | 'projectSteps' | 'onSteps' |
     'resources' | 'onRevision' | 'onRecovery' | 'onTrace' | 'recover' | 'checkpoint' | 'revisionSignal' | 'revision' | 'onState' | 'onRequest'>) {
-  const read = () => typeof background === 'function' ? background() : background;
+  const read = (tools?: readonly ToolDescription[]) => typeof background === 'function' ? background(tools) : background;
   if (agent && core.has(runLoop)) {
     return core.run(runLoop, {
       replanExcess: true,
       taskLimits: chatTaskLimits,
       ...agent, ...options, signal: options.signal ?? new AbortController().signal, messages: [],
       prepare: (context, tools, steps, budget) => {
-        const original = read();
+        const original = read(tools);
         const last = original && { ...original, system: original.system + stepHint(tools, steps.length, budget) };
         return prepare(context, history, current, last, [...tools, ...steps].map((item) => JSON.stringify(item)));
       },

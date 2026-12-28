@@ -38,8 +38,14 @@ export function stepHint(tools: readonly ToolDescription[], steps: number, budge
     '还可调用 ' + budget.calls + ' 次，请减少本批操作并优先核对关键来源，或直接回答。' : '直接总结已有资料和局限。');
   if (!tools.length && (steps || budget.summary))
     return hint + '\n本轮已经到最后一步。当前没有任何工具，直接用文字给出已有结果和未完成事项，禁止输出调用格式。';
-  if (steps) hint += '\n含本步可使用工具的推理还剩 ' + budget.remaining + ' 步，最多再调用 ' + budget.calls + ' 个工具。概览无需遍历全部记录，说明覆盖范围。' +
-    (budget.stalled ? '连续检索未新增来源，请使用已有结果、阅读原文或调整策略，不要重复翻页。' : '');
+  if (steps) {
+    const overviewTip = tools.some((t) => t.id === 'recall.overview' || t.id === 'history.list')
+      ? '概览无需遍历全部记录，说明覆盖范围。'
+      : '';
+    hint += '\n含本步可使用工具的推理还剩 ' + budget.remaining + ' 步，最多再调用 ' + budget.calls + ' 个工具。' +
+      overviewTip +
+      (budget.stalled ? '连续检索未新增来源，请使用已有结果、阅读原文或调整策略，不要重复翻页。' : '');
+  }
   return hint;
 }
 

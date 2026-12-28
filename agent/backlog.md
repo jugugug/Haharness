@@ -17,7 +17,7 @@
 | [一 请求检查与评估基线](plans/CHAT-017-conversation.md#一-请求检查与评估基线) | 已完成 | [conversation-baseline.mjs](../Haharness/apps/chat/test/conversation-baseline.mjs) 覆盖三组场景与 Flash/Pro 基线，已记录于[评估基线](../Haharness/docs/evaluation.md#chat-017-通用对话体验优化阶段一请求检查与基线离线对照) |
 | [二 对话行为与系统指令](plans/CHAT-017-conversation.md#二-对话行为与系统指令) | 已完成 | 升级至 `chat-7.0.0`，[conversation.test.ts](../Haharness/apps/chat/test/conversation.test.ts) 与 `npm run check`（313/313）、`behavior.mjs --offline --model=all`（Flash/Pro 各 36/36）通过 |
 | [三 多轮上下文](plans/CHAT-017-conversation.md#三-多轮上下文) | 已完成 | 长历史按轮次有序保留用户约束、非权威助手方案要点与 `recall.search(scope="current")` 回查路径，不扩大窗口；`npm run check`（315/315）通过 |
-| [四 工具与执行反馈](plans/CHAT-017-conversation.md#四-工具与执行反馈) | 待开发 | 当步工具、指令、回执和权限相符 |
+| [四 工具与执行反馈](plans/CHAT-017-conversation.md#四-工具与执行反馈) | 已完成 | 当步实际工具贯穿 `prepare`/预检/`projectSteps` 与指令生成，收尾步 `badToolRefs` 10/11→0 且 `system` 降约 57%–61%；`npm run check`（317/317）通过 |
 | [五 综合评估与收尾](plans/CHAT-017-conversation.md#五-综合评估与收尾) | 待开发 | 离线回归、授权后的真实对照及人工评阅分开记录 |
 
 **验收边界**　没有证据支持的改动可保留现状并记录依据。真实模型费用未授权，先完成全部离线工作，未验证的质量结论留待实测。下列三项仍独立排期。

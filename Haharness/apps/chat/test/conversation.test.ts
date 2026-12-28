@@ -323,3 +323,125 @@ test('CHAT-017 阶段三：改主意场景按轮次呈现新旧决定、不丢�
   assert.doesNotMatch(step2User, /上轮任务清单仅供衔接/);
   assert.match(step2User, /当前任务清单.*本轮新清单/);
 });
+
+const TOOL_ID_RE = /\b(?:memory\.(?:search|read|update_about|save|update|forget)|recall\.(?:search|read|overview)|history\.(?:search|list|read)|attachment\.(?:list|read)|vision\.inspect|task\.manage|tools\.request|agent\.find|web\.(?:search|read|image_search)|research\.(?:sources|record|verify|list))\b/g;
+
+function unavailableRefsInSystem(req: MessageInput): string[] {
+  const offered = new Set((req.tools ?? []).map((t) => t.id));
+  const sys = req.messages[0]?.content ?? '';
+  return [...new Set(sys.match(TOOL_ID_RE) ?? [])].filter((id) => !offered.has(id));
+}
+
+test('CHAT-017 阶段四：收尾无工具步、工具裁减步与总结恢复步的 system 指令严格与当步实际工具一致', async (t) => {
+  const { db, requests, setHandler } = createEnv(t);
+  db.change(db.notebook().revision, { type: 'about', about: '用户希望被称为小竹。' });
+  db.change(db.notebook().revision, { type: 'save', section: 'memory', category: 'project', text: '项目代号：云帆' });
+
+  // 1. 走到单轮第 8 步（final=true, tools=[]），同时验证第 7 步（remaining=1, selectTools 裁减 agent.find）与无历史时的 stepHint
+  setHandler((input, idx) => {
+    if (input.tools.length > 0) {
+      return {
+        model: input.model ?? 'deepseek-flash',
+        text: '',
+        toolCalls: [{ id: 's-' + idx, name: 'memory.search', arguments: JSON.stringify({ query: '项目' + idx }) }],
+      };
+    }
+    return { model: input.model ?? 'deepseek-flash', text: '已整理核对结果。' };
+  });
+
+  for (const model of ['deepseek-flash', 'deepseek-v4-pro'] as const) {
+    requests.length = 0;
+    const res = await db.ask('final-' + model, { type: 'send', question: '核对全部项目记录', model }, noop, noop);
+    assert.equal(res.thread.messages.at(-1)?.status, 'complete');
+    assert.equal(requests.length, 8);
+
+    // 每一步（包含第 7 步裁减 agent.find 与第 8 步 tools=[]）都不应出现未提供工具引用
+    for (const [idx, req] of requests.entries()) {
+      assert.deepEqual(unavailableRefsInSystem(req), [], `${model} 步 ${idx + 1} system 不得提及当步未提供的工具`);
+    }
+
+    // 第 7 步（剩余 1 步可用工具）：agent.find 已被 selectTools 裁减，system 不再含 agent.find
+    assert.ok(!requests[6]!.tools.some((tool) => tool.id === 'agent.find'));
+    assert.doesNotMatch(requests[6]!.messages[0]!.content, /agent\.find/);
+    // 无 history 权限时，中间步骤不再注入无关的「概览无需遍历全部记录」
+    assert.doesNotMatch(requests[1]!.messages[0]!.content, /概览无需遍历全部记录/);
+
+    // 第 8 步（最后一步，tools=[]）：不要求调用任何工具，且明确本步无工具
+    const finalReq = requests[7]!;
+    assert.equal(finalReq.tools.length, 0);
+    const finalSys = finalReq.messages[0]!.content;
+    assert.match(finalSys, /本步没有可用工具/);
+    assert.match(finalSys, /本轮已经到最后一步/);
+    assert.doesNotMatch(finalSys, /可通过 tools\.request 申请的能力|task\.manage|memory\.update_about/);
+  }
+});
+
+test('CHAT-017 阶段四：混合记忆写入、联网失败与授权拒绝均与真实回执一致，不虚报完成也不重复提交', async (t) => {
+  const core = createHacore();
+  core.register(buildContext, createBuilder());
+  core.register(runLoop, boundedLoop);
+  let webCalls = 0;
+  core.register(lookupWeb, () => {
+    webCalls++;
+    throw new Error('模拟上游超时');
+  });
+  const requests: MessageInput[] = [];
+  core.register(generateMessage, (input) => {
+    requests.push(input);
+    if (requests.length === 1) {
+      return {
+        model: 'deepseek-flash',
+        text: '',
+        toolCalls: [
+          { id: 'w-bio', name: 'memory.update_about', arguments: JSON.stringify({ text: '用户希望被称为小竹，喜欢喝乌龙茶。', quote: '我叫小竹，喜欢喝乌龙茶' }) },
+          { id: 'w-web', name: 'web.search', arguments: JSON.stringify({ text: '下周三天气' }) },
+          { id: 'w-ask', name: 'tools.request', arguments: JSON.stringify({ id: 'deep_research', reason: '深入查询' }) },
+        ],
+      };
+    }
+    // 第 2 步尝试重复写入同一简介 -> Loop 防重机制应跳过而非重复执行
+    if (requests.length === 2) {
+      return {
+        model: 'deepseek-flash',
+        text: '',
+        toolCalls: [
+          { id: 'w-bio-dup', name: 'memory.update_about', arguments: JSON.stringify({ text: '用户希望被称为小竹，喜欢喝乌龙茶。', quote: '我叫小竹，喜欢喝乌龙茶' }) },
+        ],
+      };
+    }
+    return { model: 'deepseek-flash', text: '已更新你的简介；联网搜索失败且深度研究未获授权，暂无法提供天气。' };
+  });
+  const db = new Conversations(':memory:', () => core);
+  t.after(() => db.close());
+
+  let rejected = false;
+  const res = await db.ask('mixed-fb', {
+    type: 'send',
+    question: '我叫小竹，喜欢喝乌龙茶，顺便联网查下周三天气。',
+    web: true,
+  }, (thread) => {
+    const run = thread.messages.at(-1)?.run;
+    if (run?.approval && !rejected) {
+      rejected = true;
+      db.control('mixed-fb', run.id, { type: 'reject', ticket: run.approval.ticket });
+    }
+  }, noop);
+
+  const ans = res.thread.messages.at(-1)!;
+  assert.equal(ans.status, 'complete');
+  assert.equal(webCalls, 1);
+  assert.equal(db.notebook().about, '用户希望被称为小竹，喜欢喝乌龙茶。');
+  assert.equal(ans.memoryChanges?.length, 1);
+
+  // 核对真实动作回执：写入成功、联网失败、授权拒绝、重复写入被跳过
+  assert.equal(ans.actions?.[0]?.status, 'success');
+  assert.equal(ans.actions?.[1]?.status, 'failed');
+  assert.equal(ans.actions?.[2]?.status, 'failed');
+  assert.equal(ans.actions?.[3]?.status, 'failed');
+  assert.match(ans.actions?.[3]?.summary ?? '', /跳过重复请求/);
+
+  // 授权被拒绝后，后续步骤的 tools 与 system 均不再暴露或提及 tools.request
+  assert.ok(!requests[1]!.tools.some((tool) => tool.id === 'tools.request'));
+  assert.deepEqual(unavailableRefsInSystem(requests[1]!), []);
+  assert.deepEqual(unavailableRefsInSystem(requests[2]!), []);
+});

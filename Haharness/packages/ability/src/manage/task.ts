@@ -48,7 +48,7 @@ export const taskAbility: Ability = Object.freeze({
 });
 
 export const taskInstructions =
-  '多步骤工作可用 task.manage 列清单，完成一步即更新，支持一次完成当前步并开始下一步，全部有效步骤完成时自动结项；方向变化时调整、取消步骤或 cancel 重建，不可擅自取消用户要求。结束前核对进度，未完成如实说明。简单问题直接答。';
+  '多步骤工作可用 task.manage 列清单，完成一步即更新，支持一次完成当前步并开始下一步，全部有效步骤完成时自动结项；方向变化时调整、取消步骤或 cancel 重建，不可擅自取消用户要求。结束前核对进度，未完成如实说明；仅讨论方案或简单问题不必建清单。';
 
 const unsafeText = /密码|口令|验证码|身份证|银行卡|病历|疾病|宗教|政治倾向|住址|电话|手机号|密钥|secret|api[ _-]?key|password|token\s*[:=]|sk-[\w-]{10}|\d{10,}|\S+@\S+\.\S+|https?:|[{}]/i;
 const maxStepsPerTask = 12;

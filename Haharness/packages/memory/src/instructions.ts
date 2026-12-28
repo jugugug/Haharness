@@ -120,7 +120,11 @@ export function memoryInstructions(
   ];
 
   if (effectiveTruncated) {
-    lines.push('当前「关于用户」简介因上下文预算仅展示部分内容，本次禁止通过 memory.update_about 覆盖更新，避免丢失未展示的原内容；如需修改请引导用户在「设置 → 个性化」直接编辑。');
+    lines.push(
+      canUpdateAbout
+        ? '当前「关于用户」简介因上下文预算仅展示部分内容，本次禁止通过 memory.update_about 覆盖更新，避免丢失未展示的原内容；如需修改请引导用户在「设置 → 个性化」直接编辑。'
+        : '当前「关于用户」简介因上下文预算仅展示部分内容；如需修改完整简介，请引导用户在「设置 → 个性化」直接编辑。',
+    );
   }
 
   if (memoryCount > 0) {
