@@ -198,6 +198,10 @@ export async function checkAgent(page, app) {
   assert.equal(await page.locator('.task-panel .task-step.current').count(), 0);
   await page.setViewportSize({ width: 1220, height: 810 });
 
+  await page.evaluate(async () => {
+    const s = await window.chat.notebook();
+    await window.chat.change(s.revision, { type: 'save', section: 'memory', category: 'other', text: '叫我小竹' });
+  });
   await app.evaluate(() => { globalThis.stage = 'forget'; });
   for (const approve of [false, true]) {
     await start('请忘掉小竹这条记忆。');

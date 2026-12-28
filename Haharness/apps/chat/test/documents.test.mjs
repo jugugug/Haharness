@@ -171,7 +171,7 @@ test('关闭记忆后含原基础资料的轮次不会再进入原文或本次�
   });
   const db = new Conversations(':memory:', () => core);
   t.after(() => db.close());
-  db.change(db.notebook().revision, { type: 'save', text: '叫我青禾', category: 'nickname' });
+  db.change(db.notebook().revision, { type: 'about', about: '叫我青禾' });
   await ask(db, '我的称呼？');
   assert.match(prompt, /青禾/);
   db.change(db.notebook().revision, { type: 'options', key: 'enabled', value: false });

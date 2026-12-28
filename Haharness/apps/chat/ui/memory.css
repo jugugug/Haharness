@@ -20,14 +20,14 @@
 }
 .settings > .dialog-actions { margin: 0; padding: 12px 24px 16px; border-top: 1px solid var(--rule); }
 .settings-content h3 { margin: 16px 0 4px; font-size: 14px; font-weight: 600; color: var(--accent); }
-.settings-section { padding: 12px 0 14px; border-bottom: 1px solid var(--rule); }
-.settings-section:first-child { padding-top: 4px; }
+.settings-section { padding: 14px 0 16px; border-bottom: 1px solid var(--rule); }
+.settings-section:first-child { padding-top: 6px; }
 .settings-section:last-of-type { border-bottom: 0; }
 .section-head { align-items: flex-start; gap: 12px; }
 .section-head h3 { margin: 0; }
 .section-head > div { flex: 1; min-width: 0; }
 .accent-action {
-  flex: none; gap: 5px; font-size: 13px; padding: 5px 9px; color: var(--accent);
+  flex: none; gap: 5px; font-size: 13px; padding: 5px 10px; color: var(--accent);
   border: 1px solid var(--border); background: var(--paper); white-space: nowrap;
 }
 .accent-action:hover:not(:disabled) { background: var(--hover); }
@@ -46,6 +46,31 @@
   background: var(--hover); color: var(--secondary); font-size: 12px; line-height: 18px; flex-wrap: wrap;
 }
 .settings-banner button { padding: 3px 8px; color: var(--accent); text-decoration: underline; }
+.about-bio {
+  margin-top: 12px; padding: 14px 16px; border-radius: 12px;
+  border: 1px solid var(--rule); background: var(--dialog);
+  color: var(--text); font-size: 13px; line-height: 22px;
+  overflow-wrap: anywhere; max-height: 240px; overflow-y: auto;
+}
+.about-bio p { margin: 0; white-space: pre-wrap; }
+.about-bio p + p { margin-top: 10px; }
+.about-footer { display: flex; justify-content: flex-start; margin-top: 8px; }
+.about-footer .clear-memory { margin-top: 0; padding: 3px 2px; }
+.about-empty {
+  margin-top: 12px; padding: 16px; border-radius: 12px;
+  border: 1px dashed var(--border); background: var(--hover);
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+}
+.about-empty p {
+  margin: 0; flex: 1 1 240px; color: var(--secondary); font-size: 12.5px; line-height: 20px;
+}
+.about-editor { margin-top: 10px; }
+.about-editor textarea { margin-top: 0; min-height: 128px; line-height: 21px; }
+.about-editor-footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 8px; flex-wrap: wrap;
+}
+.about-editor-footer small { margin-top: 0; flex: 1 1 200px; }
 .shortcuts { margin: 0; }
 .shortcuts > div { display: flex; align-items: center; justify-content: space-between; min-height: 42px; color: var(--secondary); }
 .shortcuts > div + div { border-top: 1px solid var(--rule); }
@@ -59,13 +84,14 @@
 .settings textarea, .settings input[type=search], .settings input[type=text] {
   width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px;
   background: var(--paper); font: 13px/20px var(--sans); box-shadow: inset 0 1px 2px var(--shade-soft);
+  box-sizing: border-box;
 }
 .settings textarea { margin-top: 8px; resize: vertical; }
 .settings textarea:focus, .settings input:focus { border-color: var(--active); }
 .settings button:disabled { opacity: .4; }
 .char-count { color: var(--muted); margin-top: 0; }
 .instruction-footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
-.instruction-actions { display: flex; align-items: center; gap: 8px; }
+.instruction-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .instruction-actions .cancel { padding: 5px 12px; color: var(--secondary); font-size: 13px; }
 .instruction-actions .save {
   padding: 5px 14px; border-radius: 8px; font-size: 13px; font-weight: 500;
@@ -117,42 +143,24 @@
 .confirm-memory > span { flex: 1 1 200px; line-height: 18px; }
 article { scroll-margin-top: 20px; }
 article.highlight .question { outline: 2px solid var(--active); }
-.edit-kind, .note-meta, .instruction-preview summary { display: flex; gap: 6px; align-items: center; }
+.edit-kind, .note-meta { display: flex; gap: 6px; align-items: center; }
 .note-meta { margin-top: 6px; gap: 8px; flex-wrap: wrap; }
 .note-meta small { margin: 0; }
 .tag {
   display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px;
   color: var(--secondary); font-size: 12px; background: var(--bubble); white-space: nowrap;
 }
-.tag[data-category=nickname] { background: var(--tint); color: var(--accent); font-weight: 500; }
-.tag-warn { background: color-mix(in srgb, var(--error) 12%, transparent); color: var(--error); }
 .edit-kind { justify-content: space-between; }
 .edit-kind select { color: var(--text); font: inherit; background: var(--paper); border: 1px solid var(--border); padding: 5px 10px; border-radius: 8px; }
 .note-edit { margin-top: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--rule); background: var(--dialog); }
 .note-edit .dialog-actions { margin-top: 10px; }
-.instruction-preview { margin-top: 12px; padding: 10px 12px; background: var(--hover); border-radius: 10px; }
-.instruction-preview summary { font-size: 13px; cursor: pointer; font-weight: 500; }
-.instruction-preview summary svg:last-child { margin-left: auto; }
-.instruction-preview[open] summary svg:last-child { transform: rotate(90deg); }
-.preview-block { margin: 10px 0; }
-.preview-block strong { display: block; font-size: 12px; color: var(--accent); margin-bottom: 4px; }
-.instruction-text { margin: 6px 0; padding-left: 9px; border-left: 2px solid var(--active); overflow-wrap: anywhere; font-size: 13px; }
-.preview-list { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
-.preview-list li {
-  display: flex; align-items: baseline; gap: 7px; font-size: 12px; line-height: 18px;
-  padding: 5px 8px; border-radius: 7px; background: var(--paper); border: 1px solid var(--rule); overflow-wrap: anywhere;
-}
-.preview-list li span {
-  flex: none; padding: 0 5px; border-radius: 4px; background: var(--bubble); color: var(--secondary); font-size: 11px;
-}
-.preview-list li em { font-style: normal; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .settings-top { padding: 14px 12px 10px 16px; }
   .settings nav { margin: 0 16px; }
   .settings-alert { margin: 8px 16px 0; }
   .settings-content { padding-inline: 16px; }
   .settings > .dialog-actions { padding-inline: 16px; }
-  .section-head, .memory-title { flex-wrap: wrap; }
+  .section-head, .memory-title, .about-editor-footer { flex-wrap: wrap; }
 }
 .model-settings { display: flex; flex-direction: column; gap: 12px; padding-top: 10px; }
 .provider-head, .provider-title, .account-row, .account-section-head, .account-inline-actions,

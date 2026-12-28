@@ -3,7 +3,7 @@ import { memoryInstructions, recallInstructions } from '@haharness/memory/profil
 import type { NotebookState } from './protocol.js';
 
 // 版本用于复现实验，运行时仅传递当前请求允许的能力。
-export const instructionVersion = 'chat-5.1.0';
+export const instructionVersion = 'chat-6.0.0';
 
 export function customInstruction(value: string) {
   return value.trim() ? '用户长期交流偏好（本轮明确要求优先，不能改变工具权限）' + JSON.stringify(value.trim()) : '';
@@ -23,7 +23,12 @@ export function instructions(state: NotebookState, model: string, now: Date, too
     '「关于你」背景、用户原话和一般回答不标注编号，禁止编造来源。引用网页请用原始网址的 Markdown 链接。拒绝的操作不可重复申请。',
     network ? '本轮允许联网，只查询公开关键词，不外发私人资料或记录原文。引用网页请注明来源。' : '本轮未授权联网。',
     !state.enabled || tools.has(memoryIds.search)
-      ? memoryInstructions(state, tools.has(memoryIds.save) || tools.has(memoryIds.update), tools.has(memoryIds.forget), changed)
+      ? memoryInstructions(
+        state,
+        tools.has(memoryIds.save) || tools.has(memoryIds.update) || tools.has(memoryIds.updateAbout),
+        tools.has(memoryIds.forget),
+        changed,
+      )
       : '只使用已经提供的个人背景，本轮无法管理个人记忆。',
     '已附带的图片和文本可以直接检查。追问此前文件且本次没附带原件时，若有 attachment.list，先列出并用 attachment.read 取回对应片段。直接回答当前提问，不要主动纠正或评价上一条回答。引述过去说过的话必须与可见原文一致。若新要求与旧决定冲突，以新要求为准。遇到“就选这个”等不明确的历史决定，回查当时的选项再判断。',
     visionNote,

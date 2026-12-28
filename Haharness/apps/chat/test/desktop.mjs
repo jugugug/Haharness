@@ -53,9 +53,9 @@ async function start() {
         return new Response('data: '+JSON.stringify({model:'offline',choices:[{delta:{tool_calls},finish_reason:'tool_calls'}]})+'\n\ndata: [DONE]\n\n');
       }
       const mixed = messages.findLast((m) => m.role === 'user')?.content.toString().endsWith('大家都喊我青禾，查一下工具设计。');
-      if (mixed && last.role === 'user' && tools?.some((t) => t.function?.name === 'memory_save')) {
+      if (mixed && last.role === 'user' && tools?.some((t) => t.function?.name === 'memory_update_about')) {
         const tool_calls = [{ index: 0, id: 'save-1', type: 'function',
-          function: { name: 'memory_save', arguments: '{"text":"大家都喊我青禾","category":"nickname"}' } }];
+          function: { name: 'memory_update_about', arguments: JSON.stringify({ text: '用户希望被称为青禾。', quote: '大家都喊我青禾' }) } }];
         const event = { model: 'offline', choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] };
         return new Response('data: ' + JSON.stringify(event) + '\n\ndata: [DONE]\n\n');
       }
@@ -160,14 +160,12 @@ try {
   const closeSettings = page.getByTitle('关闭设置');
   await settings.click();
   await checkPreferences(page);
-  await page.getByRole('button', { name: /添加背景/ }).click();
-  await page.getByLabel('关于你内容').fill('在测试环境进行设计');
-  await page.locator('.note-edit').getByRole('button', { name: '保存', exact: true }).click();
-  await page.locator('.note-text', { hasText: /^在测试环境进行设计$/ }).waitFor();
+  await page.getByRole('button', { name: /填写简介/ }).click();
+  await page.getByLabel('关于你', { exact: true }).fill('在测试环境进行设计');
+  await page.locator('.about-editor').getByRole('button', { name: '保存', exact: true }).click();
+  await page.locator('.about-bio', { hasText: /在测试环境进行设计/ }).waitFor();
   const custom = page.getByLabel('自定义指令');
   await custom.fill('默认先给结论，使用简洁的中文。');
-  await page.locator('.instruction-preview summary').click();
-  await page.getByText(/用户长期交流偏好/).waitFor();
   await page.screenshot({ path: 'build/desktop-instructions.png', scale: 'css' });
   await custom.fill('');
   await memoryTab.click();
@@ -188,9 +186,9 @@ try {
   await page.getByText('没有匹配的记忆').waitFor();
   await page.getByText('按需记忆 · 0').waitFor();
   await page.getByRole('button', { name: '个性化', exact: true }).click();
-  await page.getByText('清空关于你').click();
+  await page.getByText('清空简介').click();
   await page.getByText('确认清空').click();
-  await page.getByText('关于你 · 0').waitFor();
+  await page.locator('.about-empty').waitFor();
   await closeSettings.click();
   const input = page.getByLabel('消息', { exact: true });
   await input.fill('请做一个流式输出测试');
@@ -379,24 +377,17 @@ try {
   await page.locator('.memory-event').getByText('查看').waitFor();
   await page.screenshot({ path: 'build/desktop-memory-tools.png', scale: 'css' });
   await page.locator('.memory-event').getByText('查看').click();
-  await page.locator('.note-text', { hasText: /^大家都喊我青禾$/ }).waitFor();
-  await page.getByText(/助手整理/).waitFor();
-  await page.getByTitle('关闭设置').click();
-  await page.getByText('撤销', { exact: true }).click();
-  await page.getByText('已撤销', { exact: false }).waitFor();
-  await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByText('关于你 · 0').waitFor();
-  await page.getByRole('button', { name: /添加背景/ }).click();
-  await page.getByLabel('关于你类型').selectOption('nickname');
-  await page.getByLabel('关于你内容').fill('叫我小竹');
-  await page.locator('.note-edit').getByRole('button', { name: '保存', exact: true }).click();
-  await page.getByText(/手动维护/).waitFor();
+  await page.locator('.about-bio', { hasText: /青禾/ }).waitFor();
+  await page.getByRole('button', { name: '编辑', exact: true }).click();
+  await page.getByLabel('关于你', { exact: true }).fill('用户希望被称为小竹。');
+  await page.locator('.about-editor').getByRole('button', { name: '保存', exact: true }).click();
+  await page.locator('.about-bio', { hasText: /小竹/ }).waitFor();
   await page.screenshot({ path: 'build/desktop-memory-settings.png', scale: 'css' });
   await page.getByTitle('关闭设置').click();
   await page.getByTitle('深色外观').click();
   await page.locator('html.dark').waitFor();
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByText('关于你 · 1').waitFor();
+  await page.locator('.about-bio', { hasText: /小竹/ }).waitFor();
   await page.screenshot({ path: 'build/desktop-memory-dark.png', scale: 'css' });
   await page.getByTitle('关闭设置').click();
   await page.keyboard.press('Control+n');
@@ -406,7 +397,7 @@ try {
   await page.locator('.markdown strong').waitFor();
   const messages = await app.evaluate(() => globalThis.questions);
   assert.equal(messages.length, 1);
-  assert.match(messages[0], /关于你（已保存的个人背景）.*叫我小竹[\s\S]*我是谁/);
+  assert.match(messages[0], /关于用户\n\n用户希望被称为小竹。[\s\S]*我是谁/);
   assert.doesNotMatch(messages[0], /青禾/);
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();

@@ -2,7 +2,7 @@ import { modelContextLimits } from '../budget.js';
 import { compactTask, normalizeTasks } from '@haharness/ability';
 import { deepSeekModel } from '@haharness/model';
 import { instructions } from './instructions.js';
-import { baseMemories } from '@haharness/memory';
+import { ABOUT_PROFILE_ID, baseMemories } from '@haharness/memory';
 import { historyQuestion, revisionsOf } from './protocol.js';
 import type { Background } from '../chat.js';
 import type { Message, NotebookState, Thread } from './protocol.js';
@@ -41,7 +41,7 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
   sources: Message[], read: (source: Message) => string, factor: number, eligible: [Message, Message][] = [],
   unfinished?: UnfinishedTurn, model: string = deepSeekModel, nativeVision = true): Background {
   const budget = modelContextLimits(model);
-  const materials: Background['materials'] = baseMemories(state);
+  const materials: Background['materials'] = baseMemories(state, budget.limits.about, factor);
   const decision = eligible.flat().find((m) => m.decision);
   if (decision) materials.push({ id: 'decision', group: 'focus', priority: 100,
     text: JSON.stringify({ 用户固定的本会话决定: decision.decision, 摘自: decision.role }) });
@@ -82,6 +82,7 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
     answer.omitted = result.omitted.filter((s) => s.startsWith('turn:')).length;
     answer.references ??= [];
     answer.usedNotes = [...new Set([...(answer.usedNotes ?? []),
-      ...result.included.filter((s) => s.startsWith('note:')).map((s) => s.slice(5))])];
+      ...result.included.filter((s) => s.startsWith('note:') || s === ABOUT_PROFILE_ID)
+        .map((s) => s.startsWith('note:') ? s.slice(5) : s)])];
   } };
 }

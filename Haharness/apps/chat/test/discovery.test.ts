@@ -8,7 +8,7 @@ import { generateMessage, lookupWeb, ModelError, type MessageInput } from '@haha
 import { Conversations, chatSources } from '@haharness/chat/conversations';
 
 const noop = () => {};
-const direct = ['memory.search', 'memory.read', 'memory.save', 'memory.update', 'memory.forget',
+const direct = ['memory.search', 'memory.read', 'memory.update_about', 'memory.save', 'memory.update', 'memory.forget',
   'recall.search', 'recall.read', 'task.manage'];
 const web = ['web.search', 'web.read'];
 
@@ -165,7 +165,7 @@ test('提示与查找遵守实际来源，缺少申请通道仍能显式提及',
     t.after(() => db.close());
     db.change(db.notebook().revision, { type: 'options', key: 'history', value: true });
     db.change(db.notebook().revision, { type: 'save', text: '项目云帆', section: 'memory' });
-    db.change(db.notebook().revision, { type: 'save', text: '称呼青叶', section: 'about' });
+    db.change(db.notebook().revision, { type: 'about', about: '称呼青叶' });
     await db.ask('a', { type: 'send', question: '查找' }, noop, noop);
     const prompt = requests[0]!.messages[0]!.content;
     assert.match(requests[0]!.messages[1]!.content, /称呼青叶/);

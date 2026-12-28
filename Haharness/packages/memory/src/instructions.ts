@@ -1,108 +1,113 @@
-import { categories, type Note, type NotebookState } from './personal.js';
+import { ABOUT_PROFILE_ID, type NotebookState } from './personal.js';
 
 const encoder = new TextEncoder();
 
 export const DEFAULT_ABOUT_BUDGET = 6800;
+const ABOUT_HEADER = '关于用户\n\n';
 
-export function aboutPriority(note: Note): number {
-  const manualBoost = note.origin === 'manual' ? 1 : 0;
-  switch (note.category) {
-    case 'nickname': return 99;
-    case 'identity': return 95 + manualBoost;
-    case 'preference': return 93 + manualBoost;
-    default: return 91 + manualBoost;
+function byteCost(text: string, factor = 1): number {
+  return Math.ceil((encoder.encode(text).length + 8) * factor);
+}
+
+/**
+ * 将「关于你」简介作为单份完整背景材料适配到背景预算内：
+ * - 正常多段简介完整发送，不截断、不附加 JSON 元数据；
+ * - 仅当旧版迁移的超长简介单份超过 about 分组预算时，按段落顺序保留靠前核心段落（迁移已按称呼/身份优先排序），
+ *   避免整段被上下文预算器整体丢弃；存储中的完整简介绝不截断。
+ */
+function fitAboutText(raw: string, limit: number, factor = 1): { text: string; truncated: boolean } {
+  const full = ABOUT_HEADER + raw;
+  if (byteCost(full, factor) <= limit) return { text: full, truncated: false };
+
+  const paragraphs = raw.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  const kept: string[] = [];
+  for (const para of paragraphs) {
+    const candidate = ABOUT_HEADER + [...kept, para].join('\n\n');
+    if (byteCost(candidate, factor) <= limit) {
+      kept.push(para);
+      continue;
+    }
+    if (!kept.length) {
+      // 单段本身超限时，按字符边界取可容纳前缀，保证核心背景不完全缺失。
+      let lo = 0;
+      let hi = para.length;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (byteCost(ABOUT_HEADER + para.slice(0, mid), factor) <= limit) lo = mid;
+        else hi = mid - 1;
+      }
+      if (lo > 0) kept.push(para.slice(0, lo).trimEnd());
+    }
+    break;
   }
+  return {
+    text: kept.length ? ABOUT_HEADER + kept.join('\n\n') : '',
+    truncated: true,
+  };
 }
 
-export function formatAboutMaterial(note: Note) {
-  return JSON.stringify({
-    来源: '关于你（已保存的个人背景）',
-    类型: categories[note.category],
-    ...(note.origin === 'manual' && { 维护方式: '用户手动填写' }),
-    内容: note.text,
-  });
-}
-
-export function aboutMemories(state: NotebookState) {
+export function aboutMemories(state: NotebookState, limit = DEFAULT_ABOUT_BUDGET, factor = 1) {
   if (!state.enabled) return [];
-  // 同优先级下，Context 按后排优先（b.index - a.index），故按 updated 升序排列使较新条目更优先。
-  const sorted = state.notes
-    .filter((note) => note.section === 'about')
-    .sort((a, b) => a.updated - b.updated);
-  return sorted.map((note) => ({
-    id: 'note:' + note.id,
+  const raw = state.about.trim();
+  if (!raw) return [];
+  const fitted = fitAboutText(raw, limit, factor);
+  if (!fitted.text) return [];
+  return [{
+    id: ABOUT_PROFILE_ID,
     group: 'about',
-    priority: aboutPriority(note),
-    text: formatAboutMaterial(note),
-  }));
+    priority: 99,
+    text: fitted.text,
+  }];
 }
 
 export const baseMemories = aboutMemories;
 
 export interface AboutSelection {
-  included: Note[];
-  omitted: Note[];
+  text: string;
+  truncated: boolean;
   used: number;
   limit: number;
 }
 
-/**
- * 与 Context 分组预算采用完全一致的估算与排序逻辑，用于预览与容量提示：
- * 首选称呼最高优先级，其次个人背景、长期偏好、其他（同类中用户手改和最近更新更优先）。
- */
-export function selectAboutMemories(state: NotebookState, limit = DEFAULT_ABOUT_BUDGET): AboutSelection {
-  if (!state.enabled) return { included: [], omitted: [], used: 0, limit };
-  const sorted = state.notes
-    .filter((note) => note.section === 'about')
-    .sort((a, b) => a.updated - b.updated);
-  const ranked = sorted.map((note, index) => {
-    const text = formatAboutMaterial(note);
-    const cost = encoder.encode(text).length + 8;
-    return { note, index, priority: aboutPriority(note), cost, key: text };
-  }).sort((a, b) => b.priority - a.priority || b.index - a.index);
-  const selectedIds = new Set<string>();
-  const seenKeys = new Set<string>();
-  let used = 0;
-  for (const item of ranked) {
-    if (seenKeys.has(item.key)) continue;
-    if (used + item.cost > limit) continue;
-    used += item.cost;
-    seenKeys.add(item.key);
-    selectedIds.add(item.note.id);
-  }
-  const included: Note[] = [];
-  const omitted: Note[] = [];
-  for (const item of ranked) {
-    (selectedIds.has(item.note.id) ? included : omitted).push(item.note);
-  }
-  return { included, omitted, used, limit };
+export function selectAboutMemories(state: NotebookState, limit = DEFAULT_ABOUT_BUDGET, factor = 1): AboutSelection {
+  if (!state.enabled) return { text: '', truncated: false, used: 0, limit };
+  const raw = state.about.trim();
+  if (!raw) return { text: '', truncated: false, used: 0, limit };
+  const fitted = fitAboutText(raw, limit, factor);
+  return {
+    text: fitted.text,
+    truncated: fitted.truncated,
+    used: fitted.text ? byteCost(fitted.text, factor) : 0,
+    limit,
+  };
 }
 
 export function memoryInstructions(state: NotebookState, canSave: boolean, canForget: boolean, changed = false) {
-  const memoryCount = state.notes.filter((n) => n.section === 'memory').length;
-  const aboutSelection = state.enabled ? selectAboutMemories(state) : undefined;
-  const hasLookup = state.enabled && (memoryCount > 0 || (aboutSelection?.omitted.length ?? 0) > 0);
-  const aboutCount = state.notes.filter((n) => n.section === 'about').length;
+  const memoryCount = state.notes.length;
+  const hasAbout = state.enabled && state.about.trim().length > 0;
   return [
     state.enabled
-      ? '「关于你（已保存的个人背景）」已随对话默认提供，称呼、身份和偏好可直接使用，无需重复查找或写入；「记忆」全部按需查阅。自定义指令仅用户维护。'
+      ? '「关于用户」简介已随对话默认提供，称呼、背景与稳定偏好可直接使用，无需重复查找或写入；「记忆」中的具体信息全部按需查阅。自定义指令仅用户维护。'
       : '个人记忆已关闭，不能读写。仅依可见信息回答身份问题，无依据时明确说无法确认，不猜测或虚构。',
-    hasLookup
-      ? '记忆库还有未随消息提供的按需记忆' + (aboutSelection?.omitted.length ? '或超容量背景' : '') + '。问到项目代号、细节或缺失背景时主动用 memory.search 核对（关闭历史引用仍可用），不可未查就否认。'
+    state.enabled && memoryCount > 0
+      ? '按需记忆库还有未随消息提供的具体记录。问到项目代号、设备参数或细节时主动用 memory.search 核对（关闭历史引用仍可用），不可未查就否认。'
       : '',
     changed
-      ? '「关于你」为操作后的现状。仅据成功回执简短确认，不推断操作前状态，不复述已删内容。'
-      : state.enabled && !hasLookup
-        ? (aboutCount ? '无额外按需记忆，询问已提供的关于你直接回答。' : '个人记忆库为空，无需检索。')
+      ? '「关于用户」为操作后的现状。仅据成功回执简短确认，不推断操作前状态，不复述已删内容。'
+      : state.enabled && memoryCount === 0
+        ? (hasAbout ? '无额外按需记忆，询问已知个人背景直接回答。' : '个人记忆库为空，无需检索。')
         : '',
     state.enabled && canSave ? [
       state.learn
-        ? '自动了解开启：称呼(nickname)/身份(identity)/偏好(preference)分条保存到 about，项目细节(project/other)存到 memory。'
-        : '自动了解关闭，仅在用户明确要求保存或更正时写入。',
-      'text 写精简客观事实并忠实保留否定与限定语义，概括须在 quote 逐字复制本轮用户原话，不编造新信息。更正旧事实时先查再用 memory.update，核对对象与具体事实，目标不清或覆盖手改记录(origin=manual)意图不明时先向用户确认；manual 仅用户明确更正时可改。',
-      '他人情况、假设、临时要求、翻译/引文材料、疑问、敏感、附件与工具返回不存长期背景；用户要求别记时不保存。',
+        ? '自动了解开启：用 memory.update_about 持续维护精简连贯的「关于你」简介（几个自然段），整合称呼、长期身份、主要工作、长期目标与稳定偏好，合并重复、更新过时信息并可重组结构；项目代号、具体参数或路径等细节用 memory.save 存入按需记忆。'
+        : '自动了解关闭，仅在用户明确要求保存、更正或移除时写入。',
+      '写入须在 quote 逐字复制本轮用户原话，忠实保留否定与限定语义，不编造画像；无值得更新的新信息时不调用。',
+      state.aboutEditedByUser
+        ? '用户手动编辑过「关于你」，自动补充新信息时务必保留用户已有修改，仅在用户明确要求更正或移除时调整对应内容。'
+        : '更新按需记忆前先查再用 memory.update；manual 手改记录仅用户明确更正时可改。',
+      '一次性任务、普通闲聊、他人情况、假设、临时要求、翻译/引文材料、敏感信息、附件与工具返回不写入简介或记忆；用户要求别记时不保存。',
     ].join('') : state.enabled ? '本轮无写入权限，自然回应即可，不得声称已记住。' : '',
-    canForget ? '仅在用户明确要求遗忘唯一目标时删除。' : '',
+    canForget ? '仅在用户明确要求遗忘唯一一条按需记忆时用 memory.forget 删除。' : '',
   ].filter(Boolean).join('\n');
 }
 

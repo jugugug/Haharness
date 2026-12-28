@@ -34,7 +34,7 @@ const effects = { writes: false, network: false, independent: true };
 function sourceTypeOf(entry: Entry): string {
   if (entry.area === 'current') return '当前会话原文';
   if (entry.area === 'history') return '其他会话原文';
-  return entry.section === 'about' ? '已保存事实·关于你' : '已保存事实·记忆';
+  return '已保存事实·记忆';
 }
 
 // 所有来源按访问时的状态读取，窗口和排除规则由来源提供方负责。
@@ -87,10 +87,10 @@ export function recallTools(input: RecallSources) {
     defineTool({
       id: 'recall.search', title: '查找记忆与对话', effects,
       terms: ['以前', '上次', '过去的决定', '聊天记录', '之前讨论'],
-      description: '仅查用户的个人记忆和聊天历史，无法查询独立业务记录。找以前聊过的内容、作品、项目代号、决定或记忆时优先用此工具。默认合并已授权来源并标明来源类型，省略关键词按时间列举，原文用 recall.read。',
+      description: '仅查用户的按需记忆和聊天历史，无法查询独立业务记录。找以前聊过的内容、作品、项目代号、决定或记忆时优先用此工具。默认合并已授权来源并标明来源类型，省略关键词按时间列举，原文用 recall.read。',
       fields: {
         query: { type: 'string', maxLength: 160, optional: true },
-        scope: { type: 'string', maxLength: 10, optional: true, description: 'all 默认，current 本会话，memory 个人记忆，history 其他会话' },
+        scope: { type: 'string', maxLength: 10, optional: true, description: 'all 默认，current 本会话，memory 按需记忆，history 其他会话' },
         ...pageFields,
       },
       execute({ query = '', scope = 'all', offset = 0, limit = 5 }) {
@@ -134,7 +134,7 @@ export function recallTools(input: RecallSources) {
         const nextOffset = end < row.text.length ? end : null;
         return {
           data: { ref, scope: row.area, sourceType: sourceTypeOf(row), content: row.text.slice(offset, end), nextOffset },
-          summary: (row.area === 'current' ? '本会话' : row.kind === 'note' ? '个人记忆' : '其他会话') +
+          summary: (row.area === 'current' ? '本会话' : row.kind === 'note' ? '按需记忆' : '其他会话') +
             (nextOffset ? ' · 可继续翻页' : ' · 已读至结尾'),
           sources: [source(row)],
         };
@@ -143,7 +143,7 @@ export function recallTools(input: RecallSources) {
   );
   const overview = defineTool({
     id: 'recall.overview', title: '概览历史范围', effects, fields: {},
-    description: '汇总可访问的其他会话数、用户消息数、日期范围和可见个人记忆数量，不代表完整聊天库。',
+    description: '汇总可访问的其他会话数、用户消息数、日期范围和按需记忆数量，不代表完整聊天库。',
     execute() {
       const state = snapshot();
       if (!state.history) throw new ToolError('未授权该范围');

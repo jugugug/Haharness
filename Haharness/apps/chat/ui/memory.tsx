@@ -1,8 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bookmark, ChevronRight, Pencil, Plus, RefreshCw, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { BookOpen, Bookmark, ChevronRight, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import type { Category, ClearScope, Message, Mutation, Note, NotebookState, Reference, Section, Thread } from '../src/desktop/protocol.js';
-import { aboutCategories, categories, memoryCategories, selectAboutMemories } from '../src/desktop/protocol.js';
-import { customInstruction } from '../src/desktop/instructions.js';
+import { categories, memoryCategories } from '../src/desktop/protocol.js';
 import { ModelSettings } from './model-settings.js';
 import './memory.css';
 
@@ -19,16 +18,6 @@ const originLabel: Record<Note['origin'], string> = {
   learned: '助手整理',
   explicit: '主动保存',
 };
-
-function aboutRank(note: Note): number {
-  const boost = note.origin === 'manual' ? 1 : 0;
-  switch (note.category) {
-    case 'nickname': return 99;
-    case 'identity': return 95 + boost;
-    case 'preference': return 93 + boost;
-    default: return 91 + boost;
-  }
-}
 
 export function Source({ source }: { source: Reference }) {
   const nav = useContext(MemoryNavigation)!;
@@ -95,8 +84,9 @@ export function Settings({ initial, close, dark, toggleTheme }: {
   const [tab, select] = useState(initial);
   const [state, load] = useState<NotebookState>();
   const [instructions, setInstructions] = useState('');
+  const [editingAbout, setEditingAbout] = useState(false);
+  const [aboutDraft, setAboutDraft] = useState('');
   const [filter, search] = useState('');
-  const [editAbout, setEditAbout] = useState<NoteDraft>();
   const [editMemory, setEditMemory] = useState<NoteDraft>();
   const [removing, remove] = useState('');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -105,21 +95,22 @@ export function Settings({ initial, close, dark, toggleTheme }: {
   const [conflict, setConflict] = useState(false);
   const [saving, save] = useState(false);
 
-  function sync(next: NotebookState, preserveInstructions = false) {
+  function sync(next: NotebookState, options: { preserveInstructions?: boolean; preserveAbout?: boolean } = {}) {
     load(next);
-    if (!preserveInstructions) setInstructions(next.instructions);
+    if (!options.preserveInstructions) setInstructions(next.instructions);
+    if (!options.preserveAbout) setAboutDraft(next.about);
   }
 
-  async function reload(preserveInstructions = false) {
+  async function reload(preserveDrafts = false) {
     save(true);
     warn('');
     setConflict(false);
     try {
       const latest = await window.chat.notebook();
-      const keepDraft = preserveInstructions && state && instructions !== state.instructions && latest.instructions === state.instructions;
-      sync(latest, keepDraft);
-      if (editAbout?.id && !latest.notes.some((n) => n.id === editAbout.id && n.section === 'about')) setEditAbout(undefined);
-      if (editMemory?.id && !latest.notes.some((n) => n.id === editMemory.id && n.section === 'memory')) setEditMemory(undefined);
+      const keepInstr = preserveDrafts && !!state && instructions !== state.instructions && latest.instructions === state.instructions;
+      const keepAbout = preserveDrafts && editingAbout;
+      sync(latest, { preserveInstructions: keepInstr, preserveAbout: keepAbout });
+      if (editMemory?.id && !latest.notes.some((n) => n.id === editMemory.id)) setEditMemory(undefined);
       remove('');
     } catch {
       warn('读取个人资料与记忆失败。');
@@ -133,8 +124,8 @@ export function Settings({ initial, close, dark, toggleTheme }: {
     void window.chat.notebook().then((s) => sync(s)).catch(() => warn('读取个人资料与记忆失败。'));
   }, []);
   useEffect(() => {
-    if (editAbout) aboutEditRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [Boolean(editAbout), editAbout?.id]);
+    if (editingAbout) aboutEditRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [editingAbout]);
   useEffect(() => {
     if (editMemory) memoryEditRef.current?.scrollIntoView({ block: 'nearest' });
   }, [Boolean(editMemory), editMemory?.id]);
@@ -149,17 +140,23 @@ export function Settings({ initial, close, dark, toggleTheme }: {
       if (action.type === 'options') {
         load(next);
       } else if (action.type === 'instructions') {
-        sync(next);
+        sync(next, { preserveAbout: editingAbout });
+      } else if (action.type === 'about') {
+        const keepInstr = instructions !== state.instructions;
+        sync(next, { preserveInstructions: keepInstr });
+        setEditingAbout(false);
+        remove('');
       } else {
         const keepInstr = instructions !== state.instructions;
-        if (action.type === 'save' && action.section === 'memory') {
+        const keepAbout = editingAbout && action.type !== 'clear';
+        if (action.type === 'save') {
           const q = filter.trim().toLowerCase();
           if (q && !action.text.toLowerCase().includes(q)) search('');
         }
-        sync(next, keepInstr);
-        if (action.type === 'save') {
-          if (action.section === 'about') setEditAbout(undefined);
-          else setEditMemory(undefined);
+        sync(next, { preserveInstructions: keepInstr, preserveAbout: keepAbout });
+        if (action.type === 'save') setEditMemory(undefined);
+        if (action.type === 'clear' && (action.scope === 'about' || action.scope === 'all' || !action.scope)) {
+          setEditingAbout(false);
         }
         remove('');
       }
@@ -169,7 +166,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
         setConflict(true);
         warn('对话已更新了个人资料或记忆，本次修改未提交。请刷新核对最新内容后再保存。');
       } else {
-        const known = ['已有称呼，请编辑原来的称呼', '已有相同记忆', '无效内容', '无效记忆'].find((k) => msg.includes(k));
+        const known = ['已有相同记忆', '无效内容', '无效记忆'].find((k) => msg.includes(k));
         warn(known ?? '未保存，请检查内容或刷新后重试。');
       }
     } finally {
@@ -178,20 +175,14 @@ export function Settings({ initial, close, dark, toggleTheme }: {
   }
 
   const dirtyInstructions = !!state && instructions !== state.instructions;
+  const normalizedAboutDraft = aboutDraft.replace(/\r\n?/g, '\n').trim();
+  const hasAbout = !!state && state.about.trim().length > 0;
+  const dirtyAbout = editingAbout && !!state && normalizedAboutDraft !== state.about.trim();
 
-  const aboutList = useMemo(() => {
-    if (!state) return [];
-    return state.notes
-      .filter((n) => n.section === 'about')
-      .sort((a, b) => aboutRank(b) - aboutRank(a) || b.updated - a.updated);
-  }, [state]);
-
-  const aboutSelection = useMemo(() => {
-    if (!state) return { included: [], omitted: [], used: 0, limit: 6800 };
-    return selectAboutMemories(state);
-  }, [state]);
-
-  const omittedAboutIds = useMemo(() => new Set(aboutSelection.omitted.map((n) => n.id)), [aboutSelection]);
+  const aboutParagraphs = useMemo(() => {
+    if (!state?.about.trim()) return [];
+    return state.about.trim().split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  }, [state?.about]);
 
   const memoryList = useMemo(() => {
     if (!state) return [];
@@ -205,6 +196,37 @@ export function Settings({ initial, close, dark, toggleTheme }: {
       n.text.toLowerCase().includes(q) ||
       categories[n.category].toLowerCase().includes(q));
   }, [memoryList, filter]);
+
+  function startEditAbout() {
+    if (!state) return;
+    setAboutDraft(state.about);
+    setEditingAbout(true);
+    remove('');
+    warn('');
+    setConflict(false);
+  }
+
+  function cancelEditAbout() {
+    setEditingAbout(false);
+    setAboutDraft(state?.about ?? '');
+    remove('');
+    warn('');
+    setConflict(false);
+  }
+
+  function submitAbout() {
+    if (!state || saving) return;
+    if (!normalizedAboutDraft && hasAbout) {
+      remove('clear-about');
+      return;
+    }
+    if (normalizedAboutDraft === state.about.trim()) {
+      setEditingAbout(false);
+      remove('');
+      return;
+    }
+    void apply({ type: 'about', about: aboutDraft });
+  }
 
   function option(key: 'enabled' | 'history' | 'learn', label: string, help: string) {
     return <div className="preference">
@@ -227,12 +249,9 @@ export function Settings({ initial, close, dark, toggleTheme }: {
     </>;
   }
 
-  function confirmDelete(id: string, kind: 'about' | 'memory') {
-    const prompt = kind === 'about'
-      ? '从「关于你」移除此条背景？原聊天记录保留，且不会再从旧依据恢复。'
-      : '删除此条按需记忆？原聊天记录保留，且不会再从旧依据恢复。';
+  function confirmDelete(id: string) {
     return <div className="confirm-memory">
-      <span>{prompt}</span>
+      <span>删除此条按需记忆？原聊天记录保留，且不会再从旧依据恢复。</span>
       <button onClick={() => remove('')}>取消</button>
       <button className="danger" disabled={saving} onClick={() => void apply({ type: 'delete', id })}>确认删除</button>
     </div>;
@@ -240,7 +259,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
 
   function confirmClear(scope: ClearScope) {
     const prompt = scope === 'about'
-      ? `仅清空「关于你」中的 ${aboutList.length} 条背景？不影响「记忆」、自定义指令和原始对话。`
+      ? '仅清空「关于你」简介？不影响自定义指令、按需记忆和原始对话。'
       : `仅清空全部 ${memoryList.length} 条按需记忆？不影响「关于你」、自定义指令和原始对话。`;
     return <div className="confirm-memory">
       <span>{prompt}</span>
@@ -250,7 +269,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
   }
 
   function switchTab(name: Tab) {
-    if ((dirtyInstructions || editAbout || editMemory || modelDirty) && name !== tab) {
+    if ((dirtyInstructions || editingAbout || editMemory || modelDirty) && name !== tab) {
       warn('请先保存或取消当前修改。');
       return;
     }
@@ -259,9 +278,6 @@ export function Settings({ initial, close, dark, toggleTheme }: {
     setConflict(false);
     remove('');
   }
-
-  const aboutCategoryOptions = (current?: Category): Category[] =>
-    current && !aboutCategories.includes(current) ? [...aboutCategories, current] : [...aboutCategories];
 
   const memoryCategoryOptions = (current?: Category): Category[] =>
     current && !memoryCategories.includes(current) ? [...memoryCategories, current] : [...memoryCategories];
@@ -286,73 +302,54 @@ export function Settings({ initial, close, dark, toggleTheme }: {
         <div className="settings-section">
           <div className="section-head">
             <div>
-              <h3>关于你 · {aboutList.length}</h3>
-              <small>助手根据对话中有依据的稳定事实持续更新，你也可以直接修改或移除。每次对话默认提供精简背景。</small>
+              <h3>关于你</h3>
+              <small>助手会通过对话逐渐了解你，你也可以随时修改。</small>
             </div>
-            {!editAbout && <button className="accent-action" disabled={saving} onClick={() => {
-              setEditAbout({ text: '', category: 'identity' });
-              remove('');
-              warn('');
-              setConflict(false);
-            }}><Plus/>添加背景</button>}
+            {!editingAbout && hasAbout && <button className="accent-action" disabled={saving} onClick={startEditAbout}>
+              <Pencil/>编辑
+            </button>}
           </div>
           {!state.enabled && <div className="settings-banner" role="status">
             <span>个人记忆当前已关闭，不会在对话中提供或更新「关于你」。</span>
             <button type="button" onClick={() => switchTab('记忆')}>前往开启</button>
           </div>}
-          {editAbout && <div className="note-edit" ref={aboutEditRef}>
-            <div className="edit-kind">
-              <strong>{editAbout.id ? '编辑关于你' : '添加关于你'}</strong>
-              <select aria-label="关于你类型" value={editAbout.category}
-                onChange={(e) => setEditAbout({ ...editAbout, category: e.target.value as Category })}>
-                {aboutCategoryOptions(editAbout.category).map((k) => <option key={k} value={k}>{categories[k]}</option>)}
-              </select>
-            </div>
-            <textarea autoFocus aria-label="关于你内容" placeholder="例如：首选称呼小竹、负责星舟项目的产品设计、偏好简洁中文…"
-              rows={3} maxLength={2000} value={editAbout.text}
-              onChange={(e) => setEditAbout({ ...editAbout, text: e.target.value })}/>
-            <small>{editAbout.id
-              ? '修改正文后将转为手动维护，自动了解不会覆盖；仅调整类型会保留原对话来源。'
-              : '手动添加的条目由你维护，自动了解不会覆盖。'}
-              {!state.enabled ? '（个人记忆已关闭，开启后才会随对话提供。）' : ''}</small>
-            <div className="dialog-actions">
-              <button className="cancel" onClick={() => { setEditAbout(undefined); warn(''); setConflict(false); }}>取消</button>
-              <button className="save" disabled={!editAbout.text.trim() || saving}
-                onClick={() => void apply({ type: 'save', section: 'about', ...editAbout })}>保存</button>
-            </div>
-          </div>}
-          {!aboutList.length && !editAbout && <p className="empty-hint">暂无「关于你」背景。聊天中介绍自己时助手会按需整理，你也可以手动添加。</p>}
-          {aboutList.map((n) => <div className="note" key={n.id}>
-            <div className="note-body">
-              {renderNoteText(n)}
-              <div className="note-meta">
-                <span className="tag" data-category={n.category}>{categories[n.category]}</span>
-                <small>{originLabel[n.origin]}{n.origin === 'manual' ? ' · 不被自动覆盖' : ''}</small>
-                {state.enabled && omittedAboutIds.has(n.id) && <span className="tag tag-warn" title="按默认容量估算可能暂未带入，实际随当轮预算与模型校准动态决定，优先保留称呼与核心背景，对话中仍可按需查阅">超出默认估算容量</span>}
+          {editingAbout ? <div className="about-editor" ref={aboutEditRef}>
+            <textarea autoFocus aria-label="关于你" placeholder="写下希望助手了解的背景、工作方向或稳定偏好…"
+              rows={6} maxLength={Math.max(12000, state.about.length + 2000)} value={aboutDraft}
+              onChange={(e) => { setAboutDraft(e.target.value); if (removing === 'clear-about') remove(''); }}/>
+            {removing === 'clear-about' && confirmClear('about')}
+            <div className="about-editor-footer">
+              <small>{!state.enabled ? '个人记忆已关闭，开启后才会随对话提供。' : '修改后会尊重你的内容，后续对话中助手仍可继续补充新信息。'}</small>
+              <div className="instruction-actions">
+                <button className="cancel" disabled={saving} onClick={cancelEditAbout}>取消</button>
+                <button className="save" disabled={saving || (!hasAbout && !normalizedAboutDraft) || (!dirtyAbout && hasAbout)}
+                  onClick={submitAbout}>保存</button>
               </div>
-              {n.evidence && n.evidence !== n.text && <div className="note-evidence">依据：“{n.evidence}”</div>}
-              {n.source && <Source source={n.source}/>}
-              {removing === n.id && confirmDelete(n.id, 'about')}
             </div>
-            <button className="icon" title="编辑关于你" disabled={saving} onClick={() => {
-              remove(''); warn(''); setConflict(false);
-              setEditAbout({ id: n.id, text: n.text, category: n.category });
-            }}><Pencil/></button>
-            <button className="icon" title="删除关于你" disabled={saving} onClick={() => remove(n.id)}><Trash2/></button>
-          </div>)}
-          {!!aboutList.length && !editAbout && (removing === 'clear-about' ? confirmClear('about') :
-            <button className="danger clear-memory" disabled={saving} onClick={() => remove('clear-about')}>清空关于你</button>)}
+          </div> : hasAbout ? <>
+            <div className="about-bio" role="region" aria-label="关于你简介">
+              {aboutParagraphs.map((para, i) => <p key={i}>{para}</p>)}
+            </div>
+            {removing === 'clear-about' ? confirmClear('about') : <div className="about-footer">
+              <button className="danger clear-memory" disabled={saving} onClick={() => remove('clear-about')}>清空简介</button>
+            </div>}
+          </> : <div className="about-empty">
+            <p>还没有关于你的简介。聊天时助手会逐渐了解你，也可以主动填写。</p>
+            <button className="accent-action" disabled={saving} onClick={startEditAbout}>
+              <Pencil/>填写简介
+            </button>
+          </div>}
         </div>
 
         <div className="settings-section">
           <div className="section-head">
             <div>
               <h3>自定义指令</h3>
-              <small>仅由你维护，助手没有修改权限。每次对话都会使用，独立于记忆开关；当前明确要求优先，不能改变工具权限。</small>
+              <small>仅由你维护，助手不会修改。每次对话均生效，本轮要求优先。</small>
             </div>
             <span className="tag">仅用户维护</span>
           </div>
-          <textarea value={instructions} maxLength={1200} rows={3} aria-label="自定义指令"
+          <textarea value={instructions} maxLength={1200} rows={4} aria-label="自定义指令"
             placeholder="你希望 Haharness 怎样回应？例如：默认先给结论、使用简洁中文"
             onChange={(e) => setInstructions(e.target.value)}/>
           <div className="instruction-footer">
@@ -365,38 +362,6 @@ export function Settings({ initial, close, dark, toggleTheme }: {
             </div>
           </div>
         </div>
-
-        <details className="instruction-preview" onToggle={(e) => {
-          if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' });
-        }}>
-          <summary><SlidersHorizontal/>查看指令与背景如何生效<ChevronRight/></summary>
-          <small>以下按默认背景预算（6,800 估算单位、初始校准 1.0）估算当前生效范围；实际对话会随所选模型与当轮上下文校准动态调整。当次明确要求优先于长期偏好，背景资料仅供参考，不能改变工具权限。</small>
-          <div className="preview-block">
-            <strong>自定义指令</strong>
-            <div className="instruction-text">{customInstruction(instructions) || '未设置自定义指令'}</div>
-            {dirtyInstructions && <small>当前指令尚未保存，以上为预览。</small>}
-          </div>
-          <div className="preview-block">
-            <strong>默认提供的「关于你」背景（按默认容量估算）</strong>
-            {!state.enabled ? <small>个人记忆已关闭，每次对话不会发送「关于你」，自定义指令仍生效。</small> :
-              !aboutSelection.included.length ? <small>暂无默认背景。</small> : <>
-                <ul className="preview-list">
-                  {aboutSelection.included.map((n) => <li key={n.id}>
-                    <span>{categories[n.category]}</span>
-                    <em>{n.text.length > 140 ? `${n.text.slice(0, 140)}…（共 ${n.text.length} 字）` : n.text}</em>
-                  </li>)}
-                </ul>
-                {!!aboutSelection.omitted.length && <small>按默认估算另有 {aboutSelection.omitted.length} 条超出背景容量（实际以当轮预算与校准为准，优先保留称呼与核心背景，对话中仍可按需查阅）。</small>}
-              </>}
-          </div>
-          <small>
-            {state.enabled
-              ? `按需记忆库共有 ${memoryList.length} 条记录，不默认随无关对话发送，仅由助手按需查阅。`
-              : '个人记忆已关闭，停止提供与读写「关于你」和「记忆」。'}
-            {state.enabled && (state.learn ? '自动了解已开启。' : '自动了解已关闭，仅明确要求时保存。')}
-            {state.history ? '已允许按需检索其他会话原文。' : '未授权查询其他会话原文。'}
-          </small>
-        </details>
       </>}
       {tab === '通用' && <>
         <div className="preference">
@@ -409,13 +374,13 @@ export function Settings({ initial, close, dark, toggleTheme }: {
         )}</dl>
       </>}
       {tab === '记忆' && <>
-        {option('enabled', '使用个人记忆', '开启后，「关于你」随对话默认提供，「记忆」由助手按需查阅。关闭后停止提供与读写，不影响自定义指令。相关内容将发送给 DeepSeek。')}
-        {option('learn', '自动了解你', '助手可从对话中有依据的事实持续更新「关于你」与「记忆」，不覆盖你手动维护的内容。关闭后仅在你明确要求时保存或更新。')}
+        {option('enabled', '使用个人记忆', '开启后，「关于你」简介随对话默认提供，「记忆」由助手按需查阅。关闭后停止提供与读写，不影响自定义指令。相关内容将发送给 DeepSeek。')}
+        {option('learn', '自动了解你', '助手会在对话中持续维护「关于你」简介并按需记录具体信息，尊重你手动修改的内容。关闭后仅在你明确要求时保存或更新。')}
         {option('history', '参考历史对话', '允许助手按需检索其他会话，将选中片段发送给 DeepSeek。')}
         <div className="memory-title">
           <div>
             <strong>按需记忆 · {memoryList.length}</strong>
-            <small>全部按需查阅，不默认带入无关对话。默认背景请在「个性化 → 关于你」管理。</small>
+            <small>保存的具体信息全部按需查阅，不默认带入无关对话。整体个人简介请在「个性化 → 关于你」查看或修改。</small>
           </div>
           {!editMemory && <button className="accent-action" disabled={saving} onClick={() => {
             setEditMemory({ text: '', category: 'project' });
@@ -458,7 +423,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
               </div>
               {n.evidence && n.evidence !== n.text && <div className="note-evidence">依据：“{n.evidence}”</div>}
               {n.source && <Source source={n.source}/>}
-              {removing === n.id && confirmDelete(n.id, 'memory')}
+              {removing === n.id && confirmDelete(n.id)}
             </div>
             <button className="icon" title="编辑记忆" disabled={saving} onClick={() => {
               remove(''); warn(''); setConflict(false);

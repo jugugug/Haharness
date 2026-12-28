@@ -1,6 +1,6 @@
 import type { Reference, NotebookState, Mutation, Section } from '@haharness/memory/profile';
 import type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort, TtsAudioFormat, TtsVoiceId } from '@haharness/model';
-export { categories, aboutCategories, memoryCategories, suggestedSection, selectAboutMemories, DEFAULT_ABOUT_BUDGET,
+export { ABOUT_PROFILE_ID, categories, memoryCategories, suggestedSection, selectAboutMemories, DEFAULT_ABOUT_BUDGET,
   type Category, type Section, type ClearScope, type Reference, type Note,
   type Preferences, type NotebookState, type Mutation, type AboutSelection } from '@haharness/memory/profile';
 export type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort, TtsAudioFormat, TtsVoiceId };

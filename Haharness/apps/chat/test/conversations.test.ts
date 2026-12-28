@@ -214,7 +214,7 @@ test('裁剪按整轮，原文仍保留，超预算的必要内容不发送', as
   assert.deepEqual(sizes, [2, 2]);
 });
 
-test('兼容旧笔记，读取不扩大外发范围，移入关于你后跨重启保留', async (t) => {
+test('兼容旧笔记，读取不扩大外发范围，编辑简介后跨重启保留', async (t) => {
   const { core, path, open } = fixture(t);
   const old = new DatabaseSync(path);
   const store = sqliteMemory(old, 'personal');
@@ -232,19 +232,21 @@ test('兼容旧笔记，读取不扩大外发范围，移入关于你后跨重�
     return { text: '收到', model: 'fixture' };
   });
   const db = open();
-  assert.equal(db.notebook().notes.find((n) => n.id === 'a')?.section, 'about');
+  assert.equal(db.notebook().about, '旧基础资料');
   assert.equal(db.notebook().notes.find((n) => n.id === 'b')?.section, 'memory');
   await send(db, '你好');
-  assert.match(prompt, /旧基础资料/);
+  assert.match(prompt, /关于用户\\n\\n旧基础资料/);
   assert.doesNotMatch(prompt, /旧私有内容/);
-  db.change(db.notebook().revision, { type: 'save', id: 'b', text: '旧私有内容', section: 'about' });
+  db.change(db.notebook().revision, { type: 'about', about: '旧基础资料\n\n补充新的个人背景' });
   const again = open();
+  assert.equal(again.notebook().about, '旧基础资料\n\n补充新的个人背景');
   assert.equal(again.notebook().notes.find((n) => n.id === 'b')?.source?.message, 'foo');
   await send(again, '你好', 'B');
-  assert.match(prompt, /旧私有内容/);
+  assert.match(prompt, /补充新的个人背景/);
+  assert.doesNotMatch(prompt, /旧私有内容/);
 });
 
-test('v0.0.8 真实 SQLite 升级到 Memory 3.0：旧基础统一纳入关于你、超长不截断、容量不足优先保留称呼、重启一致', async (t) => {
+test('v0.0.8 真实 SQLite 升级到简介模式（v4）：旧基础合并为单一简介、超长不截断、单份背景优先保留称呼、重启一致', async (t) => {
   const { core, path, open } = fixture(t);
   const old = new DatabaseSync(path);
   const store = sqliteMemory(old, 'personal');
@@ -280,23 +282,25 @@ test('v0.0.8 真实 SQLite 升级到 Memory 3.0：旧基础统一纳入关于你
 
   const db1 = open();
   const state1 = db1.notebook();
-  assert.equal(state1.schemaVersion, 3);
+  assert.equal(state1.schemaVersion, 4);
   assert.equal(state1.instructions, '优先给要点');
-  assert.equal(state1.notes.filter((n) => n.section === 'about').length, 4);
+  assert.equal(state1.notes.filter((n) => n.section === 'about').length, 0);
   assert.equal(state1.notes.filter((n) => n.section === 'memory').length, 2);
-  // 总字数远超原 2000 字输入框上限，完整保留不截断
-  assert.equal(state1.notes.find((n) => n.id === 'about-1')?.text.length, longA.length);
-  assert.equal(state1.notes.find((n) => n.id === 'about-2')?.text.length, longB.length);
-  assert.equal(state1.notes.find((n) => n.id === 'about-3')?.text.length, longC.length);
+  // 总字数远超原 2000 字上限，完整保留不截断
+  assert.ok(state1.about.includes('叫我小竹'));
+  assert.ok(state1.about.includes(longA));
+  assert.ok(state1.about.includes(longB));
+  assert.ok(state1.about.includes(longC));
 
-  // 实际请求在 about 组 6800 容量压力下优先保留首选称呼、绝不包含原按需称呼和项目代号
+  // 实际请求仅发单份「关于用户」简介，在 6800 容量压力下优先保留称呼，绝不发旧版 JSON 元数据或按需记录
   const reply = await send(db1, '我是谁？');
   assert.equal(reply.thread.messages.at(-1)?.status, 'complete');
-  assert.match(sentPrompt, /叫我小竹/);
+  assert.match(sentPrompt, /关于用户\\n\\n叫我小竹/);
   assert.match(sentPrompt, /优先给要点/);
+  assert.doesNotMatch(sentPrompt, /"来源"|"维护方式"/);
   assert.doesNotMatch(sentPrompt, /按需旧称呼小雨/);
   assert.doesNotMatch(sentPrompt, /项目代号云帆/);
-  assert.ok(reply.thread.messages.at(-1)?.usedNotes?.includes('nick-base'));
+  assert.ok(reply.thread.messages.at(-1)?.usedNotes?.includes('about:profile'));
 
   // 重启多次保持完全一致
   const db2 = open();
