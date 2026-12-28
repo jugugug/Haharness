@@ -894,3 +894,106 @@ test('复审二轮2：翻译与台词跨句引文中的保存指令不得授权�
     assert.match((await ask('quoted-nick-next', '你好')).prompt(0), /小竹/);
   }
 });
+
+test('复审三轮：同一项目下不同事实（负责人 vs 代号）分离校验，禁止误覆盖且不误拒正确目标', async (t) => {
+  interface CaseSpec {
+    seeds: string[];
+    pick: '小王' | '飞鸟';
+    expectSuccess: boolean;
+  }
+
+  async function runRow(learn: boolean, spec: CaseSpec) {
+    const core = createHacore();
+    const db = new Conversations(':memory:', () => core);
+    t.after(() => db.close());
+    core.register(buildContext, createBuilder());
+    core.register(runLoop, boundedLoop);
+
+    db.change(db.notebook().revision, { type: 'options', key: 'learn', value: learn });
+    for (const text of spec.seeds) {
+      db.change(db.notebook().revision, { type: 'save', section: 'memory', category: 'project', text });
+    }
+
+    const reqs: MessageInput[] = [];
+    let step = 0;
+    let phase: 'update' | 'verify' = 'update';
+    core.register(generateMessage, (input) => {
+      reqs.push(input);
+      if (phase === 'verify') {
+        if (step++ === 0) {
+          return { model: 'offline', text: '', toolCalls: [{ id: 'v1', name: 'memory.search', arguments: JSON.stringify({ query: '小王' }) }] };
+        }
+        return { model: 'offline', text: '已核对' };
+      }
+      if (step === 0) {
+        step++;
+        return { model: 'offline', text: '', toolCalls: [{ id: 's1', name: 'memory.search', arguments: JSON.stringify({ query: '星舟' }) }] };
+      }
+      if (step === 1) {
+        step++;
+        const toolMsg = input.messages.findLast((m) => m.role === 'tool')?.content ?? '';
+        const parsed = JSON.parse(toolMsg) as { data: { items: { ref: string; excerpt: string }[] } };
+        const chosen = parsed.data.items.find((i) => i.excerpt.includes(spec.pick))?.ref;
+        assert.ok(chosen, `搜索“星舟”应命中包含“${spec.pick}”的记录`);
+        return {
+          model: 'offline',
+          text: '',
+          toolCalls: [{
+            id: 'u1',
+            name: 'memory.update',
+            arguments: JSON.stringify({
+              ref: chosen,
+              text: '星舟项目代号：云帆',
+              quote: '星舟项目的代号改成云帆',
+              category: 'project',
+            }),
+          }],
+        };
+      }
+      return { model: 'offline', text: '已处理' };
+    });
+
+    const res = await db.ask('u', { type: 'send', question: '请把星舟项目的代号改成云帆' }, () => {}, () => {});
+    const ans = res.thread.messages.at(-1)!;
+    assert.equal(ans.status, 'complete', ans.error);
+
+    const notes = db.notebook().notes;
+    assert.equal(notes.length, spec.seeds.length);
+    if (spec.expectSuccess) {
+      assert.equal(ans.actions?.[1]?.status, 'success');
+      assert.ok(notes.some((n) => n.text === '星舟项目代号：云帆'));
+      assert.ok(notes.some((n) => n.text === '星舟项目负责人是小王'));
+      assert.ok(!notes.some((n) => n.text.includes('飞鸟')));
+    } else {
+      assert.equal(ans.actions?.[1]?.status, 'failed');
+      for (const orig of spec.seeds) {
+        assert.ok(notes.some((n) => n.text === orig), `失败时应完整保留原记录：${orig}`);
+      }
+      assert.ok(!notes.some((n) => n.text.includes('云帆')));
+    }
+
+    // 新会话查询“小王”始终可查到负责人记录
+    phase = 'verify';
+    step = 0;
+    reqs.length = 0;
+    await db.ask('v', { type: 'send', question: '星舟项目的负责人是谁？' }, () => {}, () => {});
+    const verifyReceipt = reqs.at(-1)!.messages.findLast((m) => m.role === 'tool')?.content ?? '';
+    assert.match(verifyReceipt, /星舟项目负责人是小王/);
+  }
+
+  for (const learn of [false, true]) {
+    // 第 1 行与第 2 行（含两种保存顺序）：两条记录“星舟项目负责人是小王”与“星舟代号是飞鸟”
+    for (const seeds of [
+      ['星舟项目负责人是小王', '星舟代号是飞鸟'],
+      ['星舟代号是飞鸟', '星舟项目负责人是小王'],
+    ]) {
+      await runRow(learn, { seeds, pick: '小王', expectSuccess: false });
+      await runRow(learn, { seeds, pick: '飞鸟', expectSuccess: true });
+    }
+    // 第 3 行：仅存负责人记录，不得被当成旧代号覆盖
+    await runRow(learn, { seeds: ['星舟项目负责人是小王'], pick: '小王', expectSuccess: false });
+    // 第 4 行：第二条写为“星舟项目代号是飞鸟”，选负责人失败、选代号成功
+    await runRow(learn, { seeds: ['星舟项目负责人是小王', '星舟项目代号是飞鸟'], pick: '小王', expectSuccess: false });
+    await runRow(learn, { seeds: ['星舟项目负责人是小王', '星舟项目代号是飞鸟'], pick: '飞鸟', expectSuccess: true });
+  }
+});

@@ -610,3 +610,77 @@ test('复审二轮机制单测：同类目标对象匹配与平局拒绝、跨�
   assert.equal(inch.kit.available('memory.save', true), true);
   assert.equal((await inch.exec('save', { text: '设备：15" 笔记本', quote: '我的设备是 15" 笔记本', category: 'other', section: 'memory' })).status, 'success');
 });
+
+test('复审三轮机制单测：对象与事实项分离（任意属性槽位、省略容器名、从旧值更正与英文所有格均不依赖特判）', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const book = new Notebook(sqliteMemory(db, 'user'));
+  const context = { core: createHacore(), signal: new AbortController().signal };
+
+  function runTurn(question: string) {
+    const refs = new Map<string, string>();
+    let seq = 0;
+    const kit = memoryTools(book, {
+      question,
+      source: { thread: 't', message: 'm-' + Math.random() },
+      refs,
+      issue(key) {
+        if (!refs.has(key)) refs.set(key, 'r' + (++seq));
+        return refs.get(key)!;
+      },
+    });
+    const catalog = createCatalog(kit.tools, () => true);
+    return {
+      kit,
+      exec: (op: string, args: Record<string, unknown> = {}) => catalog.execute('memory.' + op, args, context),
+    };
+  }
+
+  // 1. 通用任意属性（预算 vs 截止日期，不含“代号/负责人”字样）：单条与多条均严格分离事实项
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: '青松项目的预算是十万' });
+  const onlyBudget = runTurn('请把青松项目的截止日期改成下周五');
+  await onlyBudget.exec('search', { query: '青松' });
+  assert.equal((await onlyBudget.exec('update', { ref: 'r1', text: '青松项目截止日期：下周五', quote: '青松项目的截止日期改成下周五', category: 'project' })).status, 'failed');
+
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: '青松截止日期：本周三' });
+  const twoFacts = runTurn('请把青松项目的截止日期改成下周五');
+  const sr1 = await twoFacts.exec('search', { query: '青松' });
+  assert.equal(sr1.status, 'success');
+  const items1 = (sr1.data as { items: { ref: string; excerpt: string }[] }).items;
+  const budgetRef = items1.find(i => i.excerpt.includes('预算'))!.ref;
+  const ddlRef = items1.find(i => i.excerpt.includes('截止日期'))!.ref;
+  assert.equal((await twoFacts.exec('update', { ref: budgetRef, text: '青松项目截止日期：下周五', quote: '青松项目的截止日期改成下周五', category: 'project' })).status, 'failed');
+  assert.equal((await twoFacts.exec('update', { ref: ddlRef, text: '青松项目截止日期：下周五', quote: '青松项目的截止日期改成下周五', category: 'project' })).status, 'success');
+  assert.ok(book.read().notes.some(n => n.text === '青松项目的预算是十万'));
+
+  // 2. 省略“项目”和“的”的直接短语更新（“请把青松预算改成二十万”），同样只命中预算而不误伤截止日期
+  const compactPhrase = runTurn('请把青松预算改成二十万');
+  const sr2 = await compactPhrase.exec('search', { query: '青松' });
+  assert.equal(sr2.status, 'success');
+  const items2 = (sr2.data as { items: { ref: string; excerpt: string }[] }).items;
+  const budgetRef2 = items2.find(i => i.excerpt.includes('预算'))!.ref;
+  const ddlRef2 = items2.find(i => i.excerpt.includes('截止日期'))!.ref;
+  assert.equal((await compactPhrase.exec('update', { ref: ddlRef2, text: '青松预算：二十万', quote: '青松预算改成二十万', category: 'project' })).status, 'failed');
+  assert.equal((await compactPhrase.exec('update', { ref: budgetRef2, text: '青松预算：二十万', quote: '青松预算改成二十万', category: 'project' })).status, 'success');
+
+  // 3. 带“从旧值”与“不是…是…”的事实项更正
+  const wrongOldVal = runTurn('请把青松项目的预算从三十万改成五十万');
+  await wrongOldVal.exec('search', { query: '预算' });
+  assert.equal((await wrongOldVal.exec('update', { ref: 'r1', text: '青松预算：五十万', quote: '青松项目的预算从三十万改成五十万', category: 'project' })).status, 'failed');
+  const rightOldVal = runTurn('请把青松项目的预算从二十万改成五十万');
+  await rightOldVal.exec('search', { query: '预算' });
+  assert.equal((await rightOldVal.exec('update', { ref: 'r1', text: '青松预算：五十万', quote: '青松项目的预算从二十万改成五十万', category: 'project' })).status, 'success');
+
+  // 4. 英文所有格对象与属性分离（Alpha's owner vs Alpha's codename）
+  book.change(book.read().revision, { type: 'clear', scope: 'all' });
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: 'Project Alpha owner is Lin' });
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: 'Alpha codename is Orion' });
+  const enUpdate = runTurn("Please update Project Alpha's codename to Nova");
+  const sr3 = await enUpdate.exec('search', { query: 'Alpha' });
+  assert.equal(sr3.status, 'success');
+  const items3 = (sr3.data as { items: { ref: string; excerpt: string }[] }).items;
+  const ownerRef = items3.find(i => i.excerpt.includes('owner'))!.ref;
+  const codeRef = items3.find(i => i.excerpt.includes('codename'))!.ref;
+  assert.equal((await enUpdate.exec('update', { ref: ownerRef, text: 'Alpha codename: Nova', quote: "Project Alpha's codename to Nova", category: 'project' })).status, 'failed');
+  assert.equal((await enUpdate.exec('update', { ref: codeRef, text: 'Alpha codename: Nova', quote: "Project Alpha's codename to Nova", category: 'project' })).status, 'success');
+});

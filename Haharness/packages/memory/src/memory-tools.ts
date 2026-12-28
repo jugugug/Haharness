@@ -129,8 +129,22 @@ const quotedUtterancePattern = /(?:^|[\s，,。！？；;])(?:我(?:叫|是|负�
 const quotedMaterialFrame = /(?:翻译|译成|译为|润色|改写|重写|校对|纠错|缩写|扩写|总结|概括|分析|点评|评价|朗读|有几个字|几个字|台词|引文|原文|例句|示例|样句|文案|剧本|小说|段落|他说|她说|有人说|别人说|主角说|角色说|写道|写着|translate\b|translation\b|proofread\b|rewrite\b|paraphrase\b|summarize\b|dialogue\b|script\b|quote\b|he\s+said\b|she\s+said\b)/i;
 
 const genericTermsForTokens = /(?:关于你|关于我|个人资料|个人背景|长期偏好|项目资料|首选称呼|手改身份|用户最新手改|旧手填背景|项目|代号|工程|课题|仓库|称呼|昵称|名字|姓名|身份|职业|角色|岗位|工作|背景|简介|偏好|喜好|爱好|习惯|口味|风格|记忆|记录|资料|关于|手改|首选|用户|最新|原来|原本|原先|以前|之前|当前|现有|目前|现在|以后|今后|平时|经常|一直|我是|我的|负责|喜欢|讨厌|叫我|喊我|改叫我|改喊我|改称呼我|改为|改成|换成|换为|替换成|替换为|更新为|更新成|修改为|修改成|更正为|更正成|变为|成为|更新|修改|更正|纠正|记住|记下|保存|存入|请帮我|麻烦|帮我|请你|请把|请将|以及|并且|或者|还有|另外|顺便|一下|这条|那条|这个|那个|\b(?:project|codename|nickname|identity|profile|role|preference|memory|record|update|change|correct|replace|instead|please|remember|save|my|the|to|into|as|is|are|for|of)\b)/gi;
-const commandNoiseForSecondary = /(?:请帮我|麻烦|帮我|请你|请把|请将|更新|修改|更正|纠正|改为|改成|换成|换为|替换成|替换为|更新为|更新成|修改为|修改成|更正为|更正成|记忆|记录|资料|关于|我的|我是|这条|那条|这个|那个)/g;
 const replaceConnector = /(?:改成|改为|换成|换为|替换成|替换为|更新成|更新为|修改成|修改为|更正成|更正为|变成|变为|\bto\b|\binto\b)/i;
+const negationCorrectionConnector = /(?:不是|并非|不再是)/;
+const leadingTargetWrapper = /^(?:(?:请帮我|麻烦|帮我|请你|请把|请将|请|你|现在|顺便|把|将|更新|修改|更正|纠正|一下|记忆|记录|关于|我那条|我的|那条|这条|这个|那个|原来的|原本的|原先的|以前的|之前的|当前的|现有的|旧的|原|\b(?:please|update|change|correct|replace|my|the)\b)\s*[，,：:\s]*)+/i;
+const containerNounGlobal = /(?:项目|工程|课题|系统|产品|应用|仓库|团队|公司|\bproject\b|\brepo\b|\bteam\b|\bsystem\b)/gi;
+const containerSplitZh = /^(.*?)(?:项目|工程|课题|系统|产品|应用|仓库|团队|公司)(.*)$/;
+const containerSplitEn = /^(.*?)\b(?:project|repo|team|system)\b(.*)$/i;
+const kvFactPattern = /^([^：:=是]+?)(?:[：:=]|\s*(?:是|改为|改成|\bis\b|\bare\b)\s*)(.+)$/i;
+const categorySelfSlots: Record<Exclude<Category, 'other'>, RegExp> = {
+  nickname: /^(?:首选)?(?:称呼|昵称|名字|姓名|nickname|name)$/i,
+  identity: /^(?:手改|个人|用户最新|工作)?(?:身份|职业|角色|岗位|工作|背景|简介|identity|profile|role)$/i,
+  preference: /^(?:长期)?(?:偏好|喜好|爱好|习惯|口味|风格|preference)$/i,
+  project: /^(?:项目|工程|课题|project)$/i,
+};
+const categorySelfSlotSuffix = /^(.+?)(偏好|喜好|爱好|习惯|口味|风格|身份|职业|角色|称呼|昵称)$/;
+const categorySelfSlotPrefix = /^(称呼|昵称|名字|姓名|身份|职业|偏好)(.+)$/;
+const imperativeUpdateStart = /^(?:(?:请帮我|麻烦|帮我|请你|请|please)\s*)*(?:把|将|更新|修改|更正|纠正|update\b|change\b)/i;
 
 interface ParsedSentence {
   text: string;
@@ -357,16 +371,6 @@ function extractDistinctiveTokens(text: string): Set<string> {
   return extractTokens(text, genericTermsForTokens);
 }
 
-function extractSecondaryTokens(text: string): Set<string> {
-  return extractTokens(text, commandNoiseForSecondary);
-}
-
-function extractUpdateTargetSubject(spanText: string): string | null {
-  const m = replaceConnector.exec(spanText);
-  if (!m || m.index === undefined) return null;
-  return spanText.slice(0, m.index).trim() || null;
-}
-
 function tokenOverlapCount(noteText: string, tokens: ReadonlySet<string>): number {
   if (!tokens.size) return 0;
   const hay = noteText.toLowerCase();
@@ -380,34 +384,276 @@ function sharesContentAnchor(spanText: string, oldText: string): boolean {
   return tokenOverlapCount(spanText, oldTokens) > 0;
 }
 
+function cleanSlotPhrase(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/["“”「」『』]/g, '')
+    .replace(/(?:^|(?<=\s))['‘’]|['‘’](?=$|\s)/g, '')
+    .replace(/^[\s，,。！？；;:：]+|[\s，,。！？；;:：]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
- * 核验待更新记录 old 是否为用户本次更正语句唯一且明确指向的对象：
- * 1. 若用户更新语句在“改成/改为/更新为…”左侧给出了具体对象词（如“星舟”），old 必须命中该对象词，否则直接拒绝；
- * 2. 若同类别存在多条记录，仅凭类别相同、泛用词重合或模型传入的 ref 不能授权覆盖，old 必须具有非零且严格高于其他同类记录的特征词命中，无法唯一确认时保守拒绝让模型澄清。
+ * 归一化实体名或事实键：去掉引号、所有格与可选容器名词（如“项目”“系统”），保留英文词间单空格与中文紧凑串。
+ */
+function normalizeCompactKey(text: string): string {
+  let s = cleanSlotPhrase(text);
+  const ofMatch = /^(.+?)\s+of\s+(.+)$/i.exec(s);
+  if (ofMatch) s = `${ofMatch[2]} ${ofMatch[1]}`;
+  s = s.replace(/(?:'s|’s)\b/g, ' ').replace(/的/g, ' ').replace(containerNounGlobal, ' ');
+  return s
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/([\p{Script=Han}])\s+/gu, '$1')
+    .replace(/\s+([\p{Script=Han}])/gu, '$1');
+}
+
+function combineCompactParts(object: string, attribute: string): string {
+  if (!object) return attribute;
+  if (!attribute) return object;
+  return /[a-z0-9]$/.test(object) && /^[a-z0-9]/.test(attribute)
+    ? `${object} ${attribute}`
+    : `${object}${attribute}`;
+}
+
+function isCategorySelfSlot(attr: string, category: Category): boolean {
+  if (category === 'other') return false;
+  return categorySelfSlots[category].test(attr);
+}
+
+function isAnyCategorySelfSlot(attr: string): boolean {
+  return Object.values(categorySelfSlots).some((re) => re.test(attr));
+}
+
+function splitObjectAndAttribute(phrase: string): { object: string; attribute: string; inlineOldHint: string } {
+  const clean = cleanSlotPhrase(phrase);
+  if (!clean) return { object: '', attribute: '', inlineOldHint: '' };
+  // 1. 英文所有格 / of 结构（Y of X / X's Y）
+  const ofMatch = /^(.+?)\s+of\s+(.+)$/i.exec(clean);
+  if (ofMatch) {
+    return { object: normalizeCompactKey(ofMatch[2]!), attribute: cleanSlotPhrase(ofMatch[1]!), inlineOldHint: '' };
+  }
+  const possMatch = /^(.+?)(?:'s|’s)\s+(.+)$/i.exec(clean);
+  if (possMatch) {
+    return { object: normalizeCompactKey(possMatch[1]!), attribute: cleanSlotPhrase(possMatch[2]!), inlineOldHint: '' };
+  }
+  // 2. 中文所有格结构（X 的 Y）：按最后一个“的”切分“哪个对象”和“哪项事实”
+  const lastDe = clean.lastIndexOf('的');
+  if (lastDe > 0 && lastDe < clean.length - 1) {
+    return {
+      object: normalizeCompactKey(clean.slice(0, lastDe)),
+      attribute: cleanSlotPhrase(clean.slice(lastDe + 1)),
+      inlineOldHint: '',
+    };
+  }
+  // 3. 容器名词边界（如“星舟项目代号”→ object=星舟, attribute=代号；“项目代号”→ object='', attribute=代号）
+  const zhCont = containerSplitZh.exec(clean);
+  if (zhCont) {
+    return {
+      object: normalizeCompactKey(zhCont[1]!),
+      attribute: cleanSlotPhrase(zhCont[2]!),
+      inlineOldHint: '',
+    };
+  }
+  const enCont = containerSplitEn.exec(clean);
+  if (enCont) {
+    const left = normalizeCompactKey(enCont[1]!);
+    const right = cleanSlotPhrase(enCont[2]!);
+    if (left || (right && !right.includes(' '))) {
+      return { object: left, attribute: right, inlineOldHint: '' };
+    }
+  }
+  // 4. 类别自身槽位（如“身份”“称呼”“咖啡偏好”“称呼小竹”）
+  if (isAnyCategorySelfSlot(clean)) {
+    return { object: '', attribute: clean, inlineOldHint: '' };
+  }
+  const suf = categorySelfSlotSuffix.exec(clean);
+  if (suf) {
+    return { object: normalizeCompactKey(suf[1]!), attribute: cleanSlotPhrase(suf[2]!), inlineOldHint: '' };
+  }
+  const pre = categorySelfSlotPrefix.exec(clean);
+  if (pre && pre[2]!.trim().length >= 2) {
+    return { object: '', attribute: cleanSlotPhrase(pre[1]!), inlineOldHint: cleanSlotPhrase(pre[2]!) };
+  }
+  return { object: '', attribute: '', inlineOldHint: '' };
+}
+
+interface ParsedUpdateTarget {
+  rawPhrase: string;
+  normPhrase: string;
+  object: string;
+  attribute: string;
+  oldValueHint: string;
+}
+
+/**
+ * 从用户更正语句左侧结构化拆出“哪个对象（object）”与“哪项事实（attribute）”，以及可选“从旧值”提示。
+ */
+function parseUpdateTarget(basisText: string): ParsedUpdateTarget | null {
+  let m = replaceConnector.exec(basisText);
+  let fromReplace = true;
+  if (!m || m.index === undefined) {
+    m = negationCorrectionConnector.exec(basisText);
+    fromReplace = false;
+  }
+  if (!m || m.index === undefined) return null;
+  let left = basisText.slice(0, m.index).trim();
+  let oldValueHint = '';
+  if (fromReplace) {
+    const fromMatch = /(?:从|由)([^，,。！？；;\s]{1,20})$/.exec(left);
+    if (fromMatch && fromMatch.index > 0) {
+      oldValueHint = cleanSlotPhrase(fromMatch[1]!);
+      left = left.slice(0, fromMatch.index).trim();
+    }
+  }
+  const stripped = cleanSlotPhrase(left.replace(leadingTargetWrapper, ''));
+  if (!stripped || stripped === '我') {
+    return { rawPhrase: '', normPhrase: '', object: '', attribute: '', oldValueHint };
+  }
+  const split = splitObjectAndAttribute(stripped);
+  return {
+    rawPhrase: stripped,
+    normPhrase: normalizeCompactKey(stripped),
+    object: split.object,
+    attribute: split.attribute,
+    oldValueHint: oldValueHint || split.inlineOldHint,
+  };
+}
+
+interface ParsedNoteFact {
+  hasKey: boolean;
+  normKey: string;
+  object: string;
+  attribute: string;
+  value: string;
+}
+
+/**
+ * 将已保存记录按键值分隔符（是/：/:/=/is/are）拆为“事实键（对象+事实项）”与“当前值”。
+ */
+function parseNoteFact(note: Note): ParsedNoteFact {
+  const m = kvFactPattern.exec(note.text.trim());
+  if (!m) {
+    return { hasKey: false, normKey: '', object: '', attribute: '', value: cleanSlotPhrase(note.text) };
+  }
+  const rawKey = cleanSlotPhrase(m[1]!.replace(/^(?:我的|关于)\s*/, ''));
+  const value = cleanSlotPhrase(m[2]!);
+  const split = splitObjectAndAttribute(rawKey);
+  return {
+    hasKey: true,
+    normKey: normalizeCompactKey(rawKey),
+    object: split.object,
+    attribute: split.attribute,
+    value,
+  };
+}
+
+/**
+ * 分级核验某条既有记录是否与用户指定的（对象，事实项）一致：
+ * - 0：对象或事实项冲突/不符（禁止覆盖）
+ * - 1：兼容匹配（例如省略对象名或子阶段前缀匹配）
+ * - 2：对象与事实项精确一致（如“星舟代号”或“星舟项目代号”对应 target=(星舟, 代号)）
+ */
+function matchNoteToTarget(note: Note, target: ParsedUpdateTarget): 0 | 1 | 2 {
+  const noteLower = cleanSlotPhrase(note.text);
+  if (target.oldValueHint && !noteLower.includes(target.oldValueHint)) return 0;
+  const fact = parseNoteFact(note);
+
+  // 情形 1：同时指明了对象与事实项（如“星舟项目的代号”→ object=星舟, attribute=代号）
+  if (target.object && target.attribute) {
+    if (isAnyCategorySelfSlot(target.attribute)) {
+      if (!isCategorySelfSlot(target.attribute, note.category)) return 0;
+      return noteLower.includes(target.object) ? 2 : 0;
+    }
+    if (fact.hasKey) {
+      if (!fact.normKey.includes(target.object)) return 0;
+      const expectedKey = combineCompactParts(target.object, target.attribute);
+      if (fact.normKey === expectedKey) return 2;
+      if (fact.attribute) {
+        return fact.attribute === target.attribute ? 1 : 0;
+      }
+      if (fact.normKey.startsWith(target.object) && fact.normKey.endsWith(target.attribute)) return 1;
+      if (fact.normKey === target.object && fact.value.startsWith(target.attribute)) return 1;
+      return 0;
+    }
+    return noteLower.includes(target.object) && noteLower.includes(target.attribute) ? 1 : 0;
+  }
+
+  // 情形 2：仅指明事实项、未指明具体对象（如“请把项目代号改成云帆”“请把我的身份改成设计师”）
+  if (!target.object && target.attribute) {
+    if (isAnyCategorySelfSlot(target.attribute)) {
+      return isCategorySelfSlot(target.attribute, note.category) ? 1 : 0;
+    }
+    if (fact.hasKey) {
+      if (fact.normKey === target.attribute) return 2;
+      if (fact.attribute) return fact.attribute === target.attribute ? 1 : 0;
+      if (fact.normKey.endsWith(target.attribute)) return 1;
+      if (fact.value.startsWith(target.attribute)) return 1;
+      return 0;
+    }
+    return noteLower.includes(target.attribute) ? 1 : 0;
+  }
+
+  // 情形 3：仅指明对象、未指明哪项事实（如“请把星舟项目改成云帆”）
+  if (target.object && !target.attribute) {
+    if (fact.hasKey) {
+      if (fact.normKey === target.object) return 2;
+      if (fact.attribute) return 0;
+      return fact.normKey.includes(target.object) ? 1 : 0;
+    }
+    return noteLower.includes(target.object) ? 1 : 0;
+  }
+
+  // 情形 4：未含“的”或容器边界的完整短语（如“请把星舟代号改成云帆”“请把设备改成 MacBook”）
+  if (target.normPhrase) {
+    if (fact.hasKey) {
+      if (fact.normKey === target.normPhrase) return 2;
+      if (fact.attribute && fact.attribute === target.normPhrase) return 1;
+      return 0;
+    }
+    return noteLower.includes(target.normPhrase) ? 1 : 0;
+  }
+  return 1;
+}
+
+/**
+ * 核验待更新记录 old 是否为用户本次更正语句唯一且可靠指向的既有事实：
+ * 1. 当语句具备“把 X 改成/改为/不是 Y”结构时，分离对象与事实项核对 old，任一不符（即使同类别仅 1 条）均拒绝覆盖；
+ * 2. 同类别存在多条记录时，old 必须严格优于同类其他记录，无法唯一确认时保守拒绝让模型澄清；
+ * 3. 无显式槽位结构且同类多条时，要求 old 在特征词上有非零且严格唯一的命中。
  */
 function verifyUpdateTarget(basisText: string, old: Note, allNotes: readonly Note[]): string | null {
-  const targetSubject = extractUpdateTargetSubject(basisText);
-  const targetTokens = targetSubject ? extractDistinctiveTokens(targetSubject) : new Set<string>();
-  if (targetTokens.size > 0 && tokenOverlapCount(old.text, targetTokens) === 0) {
-    return '未更新，目标记忆与用户指明的对象不符，请核对目标记录或向用户确认';
-  }
   const peers = old.category === 'nickname' && old.section === 'about'
     ? allNotes.filter((n) => n.section === 'about' && n.category === 'nickname')
     : allNotes.filter((n) => n.category === old.category);
+
+  const target = parseUpdateTarget(basisText);
+  if (target && (target.object || target.attribute || target.normPhrase || target.oldValueHint)) {
+    const oldTier = matchNoteToTarget(old, target);
+    if (oldTier === 0) {
+      return '未更新，目标记忆与用户指明的对象或具体事实不符，请核对目标记录或向用户确认';
+    }
+    if (peers.length > 1) {
+      for (const peer of peers) {
+        if (peer.id === old.id) continue;
+        if (matchNoteToTarget(peer, target) >= oldTier) {
+          return '未更新，同类别存在多条相近记录，无法唯一确认待修改的目标，请先向用户澄清';
+        }
+      }
+    }
+    return null;
+  }
+
   if (peers.length > 1) {
-    // 若语句含“把 X 改成 Y”结构，只按左侧目标 X 识别对象，绝不借用右侧新值 Y 误命中同类记录
-    const primaryTokens = targetSubject !== null ? targetTokens : extractDistinctiveTokens(basisText);
-    const secondaryTokens = extractSecondaryTokens(targetSubject ?? basisText);
+    const primaryTokens = extractDistinctiveTokens(basisText);
     const oldPrimary = tokenOverlapCount(old.text, primaryTokens);
     if (oldPrimary === 0) {
       return '未更新，同类别存在多条记录且本次表述未唯一指明目标，请先向用户澄清要修改哪一条';
     }
-    const oldSecondary = tokenOverlapCount(old.text, secondaryTokens);
     for (const peer of peers) {
       if (peer.id === old.id) continue;
-      const peerPrimary = tokenOverlapCount(peer.text, primaryTokens);
-      const peerSecondary = peerPrimary > 0 ? tokenOverlapCount(peer.text, secondaryTokens) : 0;
-      if (peerPrimary > oldPrimary || (peerPrimary === oldPrimary && peerSecondary >= oldSecondary)) {
+      if (tokenOverlapCount(peer.text, primaryTokens) >= oldPrimary) {
         return '未更新，同类别存在多条相近记录，无法唯一确认待修改的目标，请先向用户澄清';
       }
     }
@@ -446,6 +692,49 @@ function hasAnyExplicitWrite(question: string): boolean {
   for (const block of outsideCodeBlocks(question)) {
     const { sentences } = splitQuoteAwareSentences(block);
     if (sentences.some((s) => explicitSpansInSentence(s, true).length > 0)) return true;
+  }
+  return false;
+}
+
+/**
+ * 在不依赖关键词白名单的前提下，识别指向既有记录精确（对象，事实项）键的祈使更正分句（如“请把青松预算改成二十万”或“Please update Project Alpha's codename to Nova”）。
+ */
+function matchesExactTargetUpdateClause(segment: string, maskedSegment: string, old: Note, allNotes: readonly Note[]): boolean {
+  const plain = maskedSegment.trim();
+  if (!plain || hypotheticalPrefix.test(plain) || !imperativeUpdateStart.test(plain)) return false;
+  const target = parseUpdateTarget(segment);
+  if (!target || (!target.object && !target.attribute && !target.normPhrase)) return false;
+  if (matchNoteToTarget(old, target) !== 2) return false;
+  return verifyUpdateTarget(segment, old, allNotes) === null;
+}
+
+function findExactTargetUpdateSpan(ctx: QuoteContext, old: Note, allNotes: readonly Note[]): string | null {
+  if (ctx.inQuotedMaterial || ctx.crossesSentence || !ctx.parsedSentence) return null;
+  const beforeMasked = ctx.parsedSentence.masked.slice(0, Math.max(0, ctx.quoteStartInSentence));
+  const afterMasked = ctx.parsedSentence.masked.slice(Math.min(ctx.parsedSentence.masked.length, ctx.quoteEndInSentence));
+  const segStart = Math.max(beforeMasked.lastIndexOf('，'), beforeMasked.lastIndexOf(',')) + 1;
+  const segEndRel = afterMasked.search(/[，,]/);
+  const segEnd = segEndRel < 0 ? ctx.parsedSentence.text.length : ctx.quoteEndInSentence + segEndRel;
+  const maskedSeg = ctx.parsedSentence.masked.slice(segStart, segEnd);
+  return matchesExactTargetUpdateClause(ctx.segment, maskedSeg, old, allNotes) ? ctx.segment : null;
+}
+
+function hasExactTargetUpdate(question: string, allNotes: readonly Note[]): boolean {
+  if (noRetention(question) || !allNotes.length) return false;
+  for (const block of outsideCodeBlocks(question)) {
+    const { sentences } = splitQuoteAwareSentences(block);
+    for (const s of sentences) {
+      if (!s.masked.trim() || hypotheticalPrefix.test(s.masked.trim())) continue;
+      let segStart = 0;
+      for (let i = 0; i <= s.masked.length; i++) {
+        if (i < s.masked.length && s.masked[i] !== '，' && s.masked[i] !== ',') continue;
+        const seg = s.text.slice(segStart, i).trim();
+        const maskedSeg = s.masked.slice(segStart, i);
+        segStart = i + 1;
+        if (!seg) continue;
+        if (allNotes.some((n) => matchesExactTargetUpdateClause(seg, maskedSeg, n, allNotes))) return true;
+      }
+    }
   }
   return false;
 }
@@ -668,7 +957,8 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     const targetCategory: Category = (type as Category | undefined) ?? old?.category ?? 'other';
     const targetSection: Section = old ? old.section : ((sectionValue as Section | undefined) ?? suggestedSection(targetCategory));
 
-    const authorizedSpan = findAuthorizedSpan(ctx, Boolean(old));
+    const authorizedSpan = findAuthorizedSpan(ctx, Boolean(old))
+      ?? (old ? findExactTargetUpdateSpan(ctx, old, state.notes) : null);
     // 无论自动了解开关状态，更新已有记录前先核验目标对象匹配与同类多条唯一性，严禁仅凭模型 ref 或泛用词重合覆盖他人/他项记录
     if (old) {
       const targetErr = verifyUpdateTarget(authorizedSpan ?? ctx.cleanSegment, old, state.notes);
@@ -844,6 +1134,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
 
   // 复用执行时的授权边界，避免向模型提供本轮不可能执行的写操作。
   const canSave = () => book.read().learn || hasAnyExplicitWrite(question);
+  const canUpdate = () => canSave() || hasExactTargetUpdate(question, book.read().notes);
   function deletion(key: string) {
     const note = resolve(key);
     if (touched.has(note.id) || !canForget(question, note, enabled().notes)) {
@@ -862,7 +1153,9 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     if (!book.read().enabled) return false;
     if (id === memoryIds.search || id === memoryIds.read) return true;
     if (!writable || privateTurn) return false;
-    return id === memoryIds.forget || ((id === memoryIds.save || id === memoryIds.update) && canSave());
+    if (id === memoryIds.save) return canSave();
+    if (id === memoryIds.update) return canUpdate();
+    return id === memoryIds.forget;
   }
   return { tools, current, modified, available, approveDeletion };
 }
