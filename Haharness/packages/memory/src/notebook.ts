@@ -238,8 +238,33 @@ export class Notebook {
   }
 
   private commit(state: NotebookState, removed: Note[], writes: Note[], replace: Note[] = []) {
-    const { notes: _, ...options } = state;
+    const { notes, ...options } = state;
     const changes: Change[] = this.exclusions(removed, writes);
+    const removedIds = new Set([...removed.map((n) => n.id), ...replace.map((n) => n.id)]);
+    const writeIds = new Set(writes.map((n) => n.id));
+    // 删除或改写某条记录时，同步清除其他保留记录中重叠包含旧内容的原话依据，防止交叉依据残留旧信息。
+    if (removed.length) {
+      const protectedSources = new Set(writes.map((n) => n.source?.message).filter((id): id is string => !!id));
+      const removedSources = new Set(removed.map((n) => n.source?.message).filter((id): id is string => !!id && !protectedSources.has(id)));
+      const removedTexts = removed
+        .flatMap((n) => [n.text, n.evidence ?? ''])
+        .map(normalizeNote)
+        .filter((s) => s.length >= 2);
+      for (const other of notes) {
+        if (removedIds.has(other.id) || writeIds.has(other.id) || !other.evidence) continue;
+        const normEv = normalizeNote(other.evidence);
+        const overlapsText = removedTexts.some((t) => normEv.includes(t));
+        const overlapsSource = !!other.source && removedSources.has(other.source.message) && normEv !== normalizeNote(other.text);
+        if (overlapsText || overlapsSource) {
+          const cleaned: Note = { ...other };
+          delete cleaned.evidence;
+          changes.push({
+            put: { scope, id: cleaned.id, text: cleaned.text, kind: 'note', source: cleaned.origin, metadata: noteMetadata(cleaned) },
+            at: cleaned.updated,
+          });
+        }
+      }
+    }
     for (const { id } of replace) changes.push({ remove: { scope, id } });
     for (const { id } of removed) if (!writes.some((n) => n.id === id)) changes.push({ remove: { scope, id } });
     for (const note of writes) {
@@ -378,9 +403,15 @@ export class Notebook {
     if (!text) throw new Error('无效记忆');
     const evidence = req.evidence !== undefined ? field(req.evidence, 2000) : undefined;
     const category: Category = req.category ?? old?.category ?? 'other';
-    // 更新已有记录时保留原分区（例如旧库手动改为按需的记录不会悄悄进入关于你）。
+    // 更新已有记录时保留原分区（不擅自改变旧资料用途）；助手新建记录时项目与其他具体事实不得写入关于你默认背景。
     const section: Section = old ? old.section : (req.section ?? suggestedSection(category));
     if (!validSections.has(section)) throw new Error('无效分区');
+    if (!old && section === 'about' && (category === 'project' || category === 'other')) {
+      throw new Error('项目资料和其他具体事实属于按需记忆，不能写入「关于你」默认背景');
+    }
+    if (old && section === 'about' && category === 'project') {
+      throw new Error('项目资料不能归类到「关于你」默认背景');
+    }
     if (old && normalizeNote(old.text) === normalizeNote(text) && old.category === category && old.section === section) {
       return undefined;
     }

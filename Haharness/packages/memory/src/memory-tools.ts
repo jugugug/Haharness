@@ -5,71 +5,115 @@ import { categories, suggestedSection, type Category, type Note, type Reference,
 
 export const unsafe = /密码|口令|验证码|身份证|银行卡|病历|疾病|宗教|政治倾向|住址|电话|手机号|密钥|secret|api[ _-]?key|password|token\s*[:=]|sk-[\w-]{10}|\d{10,}|\S+@\S+\.\S+/i;
 
-// 仅在执行边界检查不可由模型自行授予的权限。普通对话没有意图分类前置请求。
-export function noRetention(text: string) {
-  return /(?:不要|不用|别|禁止|切勿|不许)(?:再|把这(?:条|句|段|个)话?)?(?:保存|记住|记录|记下|记入|存储|记到)|(?:这(?:条|句|段|个|次)?|本轮|该条)?(?:不要|不用|别|不用再|别再)记(?:住|录|下|入|下来|着|进记忆)?(?=$|[，,。；;！!？?\s])|do not (?:remember|save)|don't (?:remember|save)/i.test(text);
-}
-
-const explicitWriteHead = /^(?:请|麻烦|帮我|请你|请帮我|请将|请把|请为我|你|现在|顺便|还有|另外|please )*(?:记住|记下|保存(?:到|为)?(?:长期)?(?:记忆|关于你)|存入(?:长期)?记忆|更新(?:我的)?(?:记忆|关于你|个人资料|背景|称呼|身份)|修改(?:我的)?(?:记忆|关于你|个人资料|背景|称呼|身份)|更正(?:我的)?(?:记忆|关于你|个人资料|背景|称呼|身份)|remember\b|save (?:to|in) memory\b|update my (?:memory|profile)\b)/i;
-const explicitCorrectionPattern = /(?:请|麻烦|帮我|请你|现在|以后|今后|从现在起)?(?:改叫我|改喊我|改称呼我|把我的(?:称呼|名字|身份|背景|偏好|项目资料|记忆)改[成为]|将我的(?:称呼|名字|身份|背景)改[成为]|更正一下|纠正一下|不对[，,]\s*(?:我|以后)?(?:叫|负责|是)|错了[，,]\s*(?:我|以后)?(?:叫|负责|是)|call me .{1,20} instead|change my (?:name|nickname|role) to)/i;
-const removal = /^(?:请|帮我|麻烦|请你|你|把|现在|please )*(?:忘记|忘掉|删除|移除|清除|forget\b|delete my memory\b)\s*(.+)$/i;
-
-const hypotheticalPrefix = /^(?:假如|假设|如果|要是|设想|倘若|假装|打个比方|举个例子|比方说|比如我说|suppose\b|assuming\b|if i were\b|what if\b|imagine i\b)/i;
-const hypotheticalPhrase = /(?:假如|假设|如果|要是|假装)(?:我说|我是|我叫|我负责|我喜欢)|(?:这句话|这句|这段话)有几个字/;
-const temporaryPattern = /(?:(?:仅|只)?(?:在)?(?:这次|这一次|本次|本轮|这一轮|今天这次|临时|暂时|这场|角色扮演中?)(?:请|麻烦|帮我|就)?(?:先|都)?(?:叫我|喊我|称呼我|当我是|把我当|用这个称呼)|(?:只在|仅限|仅在)(?:这次|本轮|本次|角色扮演)|临时(?:叫我|喊我|称呼我))/i;
-const thirdPartySubject = /^(?:我(?:的)?)?(?:爸|爸爸|父亲|妈|妈妈|母亲|父母|哥|哥哥|姐|姐姐|弟|弟弟|妹|妹妹|爷爷|奶奶|外公|外婆|朋友|好友|闺蜜|哥们|同事|同学|室友|邻居|老师|老板|领导|上司|妻子|老婆|丈夫|老公|对象|女友|男友|伴侣|爱人|孩子|儿子|女儿|小孩|他|她)(?:[们]?)/;
-const addressesUser = /(?:叫我|喊我|称呼我|管我叫)/;
-const negationWords = /(?:不|没|没有|非|无|讨厌|拒绝|反感|避免|少|勿|别|并非|不再|never\b|not\b|don't\b|do not\b|dislike\b|hate\b)/i;
-const politeNegation = /(?:不用客气|不要紧|没关系|不必客气|不要客气)/;
+const retentionRefusalZh = /(?:不要|不用|别|勿|切勿|禁止|不许|不可|不能|不想让你|无需)[^忘错漏，,。！？；;\n]{0,12}?(?:记住|记录|记下|记下来|记入|记到|记进|保存|存储|存下|存到|存进|写入记忆|留存)/;
+const retentionRefusalShortZh = /(?:不要|不用|别|勿|切勿)(?:再)?[记存](?=$|[，,。！？；;\s])/;
+const retentionRefusalEn = /\b(?:do\s+not|don't|never|stop)\b[^.!?,;\n]{0,24}\b(?:remember|save|store|record|memorize)\b/i;
 
 function outsideCodeBlocks(text: string): string[] {
   return text.split(/`{3}/).filter((_, i) => i % 2 === 0);
-}
-
-function clausesOf(question: string): string[] {
-  return outsideCodeBlocks(question)
-    .flatMap((part) => part.split(/[。！？；;\n]+/))
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 function stripQuotedText(text: string): string {
   return text.replace(/[“"「『][^”"」』]*[”"」』]/g, '');
 }
 
-function isClauseExplicitWrite(clause: string): boolean {
-  const plain = stripQuotedText(clause).trim();
-  if (!plain || hypotheticalPrefix.test(plain) || hypotheticalPhrase.test(clause)) return false;
-  if (explicitWriteHead.test(plain)) return true;
-  // 也支持“逗号后”的明确写入指令，例如“另外，请记住项目代号是云帆”
-  return plain.split(/[，,]+/).some((seg) => explicitWriteHead.test(seg.trim()));
+// 按子句识别拒绝记忆结构，覆盖“别把这件事记住”“这条别记”等常规表达而不误伤“不要忘记蓝色”。
+export function noRetention(text: string) {
+  for (const block of outsideCodeBlocks(text)) {
+    const plain = stripQuotedText(block);
+    for (const seg of plain.split(/[，,。！？；;\n]+/)) {
+      const s = seg.trim();
+      if (!s) continue;
+      if (retentionRefusalZh.test(s) || retentionRefusalShortZh.test(s) || retentionRefusalEn.test(s)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
-function isClauseExplicitCorrection(clause: string): boolean {
-  const plain = stripQuotedText(clause).trim();
-  if (!plain || hypotheticalPrefix.test(plain) || hypotheticalPhrase.test(clause)) return false;
-  return isClauseExplicitWrite(clause) || explicitCorrectionPattern.test(plain);
+// 明确写入/更正触发器（定向分句作用域：仅授权触发器所在分句或紧随“请记住，”后的单个分句，严禁跨越无关逗号分句）。
+const writeTriggerPattern = /(?:^|[，,：:\s])((?:请|麻烦|帮我|请你|请帮我|请将|请把|请为我|你|现在|顺便|还有|另外|please\s+)?(?:记住|记下|保存(?:到|为)?(?:长期)?(?:记忆|关于你)|存入(?:长期)?记忆|更新(?:我的)?(?:记忆|关于你|个人资料|背景|称呼|身份|偏好|项目)|修改(?:我的)?(?:记忆|关于你|个人资料|背景|称呼|身份|偏好|项目)|更正(?:我的)?(?:记忆|关于你|个人资料|背景|称呼|身份|偏好|项目)|remember\b|save\s+(?:to|in)\s+memory\b|update\s+my\s+(?:memory|profile)\b))/gi;
+const baWritePattern = /(?:^|[，,：:\s])(?:请|麻烦|帮我|请你|你|现在)?((?:把|将)[^，,。！？；;\n]{1,40}?(?:记住|记下|保存|存入)|(?:把|将)[^，,。！？；;\n]{0,24}?(?:记忆|记录|关于你|个人资料|背景|称呼|昵称|名字|姓名|身份|职业|角色|偏好|习惯|项目|代号|profile|memory|nickname|role|project)[^，,。！？；;\n]{0,20}?(?:改[成为]|更新[成为]|替换[成为]))/gi;
+const correctionTriggerPattern = /(?:^|[，,：:\s])((?:请|麻烦|帮我|请你|现在|以后|今后|从现在起)?(?:改叫我|改喊我|改称呼我|更正一下|纠正一下|不对[，,]\s*(?:我|以后)?(?:叫|负责|是)|错了[，,]\s*(?:我|以后)?(?:叫|负责|是)|call\s+me\s+.{1,20}\s+instead|change\s+my\s+(?:name|nickname|role)\s+to))/gi;
+const leadingDirectiveStrip = /^(?:(?:请|麻烦|帮我|请你|请帮我|请将|请把|请为我|你|现在|顺便|还有|另外)\s*)*(?:记住|记下|保存(?:到|为)?(?:长期)?(?:记忆|关于你)|存入(?:长期)?记忆|更新(?:我的)?(?:记忆|关于你|个人资料|背景|称呼|身份|偏好|项目)|修改(?:我的)?(?:记忆|关于你|个人资料|背景|称呼|身份|偏好|项目)|更正(?:我的)?(?:记忆|关于你|个人资料|背景|称呼|身份|偏好|项目)|更正一下|纠正一下|remember\b|save\s+(?:to|in)\s+memory\b|update\s+my\s+(?:memory|profile)\b)[，,：:\s]*/i;
+
+const updateIntentPattern = /(?:更新|修改|更正|纠正|改[成为叫喊称呼]|换[成为]|替换|不再|错了|不对|update\b|change\b|correct\b|replace\b|instead\b)/i;
+const genericMemoryTarget = /(?:记忆|记录|关于你|个人资料|背景|资料|memory\b|profile\b)/i;
+const domainClues: Record<Exclude<Category, 'other'>, RegExp> = {
+  nickname: /(?:称呼|昵称|叫我|喊我|名字|姓名|nickname\b|call\s+me\b)/i,
+  identity: /(?:身份|职业|角色|岗位|工作|背景|简介|关于我|identity\b|profile\b|role\b)/i,
+  preference: /(?:偏好|喜好|爱好|习惯|口味|风格|喜欢|不喜欢|讨厌|preference\b|prefer\b)/i,
+  project: /(?:项目|代号|工程|课题|仓库|project\b|codename\b)/i,
+};
+
+const removal = /^(?:请|帮我|麻烦|请你|你|把|现在|please )*(?:忘记|忘掉|删除|移除|清除|forget\b|delete my memory\b)\s*(.+)$/i;
+
+const hypotheticalPrefix = /^(?:假如|假设|如果|要是|设想|倘若|假装|打个比方|举个例子|比方说|比如我说|suppose\b|assuming\b|if i were\b|what if\b|imagine i\b)/i;
+const hypotheticalPhrase = /(?:假如|假设|如果|要是|假装)(?:我说|我是|我叫|我负责|我喜欢)|(?:这句话|这句|这段话)有几个字/;
+const temporaryPattern = /(?:(?:仅|只)?(?:在)?(?:这次|这一次|本次|本轮|这一轮|今天这次|临时|暂时|这场|角色扮演中?)(?:请|麻烦|帮我|就)?(?:先|都)?(?:叫我|喊我|称呼我|当我是|把我当|用这个称呼)|(?:只在|仅限|仅在)(?:这次|本轮|本次|角色扮演)|临时(?:叫我|喊我|称呼我))/i;
+const thirdPartyToken = '(?:我(?:的)?)?(?:爸|爸爸|父亲|妈|妈妈|母亲|父母|哥|哥哥|姐|姐姐|弟|弟弟|妹|妹妹|爷爷|奶奶|外公|外婆|朋友|好友|闺蜜|哥们|同事|同学|室友|邻居|老师|老板|领导|上司|妻子|老婆|丈夫|老公|对象|女友|男友|伴侣|爱人|孩子|儿子|女儿|小孩|家人|亲戚|他|她)(?:[们]?)';
+const thirdPartySubject = new RegExp('^' + thirdPartyToken);
+const thirdPartyBeforeQuote = new RegExp(`(${thirdPartyToken})(?:平时|经常|很|非常|特别|也|都|挺|最|一直|比较)?$`);
+const jointUserSubject = /我(?:和|跟|与)/;
+const addressesUser = /(?:叫我|喊我|称呼我|管我叫)/;
+const nonNegatingIdioms = /(?:非常|特别|别人|别的|别克|别墅|区别|分别|告别|非洲|是非|不同|不错|不仅|不但|不过|不止|不得不|无所谓|不要紧|没关系|不用客气|不必客气|不要客气|沉没|淹没|沉浸|沉默)/g;
+const negationWords = /(?:不|(?<![沉淹隐埋吞出覆])没|没有|并非|不是|不再|讨厌|拒绝|反感|避免|勿|(?<![特区分告性类级识鉴派个])别(?![人克墅的])|never\b|not\b|don't\b|doesn't\b|do not\b|dislike\b|hate\b|no\s+)/i;
+
+function sentencesOf(question: string): string[] {
+  return outsideCodeBlocks(question)
+    .flatMap((part) => part.split(/[。！？；;\n]+/))
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
-function hasExplicitWrite(question: string): boolean {
-  if (noRetention(question)) return false;
-  const clauses = clausesOf(question);
-  return clauses.some((c) => isClauseExplicitWrite(c) || isClauseExplicitCorrection(c));
+function hasNegation(text: string): boolean {
+  const cleaned = text.replace(nonNegatingIdioms, '');
+  return negationWords.test(cleaned);
 }
 
-function findQuoteClause(question: string, quote: string): string {
-  const clauses = clausesOf(question);
-  const direct = clauses.find((c) => c.includes(quote));
-  if (direct) return direct;
-  // 若 quote 跨越了句号，收集与 quote 重叠的完整子句片段
-  const parts = outsideCodeBlocks(question);
-  const host = parts.find((p) => p.includes(quote)) ?? quote;
-  const idx = host.indexOf(quote);
-  const before = host.slice(0, idx);
-  const after = host.slice(idx + quote.length);
-  const start = Math.max(before.lastIndexOf('\n'), before.lastIndexOf('。'), before.lastIndexOf('！'), before.lastIndexOf('？'), before.lastIndexOf('；'));
-  const endRel = after.search(/[\n。！？；]/);
-  return host.slice(start + 1, endRel < 0 ? host.length : idx + quote.length + endRel).trim();
+interface QuoteContext {
+  sentence: string;
+  segment: string;
+  cleanSegment: string;
+  quoteStartInSentence: number;
+  quoteEndInSentence: number;
+  crossesSentence: boolean;
+}
+
+/**
+ * 将模型传入的 quote 还原到用户原话的完整句子和分句语境中，防止通过截断子串洗白否定词、他人主语或借用其他分句授权。
+ */
+function locateQuoteContext(question: string, quote: string): QuoteContext {
+  for (const part of outsideCodeBlocks(question)) {
+    const idx = part.indexOf(quote);
+    if (idx < 0) continue;
+    const before = part.slice(0, idx);
+    const after = part.slice(idx + quote.length);
+    const sentBreak = /[\n。！？；;]/g;
+    let sentStart = 0;
+    for (const m of before.matchAll(sentBreak)) sentStart = m.index! + 1;
+    const endRel = after.search(/[\n。！？；;]/);
+    const sentEnd = endRel < 0 ? part.length : idx + quote.length + endRel;
+    const rawSentence = part.slice(sentStart, sentEnd);
+    const leadTrim = rawSentence.length - rawSentence.trimStart().length;
+    const sentence = rawSentence.trim();
+    const quoteStartInSentence = idx - sentStart - leadTrim;
+    const quoteEndInSentence = quoteStartInSentence + quote.length;
+    const crossesSentence = /[\n。！？；;]/.test(quote);
+
+    // 定位包含 quote 的最小逗号分句（如 quote 自身含逗号则合并对应分句）
+    const beforeInSent = sentence.slice(0, Math.max(0, quoteStartInSentence));
+    const afterInSent = sentence.slice(Math.min(sentence.length, quoteEndInSentence));
+    const segStart = Math.max(beforeInSent.lastIndexOf('，'), beforeInSent.lastIndexOf(',')) + 1;
+    const segEndRel = afterInSent.search(/[，,]/);
+    const segEnd = segEndRel < 0 ? sentence.length : quoteEndInSentence + segEndRel;
+    const segment = sentence.slice(segStart, segEnd).trim();
+    const cleanSegment = segment.replace(leadingDirectiveStrip, '').trim() || segment;
+
+    return { sentence, segment, cleanSegment, quoteStartInSentence, quoteEndInSentence, crossesSentence };
+  }
+  throw new ToolError('未写入，原话依据与本轮用户原文不符。请在 quote 中逐字复制连续原文，勿改写。');
 }
 
 function quoteInsideQuotes(question: string, quote: string): boolean {
@@ -81,34 +125,157 @@ function quoteInsideQuotes(question: string, quote: string): boolean {
   return false;
 }
 
-function checkThirdParty(clause: string, quote: string): string | null {
-  for (const seg of [quote.trim(), clause.trim(), ...clause.split(/[，,]+/).map((s) => s.trim())]) {
-    if (!seg) continue;
-    if (!seg.includes(quote) && !quote.includes(seg)) continue;
-    const m = thirdPartySubject.exec(seg);
-    if (m && !addressesUser.test(seg)) return m[0]!;
+/**
+ * 在单个句子内找出所有明确写入/更正指令的定向分句区间 [start, end]：
+ * - 若触发器自身已携带内容（如“请记住项目代号是云帆，我是设计师”），只支配到当前逗号分句末尾；
+ * - 若触发器后紧接标点（如“请记住，项目代号是云帆，我是设计师”），仅向后支配紧邻的一个分句；
+ * - 绝不逆向授权触发器前的逗号分句，也不向后越界扩散到范围不清的后续分句。
+ */
+function explicitSpansInSentence(sentence: string, includeCorrection: boolean): [number, number][] {
+  const plain = stripQuotedText(sentence).trim();
+  if (!plain || hypotheticalPrefix.test(plain) || hypotheticalPhrase.test(sentence)) return [];
+  const spans: [number, number][] = [];
+  const nextComma = (from: number) => {
+    const rel = sentence.slice(from).search(/[，,]/);
+    return rel < 0 ? sentence.length : from + rel;
+  };
+  const scan = (pattern: RegExp) => {
+    pattern.lastIndex = 0;
+    for (const m of sentence.matchAll(pattern)) {
+      const full = m[0]!;
+      const body = m[1]!;
+      const offset = m.index! + full.indexOf(body);
+      const bodyEnd = offset + body.length;
+      // 忽略落入引号引文内部的假指令
+      const before = sentence.slice(0, offset);
+      const openQuotes = (before.match(/[“「『]/g)?.length ?? 0) - (before.match(/[”」』]/g)?.length ?? 0);
+      if (openQuotes > 0) continue;
+      const firstComma = nextComma(bodyEnd);
+      const tailBeforeComma = sentence.slice(bodyEnd, firstComma).replace(/[：:\s]+/g, '');
+      const spanEnd = tailBeforeComma.length > 0
+        ? firstComma
+        : (firstComma < sentence.length ? nextComma(firstComma + 1) : sentence.length);
+      spans.push([offset, spanEnd]);
+    }
+  };
+  scan(writeTriggerPattern);
+  scan(baWritePattern);
+  if (includeCorrection) scan(correctionTriggerPattern);
+  return spans;
+}
+
+function findAuthorizedSpan(ctx: QuoteContext, includeCorrection: boolean): string | null {
+  if (ctx.crossesSentence) {
+    // 跨句 quote 仅当每一句都在明确授权作用域内才视为明确授权，防止前句非请求陈述搭便车
+    const parts = ctx.sentence.split(/[。！？；;\n]+/).map((s) => s.trim()).filter(Boolean);
+    const allCovered = parts.length > 0 && parts.every((s) =>
+      explicitSpansInSentence(s, includeCorrection).some(([start, end]) => start === 0 && end >= s.length));
+    return allCovered ? ctx.sentence : null;
+  }
+  const spans = explicitSpansInSentence(ctx.sentence, includeCorrection);
+  const hit = spans.find(([start, end]) => ctx.quoteStartInSentence >= start && ctx.quoteEndInSentence <= end);
+  return hit ? ctx.sentence.slice(hit[0], hit[1]).trim() : null;
+}
+
+function detectDomains(text: string): Set<Exclude<Category, 'other'>> {
+  const found = new Set<Exclude<Category, 'other'>>();
+  for (const [cat, re] of Object.entries(domainClues) as [Exclude<Category, 'other'>, RegExp][]) {
+    if (re.test(text)) found.add(cat);
+  }
+  return found;
+}
+
+function sharesContentAnchor(spanText: string, oldText: string): boolean {
+  const cleaned = oldText
+    .replace(/^(?:首选称呼|称呼|身份|职业|偏好|项目|手改身份|用户最新手改)[：:\s]*/g, '')
+    .replace(/(?:我是|我的|负责|喜欢|平时|项目|代号|关于|以及|的|是|在|叫我)/g, '')
+    .replace(/[\s。，,、.!?！？:：;；"'“”‘’「」『』（）()\[\]【】\-—_]+/g, '')
+    .toLowerCase();
+  if (cleaned.length < 2) return false;
+  const hay = spanText.toLowerCase();
+  const chars = [...cleaned];
+  for (let i = 0; i < chars.length - 1; i++) {
+    if (hay.includes(chars[i]! + chars[i + 1]!)) return true;
+  }
+  return false;
+}
+
+/**
+ * 判断授权分句是否明确指向待更新的旧记录 old，防止拿一项保存/更正请求去覆盖无关旧记录（尤其手改记录）。
+ */
+function isUpdateAuthorizedForOld(spanText: string, old: Note, targetCategory: Category): boolean {
+  if (old.category !== 'other' && targetCategory !== 'other' && targetCategory !== old.category) {
+    return false;
+  }
+  const domains = detectDomains(spanText);
+  const anchor = sharesContentAnchor(spanText, old.text);
+  const domainMatches = domains.has(old.category as Exclude<Category, 'other'>) ||
+    (old.section === 'about' && old.category === 'other' && domains.has('identity'));
+  // 若明确提到其他领域且与旧记录内容毫无重合，不能拿来覆盖旧记录
+  if (domains.size > 0 && !domainMatches && !anchor) return false;
+  const hasUpdateIntent = updateIntentPattern.test(spanText);
+  if (hasUpdateIntent) {
+    if (old.origin === 'manual' && !domainMatches && !anchor && !genericMemoryTarget.test(spanText)) {
+      return false;
+    }
+    return true;
+  }
+  // 纯“请记住...”无更正意图时：不能覆盖手改记录，且必须命中对应领域或旧记录锚点
+  if (old.origin === 'manual') return false;
+  return domainMatches || anchor;
+}
+
+function hasAnyExplicitWrite(question: string): boolean {
+  if (noRetention(question)) return false;
+  return sentencesOf(question).some((s) => explicitSpansInSentence(s, true).length > 0);
+}
+
+function checkThirdParty(ctx: QuoteContext, quote: string): string | null {
+  const cleanQuote = quote.trim().replace(leadingDirectiveStrip, '').trim();
+  for (const candidate of [ctx.cleanSegment, ctx.segment, cleanQuote, quote.trim()]) {
+    if (!candidate) continue;
+    const m = thirdPartySubject.exec(candidate);
+    if (m && !addressesUser.test(candidate)) return m[0]!;
+  }
+  // 检查分句内位于 quote 紧前方的非第一人称主语（如“请记住，其实我爸喜欢摄影”中的“我爸”）
+  const qIdx = ctx.cleanSegment.indexOf(quote);
+  if (qIdx > 0 && !addressesUser.test(ctx.cleanSegment)) {
+    const prefix = ctx.cleanSegment.slice(0, qIdx).trim();
+    if (prefix && !jointUserSubject.test(prefix)) {
+      const m = thirdPartyBeforeQuote.exec(prefix);
+      if (m?.[1]) return m[1];
+    }
   }
   return null;
 }
 
 /**
- * 校验精简概括与本轮用户原话依据的一致性，防止幻觉或篡改实体：
+ * 校验精简概括与完整原话语境的一致性：
  * 1. quote 必须逐字连续存在于本轮用户非代码块原话中；
- * 2. 若进行了概括（summary !== quote），数字与 ASCII 词元不可凭空出现，否定语义不可反转，核心字符须主要源自 quote。
+ * 2. 双向否定极性一致性（始终对照完整分句 cleanSegment 与 summary，防止截断去否定或凭空添否定）；
+ * 3. 若进行了概括（summary !== quote），禁止引入原话未出现的数字或 ASCII 词元，且核心内容须主要源自 quote。
  */
-function verifyEvidence(question: string, summary: string, quote: string) {
-  const fromUser = outsideCodeBlocks(question).some((part) => part.includes(quote));
-  if (!fromUser) {
-    throw new ToolError('未写入，原话依据与本轮用户原文不符。请在 quote 中逐字复制连续原文，勿改写。');
-  }
+function verifyEvidence(question: string, summary: string, quote: string): QuoteContext {
+  const ctx = locateQuoteContext(question, quote);
   if (quote.length < 2 || summary.length < 2 || unsafe.test(question) || unsafe.test(quote) || unsafe.test(summary) ||
       /[\r\n\0]/.test(quote) || /[\r\n\0]/.test(summary)) {
     throw new ToolError('未写入，只允许本次用户提供的非敏感事实');
   }
-  if (summary === quote) return;
+
+  // 双向否定极性校验（对照完整分句语境，即使省略 quote 也会检测到左侧被截断的否定词）
+  const contextNeg = hasNegation(ctx.cleanSegment) || hasNegation(quote);
+  const summaryNeg = hasNegation(summary);
+  if (contextNeg && !summaryNeg) {
+    throw new ToolError('未写入，内容遗漏了原话语境中的否定或限制语义，请保留完整含义。');
+  }
+  if (!contextNeg && summaryNeg) {
+    throw new ToolError('未写入，概括引入了原话中不存在的否定语义，请忠实保留原意。');
+  }
+
+  if (summary === quote) return ctx;
 
   const lowerQuote = quote.toLowerCase();
-  // 1. 禁止引入 quote 中不存在的数字或 ASCII 词元/代号
+  // 禁止引入 quote 中不存在的数字或 ASCII 词元/代号
   for (const token of summary.match(/\d+|[a-zA-Z][a-zA-Z0-9_-]*/g) ?? []) {
     if (token.length >= 2 && !lowerQuote.includes(token.toLowerCase())) {
       throw new ToolError('未写入，概括包含原话依据中未出现的数字或英文标识，请仅概括用户原话中的明确事实。');
@@ -118,13 +285,7 @@ function verifyEvidence(question: string, summary: string, quote: string) {
     }
   }
 
-  // 2. 防止否定语义被概括反转为肯定
-  const quoteNeg = negationWords.test(quote) && !politeNegation.test(quote);
-  if (quoteNeg && !negationWords.test(summary)) {
-    throw new ToolError('未写入，概括遗漏了原话中的否定或限制语义，请保留完整含义。');
-  }
-
-  // 3. 剥离常见结构化标签前缀与虚词后，校验核心内容直接来源于 quote
+  // 剥离常见结构化标签前缀与虚词后，校验核心内容直接来源于 quote
   const stripped = summary
     .replace(/^(?:首选称呼|称呼|姓名|名字|个人背景|背景|身份|职业|角色|长期偏好|偏好|项目资料|项目|关于你|其他|事实)\s*[：:]\s*/g, '')
     .replace(/(?:用户|本人|希望被称呼为|平时|习惯于?|负责|从事|使用|喜欢|偏好|经常|目前|项目|代号|关于|是|为|的|在|叫|喊|有|和|与|及|了)/g, '')
@@ -142,6 +303,7 @@ function verifyEvidence(question: string, summary: string, quote: string) {
   if (ratio < 0.75 || !hasAnchor) {
     throw new ToolError('未写入，概括内容与原话依据不一致或引入了未提及的信息，请紧扣用户原话概括。');
   }
+  return ctx;
 }
 
 function canForget(question: string, note: Note, notes: Note[]) {
@@ -154,7 +316,6 @@ function canForget(question: string, note: Note, notes: Note[]) {
   if (key.length < 2) return false;
   const matches = notes.filter((n) =>
     n.text.toLowerCase().includes(key) ||
-    (n.evidence?.toLowerCase().includes(key) ?? false) ||
     categories[n.category].toLowerCase() === key);
   return matches.length === 1 && matches[0]?.id === note.id;
 }
@@ -210,7 +371,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     type: 'string',
     maxLength: 10,
     optional: true,
-    description: 'about（关于你，默认提供）或 memory（按需记忆），默认按类型归属',
+    description: 'about（仅限 nickname/identity/preference）或 memory（按需记忆，project/other 须存此处）',
   } as const;
   const categoryField = {
     type: 'string',
@@ -262,7 +423,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     if (privateTurn) throw new ToolError('本轮用户要求不保存记忆');
     const summary = value.trim();
     const quote = (quoteValue ?? value).trim();
-    verifyEvidence(question, summary, quote);
+    const ctx = verifyEvidence(question, summary, quote);
 
     if (old && touched.has(old.id)) throw new ToolError('该条记忆本轮已经处理');
     if (type !== undefined && !Object.hasOwn(categories, type)) throw new ToolError(categoryField.description);
@@ -270,29 +431,47 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
       throw new ToolError('无效分区，仅支持 about 或 memory');
     }
 
-    const clause = findQuoteClause(question, quote);
     // 拦截假设、举例与引号内测试句
-    if (hypotheticalPrefix.test(clause) || hypotheticalPhrase.test(clause) ||
+    if (hypotheticalPrefix.test(ctx.sentence) || hypotheticalPhrase.test(ctx.sentence) ||
+        hypotheticalPrefix.test(ctx.cleanSegment) ||
         (hypotheticalPhrase.test(question) && quoteInsideQuotes(question, quote))) {
       throw new ToolError('未写入，假设、举例或引文内容不能保存为长期背景或记忆');
     }
     // 拦截临时或角色扮演要求
-    if (temporaryPattern.test(clause) || temporaryPattern.test(quote)) {
+    if (temporaryPattern.test(ctx.sentence) || temporaryPattern.test(ctx.cleanSegment) || temporaryPattern.test(quote)) {
       throw new ToolError('未写入，临时或单次对话要求不能保存为长期背景或记忆');
-    }
-
-    const clauseExplicitWrite = isClauseExplicitWrite(clause);
-    const clauseExplicitCorrection = isClauseExplicitCorrection(clause);
-    const isExplicit = old ? (clauseExplicitWrite || clauseExplicitCorrection) : clauseExplicitWrite;
-    if (!state.learn && !isExplicit) {
-      throw new ToolError('自动了解已关闭，仅接受用户明确要求的保存或更正');
     }
 
     const targetCategory: Category = (type as Category | undefined) ?? old?.category ?? 'other';
     const targetSection: Section = old ? old.section : ((sectionValue as Section | undefined) ?? suggestedSection(targetCategory));
 
-    // 他人陈述防护：绝不把家人/朋友/同事等他人情况写成用户「关于你」背景，也不自动学习；仅明确要求且保留他人主语时可存为按需记忆。
-    const thirdParty = checkThirdParty(clause, quote);
+    const authorizedSpan = findAuthorizedSpan(ctx, Boolean(old));
+    const isExplicit = Boolean(authorizedSpan) && (!old || isUpdateAuthorizedForOld(authorizedSpan!, old, targetCategory));
+    if (!state.learn && !isExplicit) {
+      throw new ToolError('自动了解已关闭，仅接受明确指向该事实或目标记录的保存与更正请求');
+    }
+
+    // 防止在自动了解开启时跨领域误覆盖已有记录（例如用项目事实覆盖身份或称呼）
+    if (old && !isExplicit) {
+      const segDomains = detectDomains(ctx.cleanSegment);
+      const matchesOld = segDomains.has(old.category as Exclude<Category, 'other'>) ||
+        (old.section === 'about' && old.category === 'other' && segDomains.has('identity')) ||
+        sharesContentAnchor(ctx.cleanSegment, old.text);
+      if (segDomains.size > 0 && !matchesOld) {
+        throw new ToolError('未更新，新事实与目标记忆所属领域不符，请确认目标记录或改用保存');
+      }
+    }
+
+    // 助手新建记录分区强绑定：项目资料与其他具体事实只能存入按需 memory，不得由模型指定进入关于你默认背景。
+    if (!old && targetSection === 'about' && (targetCategory === 'project' || targetCategory === 'other')) {
+      throw new ToolError('未写入，项目资料与其他具体事实属于按需记忆，不能写入「关于你」默认背景');
+    }
+    if (old && targetSection === 'about' && targetCategory === 'project') {
+      throw new ToolError('未写入，项目资料不能归类到「关于你」默认背景');
+    }
+
+    // 他人陈述防护：基于剥离前置指令后的完整分句识别主语，防止截断主语后把他人爱好写成用户背景。
+    const thirdParty = checkThirdParty(ctx, quote);
     if (thirdParty) {
       if (targetSection === 'about') {
         throw new ToolError('未写入，他人情况不能保存为用户的「关于你」长期背景');
@@ -347,12 +526,12 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
         if (section !== undefined && section !== 'about' && section !== 'memory') {
           throw new ToolError('无效分区，仅支持 about 或 memory');
         }
+        // 只检索已核定的事实正文与分类，不索引原始依据快照，防止其他条目的重叠依据在删改后带回旧信息。
         const notes = enabled().notes
           .filter((n) => !section || n.section === section)
           .map((n) => ({
             ...n,
             scope: 'user',
-            text: n.evidence && n.evidence !== n.text ? n.text + '\n' + n.evidence : n.text,
             raw: n,
             title: categories[n.category] + ' ' + n.category + ' ' + (n.section === 'about' ? '关于你 about' : '记忆 memory'),
           }));
@@ -381,10 +560,11 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     }),
     defineTool({
       id: memoryIds.read, title: '阅读记忆', effects: read,
-      description: '按本轮 ref 阅读完整记忆与依据。',
+      description: '按本轮 ref 阅读完整记忆正文。',
       fields: { ref },
       execute(input) {
         const note = resolve(input.ref);
+        // 仅外发已核定的事实正文，原话依据留作本地溯源，避免重叠依据向模型泄露已删或已改写的旧资料。
         return {
           data: {
             sourceType: note.section === 'about' ? '已保存事实·关于你' : '已保存事实·记忆',
@@ -392,7 +572,6 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
             category: note.category,
             origin: note.origin,
             text: note.text,
-            ...(note.evidence && note.evidence !== note.text && { evidence: note.evidence }),
           },
           summary: '已读取 1 条记忆',
           sources: [{ kind: 'note', id: note.id, updated: note.updated }],
@@ -435,7 +614,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
   );
 
   // 复用执行时的授权边界，避免向模型提供本轮不可能执行的写操作。
-  const canSave = () => book.read().learn || hasExplicitWrite(question);
+  const canSave = () => book.read().learn || hasAnyExplicitWrite(question);
   function deletion(key: string) {
     const note = resolve(key);
     if (touched.has(note.id) || !canForget(question, note, enabled().notes)) {

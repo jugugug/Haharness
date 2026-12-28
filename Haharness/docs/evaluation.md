@@ -8,8 +8,14 @@
 
 - **阶段一（资料与兼容，`ce6c040`）**：`npm run check` **289/289** 与本地示例通过（[personal.test.ts](../packages/memory/test/personal.test.ts)、[conversations.test.ts](../apps/chat/test/conversations.test.ts)）。复现并消除 v0.0.8 展示分裂：旧版手填关于你、自动学到称呼、明确保存基础资料统一原子升级至 `section: 'about'`（`schemaVersion = 3`）；旧按需称呼、项目代号及缺字段 `saved` 严格留在 `section: 'memory'`，绝不扩大默认外发范围；分库验证冲突称呼（手改优先、较新优先、手填共存、异常重复去重）；验证超 2,000 字旧基础资料不静默截断、容量不足（6,800 字节）优先保留首选称呼与手改身份、重复启动零写入幂等与迁移中断 `SAVEPOINT` 完整回滚。
 - **阶段二（对话读写与行为基线，`124abbc`）**：`npm run check` **299/299** 与本地示例通过，`node apps/chat/test/behavior.mjs --offline` **27/27** 全绿（升级至 `chat-5.0.0` / `memory-v3.0`，零越权、零意外写入）。覆盖精简概括 `text` 与本轮连续原话依据 `quote` 一致性校验（拦截编造实体/数字、否定语义反转与无关摘录）、他人陈述（如“我爸喜欢摄影”）/假设（“假设我是医生”）/临时称呼（“这次叫我小雨”）/短禁记（“这条别记”）宿主防线、用户手改（`origin: 'manual'`）不被旧版本或自动了解覆盖、明确更正称呼保留其他事实、重试防重、删除后重启不从旧依据恢复、三大开关独立隔离（自定义指令独立生效且无模型写权限）、以及多来源标记区分（`关于你（已保存的个人背景）`、`已保存事实·关于你`、`已保存事实·记忆`、`当前会话原文`、`其他会话原文`）。`chat-5.0.0` 精简记忆指令后，[CHAT-014](../apps/chat/test/running-revisions.test.ts) 临界对照长度由 `16,500` 调整为 `16,800` 字符（显式研究授权超限、纯文本粘贴可提交）。
-- **阶段三（设置前端重构与桌面回归）**：重构 [memory.tsx](../apps/chat/ui/memory.tsx)、[memory.css](../apps/chat/ui/memory.css) 与 [execution.tsx](../apps/chat/ui/execution.tsx)：「个性化」页支持按事实条目查看、添加、编辑、删除、按范围清空「关于你」（展示精简正文、分类微标、用户手改防覆盖标记、原话依据与来源跳转，超长旧条目默认 3 行折叠并可展开全文不截断，超默认背景容量条目标注提示）、独立编辑保存「自定义指令」（附字数统计与「仅用户维护」标识）以及与实际请求同源的「查看指令与背景如何生效」预览；「记忆」页彻底移除「基础 / 按需」筛选和编辑器双选卡，仅管理按需记忆并提供分范围清空提示与并发修改冲突一键刷新。新增 [memory-desktop.mjs](../apps/chat/test/memory-desktop.mjs)（支持 `node apps/chat/test/desktop.mjs --memory` 独立单跑并纳入全量回归），`npm run check` **299/299** 与全量 `node apps/chat/test/desktop.mjs`（`58s`，`Clipboard bridge OK. Native clipboard: false`）全部通过，逐一人工核验明暗主题、600×480 窄窗、长资料与编辑器截图：`build/mem3-personalize-light.png`、`build/mem3-memory-light.png`、`build/mem3-personalize-dark.png`、`build/mem3-personalize-narrow-dark.png`、`build/mem3-long-preview-light.png`、`build/desktop-memory-editor.png`、`build/desktop-instructions.png`。
-- **未验证边界**：本轮未调用付费模型，真实 DeepSeek（Flash / Pro）在 `chat-5.0.0` / `memory-v3.0` 下的主动判断、概括质量与按需查记忆率待后续单独确认费用授权后执行 `node apps/chat/test/behavior.mjs --live` 实测；150% 系统缩放与原生输入法仍待真机人工复核。
+- **阶段三（设置前端重构与桌面回归，`61b2f71`）**：重构 [memory.tsx](../apps/chat/ui/memory.tsx)、[memory.css](../apps/chat/ui/memory.css) 与 [execution.tsx](../apps/chat/ui/execution.tsx)：「个性化」页支持按事实条目查看、添加、编辑、删除、按范围清空「关于你」（展示精简正文、分类微标、用户手改防覆盖标记、原话依据与来源跳转，超长旧条目默认 3 行折叠并可展开全文不截断，超默认背景容量条目标注提示）、独立编辑保存「自定义指令」（附字数统计与「仅用户维护」标识）以及「查看指令与背景如何生效」预览；「记忆」页彻底移除「基础 / 按需」筛选和编辑器双选卡，仅管理按需记忆并提供分范围清空提示与并发修改冲突一键刷新。新增 [memory-desktop.mjs](../apps/chat/test/memory-desktop.mjs)（支持 `node apps/chat/test/desktop.mjs --memory` 独立单跑并纳入全量回归）。
+- **独立复审修复（`61b2f71` 之后，2026-12-28）**：针对 Codex 独立复审报告发现的三类问题及两项验收说明，先在 [memory.test.ts](../apps/chat/test/memory.test.ts)、[behavior.test.mjs](../apps/chat/test/behavior.test.mjs) 补充失败复现测试并确认复现，再从机制层完成修复并补齐 [personal.test.ts](../packages/memory/test/personal.test.ts) 单测与 [memory-desktop.mjs](../apps/chat/test/memory-desktop.mjs) 断言：
+  1. **交叉依据隔离与清理**：将 `evidence` 严格限定为本地溯源，不再参与 `memory.search` / `recall.search` / 本地过滤检索，也不随 `memory.read` 外发给模型（同步覆盖已有存量数据）；同时在 [notebook.ts](../packages/memory/src/notebook.ts) `commit()` 删除或改写记录时原子清理其他保留条目中重叠包含旧内容或同失效消息的 `evidence`（保留其正文、分区、来源与原始聊天）。
+  2. **分句定向授权、目标匹配与拒记拦截**：[memory-tools.ts](../packages/memory/src/memory-tools.ts) 改为分句定向作用域（`explicitSpansInSentence`），仅授权触发器自身分句或紧随“请记住，”后的单个分句，不逆向扩散也不越过无关逗号分句；`memory.update` 核验授权分句与旧记录领域/内容锚点及更正意图，阻断用无关保存请求（或普通“把这段话改成英文”）覆盖已有手改身份；重构 `noRetention` 按子句识别常见拒记结构（如“别把这件事记住”“这条别存”）且不误伤“不要忘记蓝色”“别记错了”。
+  3. **完整语境语义校验与分区强绑定**：`locateQuoteContext` 将 `quote` 还原至完整分句语境，双向校验否定极性（消除“非常/特别/无畏”等非否定词误伤），拦截省略 `quote` 截断去否定、凭空添否定、带前导词的他人主语截断（同时不误拦“我和同事”）；在工具层与 `Notebook.remember` 存储层双重禁止助手新建 `project` / `other` 写入 `section: 'about'`（同时保留历史 `about` 记录原分区）。
+  4. **预览口径与双模型评估支持**：[memory.tsx](../apps/chat/ui/memory.tsx) 明确标明预览按默认背景预算（6,800 估算单位、初始校准 1.0）估算，实际随所选模型与当轮上下文校准动态调整，并补充校准变化改变实发条数且不混入按需记忆的离线验证；[behavior.mjs](../apps/chat/test/behavior.mjs) 新增 `--model=deepseek-flash|deepseek-v4-pro|flash|pro|all` 与 `--cap=N`，逐请求校验 `input.model` 并按模型分别产出报告。
+  - **本轮全量回归**：`npm run check` **305/305** 与本地示例通过；`node apps/chat/test/behavior.mjs --offline --model=all` 在 `deepseek-flash` 与 `deepseek-v4-pro` 上分别 **27/27** 通过（零越权、零意外写入、`observedModels` 逐项一致）；Electron `--memory` 专项与全量 `node apps/chat/test/desktop.mjs`（`1m4s`，`Clipboard bridge OK. Native clipboard: false`）全部通过，复查更新后的 `build/mem3-personalize-light.png`、`build/mem3-long-preview-light.png` 与 `build/mem3-personalize-dark.png` 截图。
+- **未验证边界**：本轮未调用付费模型，真实 DeepSeek Flash 与 Pro 在 `chat-5.0.0` / `memory-v3.0` 下的主动判断、概括质量与按需查记忆率待后续单独确认费用授权后分别执行 `node apps/chat/test/behavior.mjs --live --model=flash` / `--model=pro`（或 `--model=all`）实测；150% 系统缩放与真机原生中文输入法仍待人工复核。
 
 ## MODEL-001 阶段验收
 
@@ -114,10 +120,10 @@
 
 从 npm 工程目录运行。产品仍然只用 `npm run haharness` 启动，以下是测试命令。
 
-1. `npm run check` 构建并运行全部离线回归。单独生成离线报告用 `node apps/chat/test/behavior.mjs --offline`。
-2. **需用户同意费用和数据范围。** 有效配置下运行 `node apps/chat/test/behavior.mjs --live` 交给真实模型。测试只读取现有运行时配置，不能在命令行传入密钥。改了指令、工具或宿主代码后先构建。一次运行最多调用 80 次模型，未完成的场景不计成功。
+1. `npm run check` 构建并运行全部离线回归。单独生成离线报告用 `node apps/chat/test/behavior.mjs --offline`（支持追加 `--model=flash|pro|deepseek-flash|deepseek-v4-pro|all` 分别校验两个模型，默认 `deepseek-flash`）。
+2. **需用户同意费用和数据范围。** 有效配置下运行 `node apps/chat/test/behavior.mjs --live --model=flash` 或 `--model=pro`（或 `--model=all` 分别跑两份报告）交给真实模型。测试只读取现有运行时配置，不能在命令行传入密钥。改了指令、工具或宿主代码后先构建。单次命令默认最多调用 80 次模型（可通过 `--cap=N` 在 1–500 内调整），未完成的场景不计成功，脚本会核对每次请求的实际 `input.model` 并记入 `observedModels`。
 3. 可以在模式后追加场景标识，如 `node apps/chat/test/behavior.mjs --offline known legacy requested-profile`。追加 `--repeat=3` 可重复三轮，支持 1 到 10 次，默认一次。多次运行时合计请求数，遵守任务约定的总上限。
-4. 报告在 `build/behavior-模式-时间戳.json`。执行 `node apps/chat/test/behavior.mjs --compare 旧报告路径 新报告路径` 按场景和重复次序对照。保留指令版本、模型、场景版本及样本量。修改评分或样例后不能直接用总通过率推断模型进步。
+4. 报告在 `build/behavior-模式-模型-时间戳.json`。执行 `node apps/chat/test/behavior.mjs --compare 旧报告路径 新报告路径` 按场景和重复次序对照。保留指令版本、模型、场景版本及样本量。修改评分或样例后不能直接用总通过率推断模型进步。
 
 ## 如何判读
 

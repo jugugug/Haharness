@@ -212,7 +212,8 @@ export async function checkMemory3Desktop(page, app, restart) {
   await dialog().getByRole('button', { name: /展开全文（1000 字）/ }).first().click();
   await dialog().getByRole('button', { name: '收起', exact: true }).first().click();
   await dialog().locator('.instruction-preview summary').click();
-  await dialog().locator('.instruction-preview').getByText(/另有 \d+ 条超出默认背景容量/).waitFor();
+  await dialog().locator('.instruction-preview').getByText(/6,800 估算单位、初始校准 1\.0/).waitFor();
+  await dialog().locator('.instruction-preview').getByText(/按默认估算另有 \d+ 条超出背景容量/).waitFor();
   await dialog().locator('.preview-list').getByText('小竹').waitFor();
   await page.screenshot({ path: 'build/mem3-long-preview-light.png', scale: 'css' });
 

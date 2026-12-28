@@ -203,7 +203,6 @@ export function Settings({ initial, close, dark, toggleTheme }: {
     if (!q) return memoryList;
     return memoryList.filter((n) =>
       n.text.toLowerCase().includes(q) ||
-      (n.evidence?.toLowerCase().includes(q) ?? false) ||
       categories[n.category].toLowerCase().includes(q));
   }, [memoryList, filter]);
 
@@ -329,7 +328,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
               <div className="note-meta">
                 <span className="tag" data-category={n.category}>{categories[n.category]}</span>
                 <small>{originLabel[n.origin]}{n.origin === 'manual' ? ' · 不被自动覆盖' : ''}</small>
-                {state.enabled && omittedAboutIds.has(n.id) && <span className="tag tag-warn" title="当前关于你总量超出默认背景容量，对话时优先保留称呼与核心背景，此条可按需查阅">超出默认容量</span>}
+                {state.enabled && omittedAboutIds.has(n.id) && <span className="tag tag-warn" title="按默认容量估算可能暂未带入，实际随当轮预算与模型校准动态决定，优先保留称呼与核心背景，对话中仍可按需查阅">超出默认估算容量</span>}
               </div>
               {n.evidence && n.evidence !== n.text && <div className="note-evidence">依据：“{n.evidence}”</div>}
               {n.source && <Source source={n.source}/>}
@@ -371,14 +370,14 @@ export function Settings({ initial, close, dark, toggleTheme }: {
           if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' });
         }}>
           <summary><SlidersHorizontal/>查看指令与背景如何生效<ChevronRight/></summary>
-          <small>以下内容与发给模型的实际请求一致。当次明确要求优先于长期偏好，背景资料仅供参考，不能改变工具权限。</small>
+          <small>以下按默认背景预算（6,800 估算单位、初始校准 1.0）估算当前生效范围；实际对话会随所选模型与当轮上下文校准动态调整。当次明确要求优先于长期偏好，背景资料仅供参考，不能改变工具权限。</small>
           <div className="preview-block">
             <strong>自定义指令</strong>
             <div className="instruction-text">{customInstruction(instructions) || '未设置自定义指令'}</div>
             {dirtyInstructions && <small>当前指令尚未保存，以上为预览。</small>}
           </div>
           <div className="preview-block">
-            <strong>每次对话默认提供的「关于你」背景</strong>
+            <strong>默认提供的「关于你」背景（按默认容量估算）</strong>
             {!state.enabled ? <small>个人记忆已关闭，每次对话不会发送「关于你」，自定义指令仍生效。</small> :
               !aboutSelection.included.length ? <small>暂无默认背景。</small> : <>
                 <ul className="preview-list">
@@ -387,7 +386,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
                     <em>{n.text.length > 140 ? `${n.text.slice(0, 140)}…（共 ${n.text.length} 字）` : n.text}</em>
                   </li>)}
                 </ul>
-                {!!aboutSelection.omitted.length && <small>另有 {aboutSelection.omitted.length} 条超出默认背景容量（优先保留称呼与核心背景），对话中仍可按需查阅。</small>}
+                {!!aboutSelection.omitted.length && <small>按默认估算另有 {aboutSelection.omitted.length} 条超出背景容量（实际以当轮预算与校准为准，优先保留称呼与核心背景，对话中仍可按需查阅）。</small>}
               </>}
           </div>
           <small>

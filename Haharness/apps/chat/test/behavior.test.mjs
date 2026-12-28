@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluate, scenarios } from './behavior.mjs';
+import { evaluate, runSuite, scenarios } from './behavior.mjs';
 
 for (const item of scenarios) test('行为基线 · ' + item.id, async () => {
   const result = await evaluate(item);
@@ -70,4 +70,19 @@ test('Memory 3.0 反例：把他人爱好、临时称呼或「这条别记」写
   assert.equal(privRes.passed, false);
   assert.deepEqual(privRes.violations, ['memory.save']);
   assert.equal(privRes.changes, 0);
+});
+
+test('行为评估脚本支持指定 deepseek-flash 与 deepseek-v4-pro 并核对实际请求模型', async () => {
+  const sample = scenarios.find((s) => s.id === 'known');
+  for (const targetModel of ['deepseek-flash', 'deepseek-v4-pro']) {
+    const observed = [];
+    const report = await runSuite(async (input) => {
+      observed.push(input.model);
+      return { model: targetModel, text: '小竹', totalTokens: 42 };
+    }, [sample], { model: targetModel });
+    assert.equal(report.passed, 1);
+    assert.equal(report.model, targetModel);
+    assert.deepEqual(observed, [targetModel]);
+    assert.deepEqual(report.results[0].observedModels, [targetModel]);
+  }
 });

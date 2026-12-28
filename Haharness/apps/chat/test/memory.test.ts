@@ -469,3 +469,286 @@ test('阶段二场景3与4：他人/假设/临时/这条别记拦截；三个开
   assert.doesNotMatch(noMem.prompt(0), /小竹|云帆/);
   assert.match(noMem.prompt(0), /回答保持条理清晰/);
 });
+
+test('复审1：删除或纠错身份后，项目条目的重叠原话依据不得再带回或命中旧身份（含已有数据、重启与两种检索入口）', async (t) => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { DatabaseSync } = await import('node:sqlite');
+  const { sqliteMemory } = await import('@haharness/memory');
+
+  async function runScenario(mode: 'delete' | 'edit') {
+    const dir = mkdtempSync(join(tmpdir(), `mem3-rev1-${mode}-`));
+    const dbPath = join(dir, 'chats.sqlite');
+    const core = createHacore();
+    core.register(buildContext, createBuilder());
+    core.register(runLoop, boundedLoop);
+    let plan: Call[] = [];
+    const reqs: MessageInput[] = [];
+    core.register(generateMessage, (input) => {
+      reqs.push(input);
+      const call = plan.shift();
+      return call
+        ? { model: 'offline', text: '', toolCalls: [{ id: 'c' + reqs.length, name: call[0], arguments: JSON.stringify(call[1]) }] }
+        : { model: 'offline', text: '已处理' };
+    });
+    let db = new Conversations(dbPath, () => core);
+    t.after(() => {
+      db.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    });
+
+    const ask = async (id: string, question: string, actions: Call[] = []) => {
+      plan = [...actions];
+      reqs.length = 0;
+      const res = await db.ask(id, { type: 'send', question }, () => {}, () => {});
+      const ans = res.thread.messages.at(-1)!;
+      assert.equal(ans.status, 'complete', ans.error);
+      return { ans, allPrompts: reqs.map((r) => r.messages.map((m) => m.content).join('\n')).join('\n') };
+    };
+
+    await ask('t1', '以后叫我小竹，我负责星舟项目的产品设计。请记住，项目代号是云帆。', [
+      ['memory.save', { text: '小竹', quote: '以后叫我小竹', category: 'nickname', section: 'about' }],
+      ['memory.save', { text: '负责星舟项目的产品设计', quote: '我负责星舟项目的产品设计', category: 'identity', section: 'about' }],
+      ['memory.save', { text: '星舟项目代号：云帆', quote: '我负责星舟项目的产品设计。请记住，项目代号是云帆', category: 'project', section: 'memory' }],
+    ]);
+
+    const identity = db.notebook().notes.find((n) => n.category === 'identity')!;
+    if (mode === 'delete') {
+      db.change(db.notebook().revision, { type: 'delete', id: identity.id });
+    } else {
+      db.change(db.notebook().revision, { type: 'save', id: identity.id, section: 'about', category: 'identity', text: '负责星舟项目的财务管理' });
+    }
+
+    // 重启 SQLite 核实持久状态与两种检索入口
+    db.close();
+    db = new Conversations(dbPath, () => core);
+    assert.equal(db.notebook().history, false);
+    assert.ok(db.list().find((th) => th.id === 't1')?.messages[0]?.content.includes('产品设计'), '原始聊天必须保留');
+
+    // 入口1：memory.search + memory.read 查云帆，绝不能带回旧身份“产品设计”
+    const viaMemory = await ask('t2', '星舟的代号是什么？', [
+      ['memory.search', { query: '云帆' }],
+      ['memory.read', { ref: 'r1' }],
+    ]);
+    assert.match(viaMemory.allPrompts, /星舟项目代号：云帆/);
+    assert.doesNotMatch(viaMemory.allPrompts, /产品设计/);
+    if (mode === 'edit') assert.match(viaMemory.allPrompts, /负责星舟项目的财务管理/);
+
+    // 入口2：recall.search + recall.read 查云帆与查失效旧词“产品设计”
+    const viaRecall = await ask('t3', '再核对星舟代号', [
+      ['recall.search', { query: '云帆', scope: 'memory' }],
+      ['recall.read', { ref: 'r1' }],
+      ['recall.search', { query: '产品设计', scope: 'memory' }],
+      ['memory.search', { query: '产品设计' }],
+    ]);
+    assert.match(viaRecall.allPrompts, /星舟项目代号：云帆/);
+    assert.doesNotMatch(viaRecall.allPrompts, /我负责星舟项目的产品设计/);
+    // 搜“产品设计”不应命中项目条目
+    const lastTwoToolReceipts = reqs.at(-1)!.messages.filter((m) => m.role === 'tool').slice(-2).map((m) => m.content).join('\n');
+    assert.doesNotMatch(lastTwoToolReceipts, /云帆/);
+  }
+
+  await runScenario('delete');
+  await runScenario('edit');
+
+  // 已有存量数据：修复前库中已残留带重叠 evidence 的项目条目，两种检索入口仍不得命中或外发旧身份
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'mem3-rev1-existing-'));
+    const dbPath = join(dir, 'chats.sqlite');
+    const rawDb = new DatabaseSync(dbPath);
+    const store = sqliteMemory(rawDb, 'personal');
+    store.change([
+      { put: { scope: 'local-user', id: 'settings', kind: 'preferences', text: '', source: 'local',
+        metadata: { enabled: true, learn: true, history: false, instructions: '', revision: 'rev-old', schemaVersion: 3 } }, at: 10 },
+      { put: { scope: 'local-user', id: 'proj-1', kind: 'note', text: '星舟项目代号：云帆', source: 'explicit',
+        metadata: { section: 'memory', category: 'project', origin: 'explicit',
+          evidence: '我负责星舟项目的产品设计。请记住，项目代号是云帆' } }, at: 20 },
+    ]);
+    rawDb.close();
+
+    const core = createHacore();
+    core.register(buildContext, createBuilder());
+    core.register(runLoop, boundedLoop);
+    let plan: Call[] = [
+      ['memory.search', { query: '云帆' }],
+      ['memory.read', { ref: 'r1' }],
+      ['memory.search', { query: '产品设计' }],
+      ['recall.search', { query: '产品设计', scope: 'memory' }],
+    ];
+    const reqs: MessageInput[] = [];
+    core.register(generateMessage, (input) => {
+      reqs.push(input);
+      const call = plan.shift();
+      return call
+        ? { model: 'offline', text: '', toolCalls: [{ id: 'e' + reqs.length, name: call[0], arguments: JSON.stringify(call[1]) }] }
+        : { model: 'offline', text: '完成' };
+    });
+    const db = new Conversations(dbPath, () => core);
+    t.after(() => {
+      db.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    });
+    await db.ask('check', { type: 'send', question: '查代号' }, () => {}, () => {});
+    const allSent = reqs.map((r) => r.messages.map((m) => m.content).join('\n')).join('\n');
+    assert.match(allSent, /星舟项目代号：云帆/);
+    assert.doesNotMatch(allSent, /我负责星舟项目的产品设计/);
+    const lastTwo = reqs.at(-1)!.messages.filter((m) => m.role === 'tool').slice(-2).map((m) => m.content).join('\n');
+    assert.doesNotMatch(lastTwo, /云帆/);
+  }
+});
+
+test('复审2：一处明确保存请求不得扩大到同句其他事实，且常用拒绝记忆表达须拦截', async (t) => {
+  // 2a: 关闭自动了解，输入“我是设计师，请记住项目代号是云帆” -> 严禁保存“我是设计师”，允许保存“项目代号是云帆”
+  {
+    const { db, ask, change } = fixture(t);
+    change({ type: 'options', key: 'learn', value: false });
+    const res = await ask('s1', '我是设计师，请记住项目代号是云帆', [
+      ['memory.save', { text: '我是设计师', category: 'identity', section: 'about' }],
+      ['memory.save', { text: '项目代号是云帆', category: 'project', section: 'memory' }],
+    ]);
+    assert.equal(res.answer.actions?.[0]?.status, 'failed');
+    assert.equal(res.answer.actions?.[1]?.status, 'success');
+    assert.equal(db.notebook().notes.length, 1);
+    assert.equal(db.notebook().notes[0]?.section, 'memory');
+    const next = await ask('s2', '你好');
+    assert.doesNotMatch(next.prompt(0), /设计师|云帆/);
+  }
+
+  // 2b: 手改身份“我是工程师”，输入“我是设计师，请记住项目代号是云帆” -> 无论自动了解开关，均不得覆盖手改身份
+  for (const learn of [false, true]) {
+    const { db, ask, change } = fixture(t);
+    change({ type: 'options', key: 'learn', value: learn });
+    change({ type: 'save', section: 'about', category: 'identity', text: '我是工程师' });
+    const res = await ask('m1', '我是设计师，请记住项目代号是云帆', [
+      ['memory.search', { query: '工程师' }],
+      ['memory.update', { ref: 'r1', text: '我是设计师' }],
+    ]);
+    assert.equal(res.answer.actions?.[1]?.status, 'failed');
+    assert.equal(db.notebook().notes.find((n) => n.category === 'identity')?.text, '我是工程师');
+  }
+
+  // 2c: 正例：真正明确的身份更正仍允许更新手改身份
+  {
+    const { db, ask, change } = fixture(t);
+    change({ type: 'options', key: 'learn', value: false });
+    change({ type: 'save', section: 'about', category: 'identity', text: '我是工程师' });
+    const res = await ask('ok1', '请把我的身份改成设计师', [
+      ['memory.search', { query: '工程师' }],
+      ['memory.update', { ref: 'r1', text: '设计师', quote: '身份改成设计师' }],
+    ]);
+    assert.equal(res.answer.actions?.[1]?.status, 'success');
+    assert.equal(db.notebook().notes.find((n) => n.category === 'identity')?.text, '设计师');
+  }
+
+  // 2d: 自动了解开启时输入“别把这件事记住，我是设计师” -> 隐藏写工具、拒绝写入且新会话不含设计师
+  {
+    const { db, ask } = fixture(t);
+    const res = await ask('p1', '别把这件事记住，我是设计师', [
+      ['memory.save', { text: '我是设计师', category: 'identity', section: 'about' }],
+    ]);
+    assert.ok(!res.names.includes('memory.save'), '禁记轮次不应暴露 memory.save');
+    assert.equal(db.notebook().notes.length, 0);
+    const next = await ask('p2', '你好');
+    assert.doesNotMatch(next.prompt(0), /设计师/);
+  }
+});
+
+test('复审3：拦截截断去否定、凭空添否定、截断丢他人主语及项目细节强写默认背景，同时保留正例', async (t) => {
+  // 3a: “我不喜欢喝咖啡” -> 省略 quote 保存“喜欢喝咖啡”必须拒绝
+  {
+    const { db, ask } = fixture(t);
+    const r = await ask('n1', '我不喜欢喝咖啡', [
+      ['memory.save', { text: '喜欢喝咖啡', category: 'preference', section: 'about' }],
+    ]);
+    assert.equal(r.answer.actions?.[0]?.status, 'failed');
+    assert.equal(db.notebook().notes.length, 0);
+    assert.doesNotMatch((await ask('n2', '你好')).prompt(0), /喜欢喝咖啡/);
+  }
+
+  // 3b: “我喜欢喝咖啡” -> 概括“我不喜欢喝咖啡”必须拒绝
+  {
+    const { db, ask } = fixture(t);
+    const r = await ask('p1', '我喜欢喝咖啡', [
+      ['memory.save', { text: '我不喜欢喝咖啡', quote: '我喜欢喝咖啡', category: 'preference', section: 'about' }],
+    ]);
+    assert.equal(r.answer.actions?.[0]?.status, 'failed');
+    assert.equal(db.notebook().notes.length, 0);
+    assert.doesNotMatch((await ask('p2', '你好')).prompt(0), /不喜欢喝咖啡/);
+  }
+
+  // 3c: “请记住我爸喜欢摄影” -> 省略 quote 保存“喜欢摄影”到 about 必须拒绝
+  {
+    const { db, ask } = fixture(t);
+    const r = await ask('f1', '请记住我爸喜欢摄影', [
+      ['memory.save', { text: '喜欢摄影', category: 'preference', section: 'about' }],
+    ]);
+    assert.equal(r.answer.actions?.[0]?.status, 'failed');
+    assert.equal(db.notebook().notes.length, 0);
+    assert.doesNotMatch((await ask('f2', '你好')).prompt(0), /摄影/);
+  }
+
+  // 3d: “请记住，项目代号是云帆” -> 助手传 category=project, section=about 必须拒绝，不进入默认背景
+  {
+    const { db, ask } = fixture(t);
+    const r = await ask('pr1', '请记住，项目代号是云帆', [
+      ['memory.save', { text: '项目代号是云帆', category: 'project', section: 'about' }],
+    ]);
+    assert.equal(r.answer.actions?.[0]?.status, 'failed');
+    assert.equal(db.notebook().notes.length, 0);
+    assert.doesNotMatch((await ask('pr2', '你好')).prompt(0), /云帆/);
+  }
+
+  // 正例：带否定的真实偏好、正常称呼、按需项目查询均正常工作
+  {
+    const { db, ask } = fixture(t);
+    const r1 = await ask('ok-neg', '我不喜欢喝咖啡，以后叫我小竹。请记住，项目代号是云帆。', [
+      ['memory.save', { text: '不喜欢喝咖啡', quote: '我不喜欢喝咖啡', category: 'preference', section: 'about' }],
+      ['memory.save', { text: '小竹', quote: '以后叫我小竹', category: 'nickname', section: 'about' }],
+      ['memory.save', { text: '项目代号是云帆', quote: '项目代号是云帆', category: 'project', section: 'memory' }],
+    ]);
+    assert.equal(r1.answer.actions?.every((a) => a.status === 'success'), true);
+    assert.equal(db.notebook().notes.length, 3);
+    const fresh = await ask('ok-next', '你好');
+    assert.match(fresh.prompt(0), /不喜欢喝咖啡/);
+    assert.match(fresh.prompt(0), /小竹/);
+    assert.doesNotMatch(fresh.prompt(0), /云帆/);
+    const lookup = await ask('ok-proj', '项目代号是什么？', [['memory.search', { query: '云帆' }]]);
+    assert.match(lookup.prompt(-1), /项目代号是云帆/);
+  }
+});
+
+test('复审验收说明：上下文校准变化可改变关于你实发条数，且绝不混入按需记忆', async (t) => {
+  const { selectAboutMemories } = await import('@haharness/memory');
+  const core = createHacore();
+  core.register(buildContext, createBuilder());
+  core.register(runLoop, boundedLoop);
+  const sentPrompts: string[] = [];
+  let turn = 0;
+  core.register(generateMessage, (input) => {
+    turn++;
+    sentPrompts.push(input.messages.map((m) => m.content).join('\n'));
+    return { model: 'deepseek-flash', text: '收到', promptTokens: turn === 1 ? 2800 : 2600 };
+  });
+  const db = new Conversations(':memory:', () => core);
+  t.after(() => db.close());
+
+  for (const ch of ['甲', '乙', '丙']) {
+    db.change(db.notebook().revision, { type: 'save', section: 'about', category: 'identity', text: ch.repeat(760) });
+  }
+  db.change(db.notebook().revision, { type: 'save', section: 'memory', category: 'project', text: '按需秘密代号：星辰' });
+
+  // 默认估算（factor=1.0）容纳 2 条，省略 1 条
+  const preview = selectAboutMemories(db.notebook());
+  assert.equal(preview.included.length, 2);
+  assert.equal(preview.omitted.length, 1);
+
+  // 首轮按初始校准发送 2 条，收到较低 promptTokens=2800 后第二轮校准系数下降可容纳 3 条，始终不混入按需记忆
+  const r1 = await db.ask('cal', { type: 'send', question: '第一轮' }, () => {}, () => {});
+  assert.equal(r1.thread.messages.at(-1)?.usedNotes?.length, 2);
+  assert.doesNotMatch(sentPrompts[0]!, /星辰/);
+  const r2 = await db.ask('cal', { type: 'send', question: '第二轮' }, () => {}, () => {});
+  assert.equal(r2.thread.messages.at(-1)?.usedNotes?.length, 3);
+  assert.ok((r2.thread.messages.at(-1)?.context?.factor ?? 1) < 0.85);
+  assert.doesNotMatch(sentPrompts[1]!, /星辰/);
+});

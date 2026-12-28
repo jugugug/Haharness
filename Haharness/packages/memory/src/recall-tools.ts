@@ -17,7 +17,6 @@ export interface RecallEntry {
 type Area = 'memory' | 'current' | 'history';
 interface Entry extends RecallEntry {
   area: Area;
-  searchText?: string;
 }
 interface Evidence { kind: string; id: string; updated?: number }
 export interface RecallSources {
@@ -56,7 +55,6 @@ export function recallTools(input: RecallSources) {
           section: n.section,
           id: n.id,
           text: n.text,
-          ...(n.evidence && n.evidence !== n.text && { searchText: n.text + '\n' + n.evidence }),
           title: categories[n.category],
           updated: n.updated,
         });
@@ -96,9 +94,9 @@ export function recallTools(input: RecallSources) {
         ...pageFields,
       },
       execute({ query = '', scope = 'all', offset = 0, limit = 5 }) {
-        const candidates = rows(scope).map((row) => ({ ...row, text: row.searchText ?? row.text, raw: row }));
+        const candidates = rows(scope);
         const hits = rankRecords(candidates, { text: query, limit: 1000 });
-        const page = hits.slice(offset, offset + limit).map((hit) => hit.record.raw);
+        const page = hits.slice(offset, offset + limit).map((hit) => hit.record);
         if (page.some((e) => e.localOnly)) onLocalOnly();
         const items = page.map((e) => {
           const ref = issue(key(e));

@@ -440,3 +440,83 @@ test('阶段二依据校验：允许精简概括并保留原话依据，拦截�
   assert.equal(noRetain.kit.available('memory.save', true), false);
   assert.equal((await noRetain.exec('save', { text: '小雪', quote: '以后叫我小雪', category: 'nickname' })).status, 'failed');
 });
+
+test('复审机制单测：重叠依据清理、双向分句作用域、跨目标更新隔离、否定与他人边界无误伤', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const book = new Notebook(sqliteMemory(db, 'user'));
+  const context = { core: createHacore(), signal: new AbortController().signal };
+
+  function runTurn(question: string) {
+    const refs = new Map<string, string>();
+    let seq = 0;
+    const kit = memoryTools(book, {
+      question,
+      source: { thread: 't', message: 'm-' + Math.random() },
+      refs,
+      issue(key) {
+        if (!refs.has(key)) refs.set(key, 'r' + (++seq));
+        return refs.get(key)!;
+      },
+    });
+    const catalog = createCatalog(kit.tools, () => true);
+    return {
+      kit,
+      exec: (op: string, args: Record<string, unknown> = {}) => catalog.execute('memory.' + op, args, context),
+    };
+  }
+
+  // 1. 删除 2 字称呼时，同样清理其他条目的重叠 evidence，同时保留其 text 与 source
+  let st = book.read();
+  const n1 = book.remember(st, { text: '小竹', evidence: '以后叫我小竹', origin: 'learned', source: { thread: 't', message: 'm1' }, category: 'nickname', section: 'about' })!;
+  st = book.read();
+  const n2 = book.remember(st, { text: '项目代号：云帆', evidence: '以后叫我小竹，项目代号是云帆', origin: 'explicit', source: { thread: 't', message: 'm1' }, category: 'project', section: 'memory' })!;
+  book.change(book.read().revision, { type: 'delete', id: n1.id });
+  const remained = book.read().notes.find(n => n.id === n2.id)!;
+  assert.equal(remained.text, '项目代号：云帆');
+  assert.equal(remained.evidence, undefined);
+  assert.deepEqual(remained.source, { thread: 't', message: 'm1' });
+
+  // 2. 存储层直接禁止助手新建 project/other 写入 about，允许保留旧 about(other) 记录分区
+  st = book.read();
+  assert.throws(() => book.remember(st, { text: '项目代号：星河', origin: 'explicit', source: { thread: 't', message: 'm2' }, category: 'project', section: 'about' }), /默认背景/);
+  assert.throws(() => book.remember(st, { text: '杂项记录', origin: 'explicit', source: { thread: 't', message: 'm2' }, category: 'other', section: 'about' }), /默认背景/);
+  st = book.change(book.read().revision, { type: 'save', section: 'about', category: 'other', text: '旧手填背景：在深圳工作' });
+  const legacyOther = aboutNotes(st)[0]!;
+  const updatedLegacy = book.remember(book.read(), { text: '目前在杭州工作', origin: 'explicit', source: { thread: 't', message: 'm3' }, old: legacyOther, category: 'other' });
+  assert.equal(updatedLegacy?.section, 'about');
+
+  // 3. 关闭自动了解：反向顺序“请记住项目代号是云帆，我是设计师”仅授权左分句；跨目标更新与普通“把这段话改成英文”均被拒绝
+  book.change(book.read().revision, { type: 'clear', scope: 'all' });
+  book.change(book.read().revision, { type: 'options', key: 'learn', value: false });
+  book.change(book.read().revision, { type: 'save', section: 'about', category: 'identity', text: '我是工程师' });
+
+  const reverseOrder = runTurn('请记住项目代号是云帆，我是设计师');
+  assert.equal((await reverseOrder.exec('save', { text: '我是设计师', category: 'identity', section: 'about' })).status, 'failed');
+  assert.equal((await reverseOrder.exec('save', { text: '项目代号是云帆', category: 'project', section: 'memory' })).status, 'success');
+
+  const crossTarget = runTurn('请记住，项目代号是星河');
+  await crossTarget.exec('search', { query: '工程师' });
+  assert.equal((await crossTarget.exec('update', { ref: 'r1', text: '项目代号是星河', quote: '项目代号是星河' })).status, 'failed');
+
+  const nonMemoryBa = runTurn('请把这段话改成英文');
+  assert.equal(nonMemoryBa.kit.available('memory.save', true), false);
+  await nonMemoryBa.exec('search', { query: '工程师' });
+  assert.equal((await nonMemoryBa.exec('update', { ref: 'r1', text: '改成英文', quote: '把这段话改成英文' })).status, 'failed');
+  assert.equal(aboutNotes(book.read()).find(n => n.category === 'identity')?.text, '我是工程师');
+
+  // 4. 否定极性不误伤“非常”“特别”“无畏”；他人主语含前导词仍拦截；“我和同事”不误判为纯他人；“这条别存”拦截
+  book.change(book.read().revision, { type: 'options', key: 'learn', value: true });
+  const idioms = runTurn('我非常喜欢喝乌龙茶，特别喜欢安静，我和同事负责星舟项目，项目代号是无畏');
+  assert.equal((await idioms.exec('save', { text: '喜欢喝乌龙茶', quote: '我非常喜欢喝乌龙茶', category: 'preference', section: 'about' })).status, 'success');
+  assert.equal((await idioms.exec('save', { text: '喜欢安静', quote: '特别喜欢安静', category: 'preference', section: 'about' })).status, 'success');
+  assert.equal((await idioms.exec('save', { text: '负责星舟项目', quote: '我和同事负责星舟项目', category: 'identity', section: 'about' })).status, 'success');
+  assert.equal((await idioms.exec('save', { text: '项目代号是无畏', quote: '项目代号是无畏', category: 'project', section: 'memory' })).status, 'success');
+
+  const fillerThirdParty = runTurn('请记住，其实我爸喜欢摄影');
+  assert.equal((await fillerThirdParty.exec('save', { text: '喜欢摄影', category: 'preference', section: 'about' })).status, 'failed');
+
+  const shortNoSave = runTurn('这条别存，我是设计师');
+  assert.equal(shortNoSave.kit.available('memory.save', true), false);
+  assert.equal((await shortNoSave.exec('save', { text: '我是设计师', category: 'identity', section: 'about' })).status, 'failed');
+});
