@@ -65,3 +65,11 @@
 **已复现的小缺陷 · Chat / TTS**　[语音正文提取](../Haharness/apps/chat/src/desktop/speech-text.ts)复用 `remark-parse` + `remark-gfm` + `remark-math` + `remark-rehype` 语法树提取可见正文，但未经过 `rehype-katex` 渲染。当回答中的行内或块级数学公式（`$...$` / `$$...$$`）包含未转义的 LaTeX `%` 行注释（如 `$$x + 1 % HIDDEN-TEX-COMMENT\n$$`）时，界面通过 [answers.tsx](../Haharness/apps/chat/ui/answers.tsx) 的 KaTeX 渲染不会展示注释内容，而 `speech-text.ts` 将 `language-math` 节点按原样代码文本保留，导致注释文本仍会随 TTS 请求外发。
 
 当前暂缓改动以控制 `speech-text.ts` 复杂度、避免在主进程引入 KaTeX 渲染或手写 TeX 词法解析。重看条件：后续完善数学公式朗读体验或用户反馈公式朗读带出 `%` 注释时，针对 `language-math` 节点单独处理未转义 `%` 注释（保留 `\%` 字面量）并补充针对性单测与实际 TTS 请求体回归。
+
+## TD-011 指定累计预算却未提供台账时上限失效
+
+**已离线复现 · 联调脚本**　[五阶段实测](../Haharness/apps/chat/test/model-001-live.mjs) 只在提供 `--ledger` 时检查累计预算。仅传 `--budget=1 --cap=5` 时，模拟账户检查实际触发 3 次请求。当前单批请用 `--cap` 限制请求。下次改动计量时，缺少台账应明确拒绝累计参数或采用更小上限，补充首次请求前与批内拦截测试。
+
+## TD-012 并发批次共用台账会超支和漏记
+
+**已离线复现 · 联调脚本**　[计量与写入](../Haharness/apps/chat/test/model-001-live.mjs) 在批次开始时读取余额度，结束时原子替换文件。两个隔离执行单元同时读取同一台账，上限 3，合计触发 6 次模拟请求，最终只记 3 次。当前同一台账仅串行运行，中断后先核账。下次需要并发联调前，考虑独占批次或在请求前原子预留额度，验收并发总量不超限、记录不丢失及中断恢复。两项均不影响桌面聊天，暂不改代码。
