@@ -1,26 +1,26 @@
 # Haharness Chat 下一阶段开发计划
 
-初始范围确认于 2026-12-24 · 状态更新于 2026-12-27 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
+初始范围确认于 2026-12-24 · 状态更新于 2026-12-28 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
 ## DeepSeek API 接入与能力完善 · 2026-12-27
 
-[MODEL-001](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) 五个阶段已全部完成离线实现与桌面回归验收（未发布，真实 DeepSeek API 实测待另行授权）。按[主模型与 Agent 可用能力](decisions/0021-deepseek.md)依次交付账户与安全存储、输入框选模与四档思考强度（含 TD-004 修复）、双模型共用来源与 Pro 经宿主校验引用调用 Flash 辅助识图、独立 Search/Fetch 与图片搜索/OCR、语音识别/朗读、JSON Output、Beta 前缀续写及 KV Cache 用量统计。详细验收记录见[评估说明](evaluation.md#model-001-阶段验收)。
+[MODEL-001](../../agent/completed.md#model-001-deepseek-api-接入与能力完善) 五阶段随 v0.0.8 交付，已完成离线、桌面模拟和真实接口联调。按[主模型与 Agent 可用能力](decisions/0021-deepseek.md)依次交付账户与安全存储、输入框选模与四档思考强度（含 TD-004 修复）、双模型共用来源与 Pro 经宿主校验引用调用 Flash 辅助识图、独立 Search/Fetch 与图片搜索/OCR、语音识别/朗读、JSON Output、Beta 前缀续写及 KV Cache 用量统计。详细验收记录见[评估说明](evaluation.md#model-001-阶段验收)。
 
 ## Harness 组件归属 · 2026-12-27
 
-[CORE-004 至 008](../../agent/completed.md#core-008-上下文与执行预算) 已完成开发与验收，未发布。个人记忆和统一召回由 Memory 提供，Ability 管研究、授权与发现状态。Chat 按来源装配工具，预检和执行共享 Context、Loop 的计量与控制逻辑。见[组件边界与示例](decisions/0020-components.md)和[验证记录](evaluation.md#harness-组件归属验收)。[组件收尾回归](evaluation.md#组件收尾回归)补充了记忆、可选来源和临界预算修复。原五阶段当时未纳入 DeepSeek 专项和独立文档解析组件。前者现已单独登记。
+[CORE-004 至 008](../../agent/completed.md#core-008-上下文与执行预算) 已完成开发与验收，随 v0.0.8 发布。个人记忆和统一召回由 Memory 提供，Ability 管研究、授权与发现状态。Chat 按来源装配工具，预检和执行共享 Context、Loop 的计量与控制逻辑。见[组件边界与示例](decisions/0020-components.md)和[验证记录](evaluation.md#harness-组件归属验收)。[组件收尾回归](evaluation.md#组件收尾回归)补充了记忆、可选来源和临界预算修复。原五阶段当时未纳入 DeepSeek 专项和独立文档解析组件。前者现已单独登记。
 
 ## 跨模块发现 · 2026-12-27
 
-前三阶段已完成，未发布。按[决定 0019](decisions/0019-discovery.md)依次交付 [Hacore 类型目录](../../agent/completed.md#core-001-跨模块声明与发现)、[Chat 来源迁移](../../agent/completed.md#core-002-chat-迁移既有来源)、[Agent 按用途查找](../../agent/completed.md#core-003-agent-按用途查找)。见[离线、桌面与 Flash 验收](evaluation.md#跨模块发现验收)。DeepSeek 账户、模型选择与新工具后续列入 [MODEL-001](#deepseek-api-接入与能力完善--2026-12-27)。
+前三阶段已完成，随 v0.0.8 发布。按[决定 0019](decisions/0019-discovery.md)依次交付 [Hacore 类型目录](../../agent/completed.md#core-001-跨模块声明与发现)、[Chat 来源迁移](../../agent/completed.md#core-002-chat-迁移既有来源)、[Agent 按用途查找](../../agent/completed.md#core-003-agent-按用途查找)。见[离线、桌面与 Flash 验收](evaluation.md#跨模块发现验收)。DeepSeek 账户、模型选择与新工具后续列入 [MODEL-001](#deepseek-api-接入与能力完善--2026-12-27)。
 
-## 运行中追加消息与诊断入口 · 已完成三轮开发与复审修复（未发布）
+## 运行中追加消息与诊断入口 · 已完成三轮开发与复审修复（随 v0.0.8 发布）
 
 第二轮提交 `af470b6` 经独立审查后遗留的 3 项问题（[CHAT-011](../../agent/completed.md#chat-011-追加时取消可用会话资料仍发送旧文件)、[CHAT-013](../../agent/completed.md#chat-013-重新生成回滚时误发队列或丢失追加)、[CHAT-014](../../agent/completed.md#chat-014-新增研究能力时容量预检漏算)）已于 2026-12-26 完成第三轮修复（提交 `f69d3d8`），并针对 `f69d3d8` 复审发现的 `CHAT-013` 同名附件合并与顺序错乱完成专项修复（引入内部随机 UUID `Material.attachment` 与保序保守恢复），全量离线/桌面验收通过（`npm run check` **192/192**、`npm run test:desktop` 通过，详见[第三轮复审修复记录](evaluation.md#第三轮复审修复离线与桌面回归--2026-12-26)与[专项修复回归](evaluation.md#第三轮复审专项修复回归--2026-12-26)）。以下保留前两轮记录。
 
 首轮提交 `23b33ca` 独立复审后确认的第二轮修复（[CHAT-009](../../agent/completed.md#chat-009-删除附件后旧稿仍重发文件内容) 至 [CHAT-016](../../agent/completed.md#chat-016-普通追加重复显示消息和内部执行信息)，提交 `af470b6`）已于 2026-12-26 完成复现回归、修复与离线/桌面验收（`npm run check` **187/187**、`npm run test:desktop` 通过，详见[第二轮复审修复记录](evaluation.md#第二轮复审修复离线与桌面回归--2026-12-26)），补齐删除附件旧稿外发与自然续写 `localOnly` 隔离、运行中 `skipFiles` 排除、排队手动联网与 `runId` 真实终态绑定、重新生成回滚追加恢复 `rolledBackRevisions`、生效后一致性容量预检、运行中深度思考固定态与队列独立开关，以及无工具纯聊天隐藏零调用执行日志。以下保留第一轮记录。
 
-2026-12-26 按[决定 0018](decisions/0018-running-messages.md) 完成开发与联合验收（尚未发布）。[CHAT-006](../../agent/completed.md#chat-006-harness-运行中修订任务) 在 Harness 层实现结构化运行中修订（文字、文件片段、图片、引用与行内 Ability 提及共用 [validate.ts](../apps/chat/src/desktop/validate.ts)，以累计容量和任务总预算替代 2,000 字 / 8 次硬限制，按预算保留并注入已展示旧稿 `before`，支持 `taskGrants.grant` 动态授权、双向文件↔联网冲突拦截与停止后自然续写）；[CHAT-007](../../agent/completed.md#chat-007-chat-统一输入与连续消息) 合并桌面输入为唯一主输入框与右下角单一停止/发送状态机，提供单条显式独立排队卡片与三路隔离、连续气泡时间线并复验 [CHAT-005](../../agent/completed.md#chat-005-切换联网时输入框上移) 零位移；[CHAT-008](../../agent/completed.md#chat-008-chat-回答操作与诊断入口) 统一回答底部操作栏为复制回复、重新生成、更多（`···`）并提供完整 `run_trace` 与脱敏摘要降级复制。离线回归见 [running-revisions.test.ts](../apps/chat/test/running-revisions.test.ts) 与 [agent-desktop.mjs](../apps/chat/test/agent-desktop.mjs)，真实 DeepSeek 实测见[评估说明](evaluation.md#运行中修订任务与连续对话实测--2026-12-26)。下文保留历史交付范围。
+2026-12-26 按[决定 0018](decisions/0018-running-messages.md) 完成开发与联合验收（随 v0.0.8 发布）。[CHAT-006](../../agent/completed.md#chat-006-harness-运行中修订任务) 在 Harness 层实现结构化运行中修订（文字、文件片段、图片、引用与行内 Ability 提及共用 [validate.ts](../apps/chat/src/desktop/validate.ts)，以累计容量和任务总预算替代 2,000 字 / 8 次硬限制，按预算保留并注入已展示旧稿 `before`，支持 `taskGrants.grant` 动态授权、双向文件↔联网冲突拦截与停止后自然续写）；[CHAT-007](../../agent/completed.md#chat-007-chat-统一输入与连续消息) 合并桌面输入为唯一主输入框与右下角单一停止/发送状态机，提供单条显式独立排队卡片与三路隔离、连续气泡时间线并复验 [CHAT-005](../../agent/completed.md#chat-005-切换联网时输入框上移) 零位移；[CHAT-008](../../agent/completed.md#chat-008-chat-回答操作与诊断入口) 统一回答底部操作栏为复制回复、重新生成、更多（`···`）并提供完整 `run_trace` 与脱敏摘要降级复制。离线回归见 [running-revisions.test.ts](../apps/chat/test/running-revisions.test.ts) 与 [agent-desktop.mjs](../apps/chat/test/agent-desktop.mjs)，真实 DeepSeek 实测见[评估说明](evaluation.md#运行中修订任务与连续对话实测--2026-12-26)。下文保留历史交付范围。
 
 ## 轻量 Task · v0.0.6
 
@@ -119,7 +119,7 @@
 
 ## 深度思考开关
 
-以下为早期单模型交付记录。新增档位与选模的验收见[MODEL-001 第二阶段](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善)。
+以下为早期单模型交付记录。新增档位与选模的验收见[MODEL-001 第二阶段](../../agent/completed.md#model-001-deepseek-api-接入与能力完善)。
 
 **第二阶段已实现**　[协议适配](../packages/model/src/deepseek/chat.ts) · [回传与拒绝测试](../packages/model/test/message.test.ts) · [真实模型验证](../apps/chat/test/thinking.mjs)。按发送选择，默认关闭，思考与联网权限独立。状态以真实响应片段确认。[决策 0008](decisions/0008-chat-turns.md)
 

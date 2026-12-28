@@ -4,55 +4,61 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## MODEL-001 DeepSeek API 接入与能力完善
+
+**已完成 · 2026-12-28 · [v0.0.8](../CHANGELOG.md#v008)**　原有单模型与环境变量配置无法满足桌面选模和独立服务需求。按[决定 0021](../Haharness/docs/decisions/0021-deepseek.md)交付[账户和凭据](../Haharness/apps/chat/src/desktop/account.ts)（7fe7ccd）、双模型与思考档位（dae1266）、辅助识图（ba827c1）、搜索与 OCR（5ec794b）、语音及其他[模型能力](../Haharness/packages/model/src/deepseek/)（bc6b12e）。后续修复至 4c6ca9a，实测脚本复审修复 ee0616a。
+
+[阶段验收](../Haharness/docs/evaluation.md#model-001-阶段验收)覆盖离线、Electron 模拟和五阶段实测。上轮报告 168/300 次请求，授权已结束。[脚本回归](../Haharness/apps/chat/test/model-001-live.test.ts)只用模拟数据，未按新断言重跑付费测试。公式朗读和台账限制见 [TD-010 至 TD-012](technical-debt.md)，物理音频设备与系统凭据存储仍需人工复核。
+
 ## CORE-011 追加预检与回执容量
 
-**已完成 · 2026-12-27 · 未发布**　[追加预检](../Haharness/apps/chat/src/desktop/conversations.ts) 按新修订的任务状态、写工具、历史及摘录试算。摘要超限进入[正式请求降级流程](../Haharness/apps/chat/src/chat.ts)，最小内容也不够时先拒绝追加。[工具结果](../Haharness/packages/context/src/projection.ts) 按宿主计数器检验真实候选，避免把剩余额度直接当字节。见[验收记录](../Haharness/docs/evaluation.md#组件收尾回归)、[临界测试](../Haharness/apps/chat/test/discovery.test.ts)及 [TD-004 剩余限制](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　[追加预检](../Haharness/apps/chat/src/desktop/conversations.ts) 按新修订的任务状态、写工具、历史及摘录试算。摘要超限进入[正式请求降级流程](../Haharness/apps/chat/src/chat.ts)，最小内容也不够时先拒绝追加。[工具结果](../Haharness/packages/context/src/projection.ts) 按宿主计数器检验真实候选，避免把剩余额度直接当字节。见[验收记录](../Haharness/docs/evaluation.md#组件收尾回归)、[临界测试](../Haharness/apps/chat/test/discovery.test.ts)及 [TD-004 剩余限制](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。
 
 ## CORE-010 可选来源与提示
 
-**已完成 · 2026-12-27 · 未发布**　`dd76d91` · [Chat 指令](../Haharness/apps/chat/src/desktop/instructions.ts) 升至 `chat-4.8.1`，记忆与召回提示按任务可见目录生成，浏览历史的具体工具由宿主提供。仅绑定申请工具时接入申请通道。逐一移除记忆、历史、权限来源的[回归](../Haharness/apps/chat/test/discovery.test.ts)验证提示、查找结果、基础资料和用户主动提及。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　`dd76d91` · [Chat 指令](../Haharness/apps/chat/src/desktop/instructions.ts) 升至 `chat-4.8.1`，记忆与召回提示按任务可见目录生成，浏览历史的具体工具由宿主提供。仅绑定申请工具时接入申请通道。逐一移除记忆、历史、权限来源的[回归](../Haharness/apps/chat/test/discovery.test.ts)验证提示、查找结果、基础资料和用户主动提及。
 
 ## CORE-009 记忆写入与召回一致性
 
-**已完成 · 2026-12-27 · 未发布**　`5846be6` · [Chat](../Haharness/apps/chat/src/desktop/history.ts) 按检索使用的用户正文排除遗忘关联轮次，含旧版追加。新增记忆使旧概览失效，更新和删除同时遮蔽旧读取，未写入不触发。见[跨会话与同轮测试](../Haharness/apps/chat/test/memory.test.ts)。[Memory 独立测试](../Haharness/packages/memory/test/personal.test.ts)覆盖明确禁止记忆时直接保存与更新失败。未删除原聊天，无法从已删除的记忆重建过去漏记的关联。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　`5846be6` · [Chat](../Haharness/apps/chat/src/desktop/history.ts) 按检索使用的用户正文排除遗忘关联轮次，含旧版追加。新增记忆使旧概览失效，更新和删除同时遮蔽旧读取，未写入不触发。见[跨会话与同轮测试](../Haharness/apps/chat/test/memory.test.ts)。[Memory 独立测试](../Haharness/packages/memory/test/personal.test.ts)覆盖明确禁止记忆时直接保存与更新失败。未删除原聊天，无法从已删除的记忆重建过去漏记的关联。
 
 ## CORE-008 上下文与执行预算
 
-**已完成 · 2026-12-27 · 未发布**　[Chat 预算](../Haharness/apps/chat/src/budget.ts) 复用 [Context](../Haharness/packages/context/test/projection.test.ts) 的计数器与回执压缩、[Loop](../Haharness/packages/loop/test/control.test.ts) 的控制与剩余额度。离线 226/226、本地示例、Electron 回归通过。五阶段[合并实测](../Haharness/docs/evaluation.md#harness-组件归属验收)共 176 次 DeepSeek 请求，62 个场景断言通过，另记录一处模型附带计数偏差。工具未完成时仍依赖估算，见 [TD-004](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　[Chat 预算](../Haharness/apps/chat/src/budget.ts) 复用 [Context](../Haharness/packages/context/test/projection.test.ts) 的计数器与回执压缩、[Loop](../Haharness/packages/loop/test/control.test.ts) 的控制与剩余额度。离线 226/226、本地示例、Electron 回归通过。五阶段[合并实测](../Haharness/docs/evaluation.md#harness-组件归属验收)共 176 次 DeepSeek 请求，62 个场景断言通过，另记录一处模型附带计数偏差。工具未完成时仍依赖估算，见 [TD-004](technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径)。
 
 ## CORE-007 来源声明与装配
 
-**已完成 · 2026-12-27 · 未发布**　`d8b3233`　[Chat 装配](../Haharness/apps/chat/src/desktop/sources.ts)以绑定工具和宿主策略决定可见性。Task 与研究可缺省，未声明开放策略的工具不会自动出现。[来源回归](../Haharness/apps/chat/test/discovery.test.ts)、219 项离线测试、示例及 Electron 通过。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　`d8b3233`　[Chat 装配](../Haharness/apps/chat/src/desktop/sources.ts)以绑定工具和宿主策略决定可见性。Task 与研究可缺省，未声明开放策略的工具不会自动出现。[来源回归](../Haharness/apps/chat/test/discovery.test.ts)、219 项离线测试、示例及 Electron 通过。
 
 ## CORE-006 研究与能力申请
 
-**已完成 · 2026-12-27 · 未发布**　`f83df98`　[Ability](../Haharness/packages/ability/README.md) 提供研究工作区、申请与发现状态。Chat 注入确认、可见范围和进度回调。新增[独立用例](../Haharness/packages/ability/test/session.test.ts)，217 项离线测试及示例通过。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　`f83df98`　[Ability](../Haharness/packages/ability/README.md) 提供研究工作区、申请与发现状态。Chat 注入确认、可见范围和进度回调。新增[独立用例](../Haharness/packages/ability/test/session.test.ts)，217 项离线测试及示例通过。
 
 ## CORE-005 统一召回与来源
 
-**已完成 · 2026-12-27 · 未发布**　`03c83a8`　[统一召回](../Haharness/packages/memory/src/recall-tools.ts)接收 Chat 筛选的可见前缀、未完成稿和历史。概览遵守历史开关。新增[撤权、引用和遗忘原子性回归](../Haharness/packages/memory/test/personal.test.ts)，214 项离线测试及示例通过。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　`03c83a8`　[统一召回](../Haharness/packages/memory/src/recall-tools.ts)接收 Chat 筛选的可见前缀、未完成稿和历史。概览遵守历史开关。新增[撤权、引用和遗忘原子性回归](../Haharness/packages/memory/test/personal.test.ts)，214 项离线测试及示例通过。
 
 ## CORE-004 个人记忆归位
 
-**已完成 · 2026-12-27 · 未发布**　`e8e6c36`　[个人记忆](../Haharness/packages/memory/README.md)接管 Notebook、五个工具、基础候选与使用说明。宿主提供关联标识和确认回调。新增[无 Chat 测试](../Haharness/packages/memory/test/personal.test.ts)，离线 212 项及示例通过。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　`e8e6c36`　[个人记忆](../Haharness/packages/memory/README.md)接管 Notebook、五个工具、基础候选与使用说明。宿主提供关联标识和确认回调。新增[无 Chat 测试](../Haharness/packages/memory/test/personal.test.ts)，离线 212 项及示例通过。
 
 ## CORE-003 Agent 按用途查找
 
-**已完成 · 2026-12-27 · 未发布**　原先模型需要提前收到所有可调用工具。现在 [Ability](../Haharness/packages/ability/src/agent.ts) 支持按用途找工具、公开说明和可申请项。[任务发现](../Haharness/packages/ability/src/session.ts) 按 Chat 的开放范围先筛权限、保留常用操作，下一步按预算提供新定义。用户拒绝、修订或撤权后重新过滤。默认用本地词法匹配，新增只读操作以虚构来源验证，查找可能增加一次或多次模型请求。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　原先模型需要提前收到所有可调用工具。现在 [Ability](../Haharness/packages/ability/src/agent.ts) 支持按用途找工具、公开说明和可申请项。[任务发现](../Haharness/packages/ability/src/session.ts) 按 Chat 的开放范围先筛权限、保留常用操作，下一步按预算提供新定义。用户拒绝、修订或撤权后重新过滤。默认用本地词法匹配，新增只读操作以虚构来源验证，查找可能增加一次或多次模型请求。
 
 [专项用例](../Haharness/apps/chat/test/agent.test.ts) 和 `npm run check` 211/211、本地示例及 Electron 模拟网络回归通过。真实 Flash 最终对照 11/11，新问法 6/6。调试与验收累计 114 次模型请求，未使用真实网页或日常资料。见[验证记录](../Haharness/docs/evaluation.md#跨模块发现验收)与[回退方式](../Haharness/docs/decisions/0019-discovery.md#代价与回退)。
 
 ## CORE-002 Chat 迁移既有来源
 
-**已完成 · 2026-12-27 · 未发布**　[Chat](../Haharness/apps/chat/src/desktop/sources.ts) 按同一份装配生成提及、申请和任务工具，预检复用可见性规则。缺少网页实现时隐藏依赖项并拒绝联网。迁移前后五种请求的完整工具定义、系统说明与菜单相同。见 [0019](../Haharness/docs/decisions/0019-discovery.md) 和[回归用例](../Haharness/apps/chat/test/discovery.test.ts)。`npm run check` 198/198 与本地示例通过，Electron 模拟网络回归通过，未写系统剪贴板。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　[Chat](../Haharness/apps/chat/src/desktop/sources.ts) 按同一份装配生成提及、申请和任务工具，预检复用可见性规则。缺少网页实现时隐藏依赖项并拒绝联网。迁移前后五种请求的完整工具定义、系统说明与菜单相同。见 [0019](../Haharness/docs/decisions/0019-discovery.md) 和[回归用例](../Haharness/apps/chat/test/discovery.test.ts)。`npm run check` 198/198 与本地示例通过，Electron 模拟网络回归通过，未写系统剪贴板。
 
 ## CORE-001 跨模块声明与发现
 
-**已完成 · 2026-12-27 · 未发布**　同类型对象分布在不同业务模块。[Hacore](../Haharness/packages/hacore/src/directory.ts) 保留原有 Capability，新增可选来源装配与只读类型查询。[装配测试](../Haharness/packages/hacore/test/directory.test.ts)和[类型测试](../Haharness/packages/hacore/test/directory.types.ts)覆盖多类型、身份冲突、隔离、延迟加载、安装期与失败回滚。无模型示例与 `npm run check` 195/195 通过。见 [0019](../Haharness/docs/decisions/0019-discovery.md)。此步未切换 Chat。
+**已完成 · 2026-12-27 · [v0.0.8](../CHANGELOG.md#v008)**　同类型对象分布在不同业务模块。[Hacore](../Haharness/packages/hacore/src/directory.ts) 保留原有 Capability，新增可选来源装配与只读类型查询。[装配测试](../Haharness/packages/hacore/test/directory.test.ts)和[类型测试](../Haharness/packages/hacore/test/directory.types.ts)覆盖多类型、身份冲突、隔离、延迟加载、安装期与失败回滚。无模型示例与 `npm run check` 195/195 通过。见 [0019](../Haharness/docs/decisions/0019-discovery.md)。此步未切换 Chat。
 
 ## CHAT-016 普通追加重复显示消息和内部执行信息
 
-**2026-12-26 · 未发布 · 第二轮修复 · 桌面 Chat / 连续消息展示**　关联 [CHAT-007](#chat-007-chat-统一输入与连续消息) 与[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。基线 `23b33ca` 中，无工具普通聊天仅因发生修订就会默认展开 `.run-log`，显示「工具调用 · 0 次」、原始要求、步数、预算提示并重复展示追加气泡全文。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 第二轮修复 · 桌面 Chat / 连续消息展示**　关联 [CHAT-007](#chat-007-chat-统一输入与连续消息) 与[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。基线 `23b33ca` 中，无工具普通聊天仅因发生修订就会默认展开 `.run-log`，显示「工具调用 · 0 次」、原始要求、步数、预算提示并重复展示追加气泡全文。
 
 **修复**　在 [execution.tsx](../Haharness/apps/chat/ui/execution.tsx) 收紧 `.run-log` 渲染条件为 `actions.length > 0 || !!progress?.excess?.length || !!recovered || failed || !!progress?.resumed`：无工具普通追加在生成中、完成后与重开后均不再渲染零调用日志行，不重复用户追加文案；保留连续气泡顺序、底层 `run_trace` 与「更多（`···`）」诊断入口，真实工具调用、Task 进度、授权确认、恢复与失败记录继续完整展示。
 
@@ -60,7 +66,7 @@
 
 ## CHAT-015 追加时深度思考开关与实际请求不一致
 
-**2026-12-26 · 未发布 · 第二轮修复 · 桌面 Chat / 思考设置**　关联 [CHAT-007](#chat-007-chat-统一输入与连续消息) 与[决定 0008](../Haharness/docs/decisions/0008-chat-turns.md)、[0018](../Haharness/docs/decisions/0018-running-messages.md)。基线 `23b33ca` 在运行中仍允许切换主框「深度思考」并显示选中态，但追加请求不会改变本轮固定的思考模式，造成界面与实际请求矛盾。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 第二轮修复 · 桌面 Chat / 思考设置**　关联 [CHAT-007](#chat-007-chat-统一输入与连续消息) 与[决定 0008](../Haharness/docs/decisions/0008-chat-turns.md)、[0018](../Haharness/docs/decisions/0018-running-messages.md)。基线 `23b33ca` 在运行中仍允许切换主框「深度思考」并显示选中态，但追加请求不会改变本轮固定的思考模式，造成界面与实际请求矛盾。
 
 **修复**　沿用[本轮固定选择](../Haharness/docs/decisions/0008-chat-turns.md)：[conversation.tsx](../Haharness/apps/chat/ui/conversation.tsx) 与 [main.tsx](../Haharness/apps/chat/ui/main.tsx) 在生成中将主框「深度思考」按钮置为禁用态并如实反映当前运行任务的固定值（`aria-pressed={runningThinking}`）与明确说明提示（零布局位移，保留 [CHAT-005](#chat-005-切换联网时输入框上移)）；同时在独立 `QueueCard` 上提供独立的「深度思考」开关（`.queue-think`），仅作用于该条排队消息而不影响当前运行任务。
 
@@ -68,7 +74,7 @@
 
 ## CHAT-014 新增研究能力时容量预检漏算
 
-**2026-12-26 · 未发布 · 第二轮修复 · CHAT-006 / 修订原子性与上下文预算**　关联 [CHAT-006](#chat-006-harness-运行中修订任务)。基线 `23b33ca` 中，修订容量预检使用旧授权的系统提示与工具目录，且未计入既有工作步骤与修订后 `superseded`/`minimalTask` 变化；空库首问 `test` 流出 `first paragraph` 后提交 `@深度研究 ` + 16,250 个 `r` 会通过预检并中断原推理，随后才在真正请求时触发 `CONTEXT_OVERFLOW`。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 第二轮修复 · CHAT-006 / 修订原子性与上下文预算**　关联 [CHAT-006](#chat-006-harness-运行中修订任务)。基线 `23b33ca` 中，修订容量预检使用旧授权的系统提示与工具目录，且未计入既有工作步骤与修订后 `superseded`/`minimalTask` 变化；空库首问 `test` 流出 `first paragraph` 后提交 `@深度研究 ` + 16,250 个 `r` 会通过预检并中断原推理，随后才在真正请求时触发 `CONTEXT_OVERFLOW`。
 
 **修复**　在 [access.ts](../Haharness/packages/ability/src/access.ts) 增加无副作用 `previewContext` / `previewAskable`，在 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 增加无副作用 `previewTools`、`previewMinimalTask` 与支持 `dryRun`/`previewRevise` 的 `projectSteps`，在 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 按候选修订生效后的系统提示、能力说明、实际工具定义（与 Loop 同构的 `{ id, description, parameters }`）、既有工作步骤及最大降级底线直接调用 `@haharness/context` 的 `createBuilder()` 做一致校验；全部通过才更新权限、提交修订并中断旧推理。
 
@@ -78,7 +84,7 @@
 
 ## CHAT-013 重新生成回滚时误发队列或丢失追加
 
-**2026-12-26 · 未发布 · 第二轮修复 · CHAT-006 / CHAT-007 / 运行终态与消息保存**　关联 [CHAT-006](#chat-006-harness-运行中修订任务) 与 [CHAT-007](#chat-007-chat-统一输入与连续消息)。基线 `23b33ca` 中重新生成复用原回答 ID，停止或失败回滚后恢复旧的 `status=complete` 记录导致：① 队列误判完成而自动发出 A；② 重新生成期间直接追加的 B 随回滚从界面、主草稿与 `window.chat.list()` 一并消失。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 第二轮修复 · CHAT-006 / CHAT-007 / 运行终态与消息保存**　关联 [CHAT-006](#chat-006-harness-运行中修订任务) 与 [CHAT-007](#chat-007-chat-统一输入与连续消息)。基线 `23b33ca` 中重新生成复用原回答 ID，停止或失败回滚后恢复旧的 `status=complete` 记录导致：① 队列误判完成而自动发出 A；② 重新生成期间直接追加的 B 随回滚从界面、主草稿与 `window.chat.list()` 一并消失。
 
 **修复**　① [protocol.ts](../Haharness/apps/chat/src/desktop/protocol.ts) 新增 `RunOutcome`（含 `runId`、`replyId`、`status`、`rolledBack`、`recoveredRevisions`）与回答字段 `rolledBackRevisions`；[conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 每次结束返回真实 `outcome`，回滚时在保留原完整回答与后续历史的同时将本次重新生成期间新增的追加按真实 `submitted` 状态脱权持久化到 `rolledBackRevisions`（不写入 `revisions`、不污染后续模型请求、不恢复旧授权），并在 `annotate` 与 [main.ts](../Haharness/apps/chat/src/desktop/main.ts) 支持 `clearRollback`；② [use-chat.ts](../Haharness/apps/chat/ui/use-chat.ts) 同步记录各 `runId` 终态，[main.tsx](../Haharness/apps/chat/ui/main.tsx) 将队列绑定到具体 `runId` 与真实非回滚 `complete` 终态；[conversation.tsx](../Haharness/apps/chat/ui/conversation.tsx) 在原回答下方渲染 `.rollback-recovered` 恢复卡，区分已提交/未提交、支持复制、移入草稿（主框非空时禁用绝不覆盖草稿）与移除。
 
@@ -90,7 +96,7 @@
 
 ## CHAT-012 排队遗失联网选择并误带旧文件
 
-**2026-12-26 · 未发布 · 第二轮修复 · CHAT-007 / 队列快照与联网授权**　关联 [CHAT-007](#chat-007-chat-统一输入与连续消息)。基线 `23b33ca` 中 `enqueueCurrent` 未冻结手动「联网」开关且 `deliverQueued` 硬编码 `web: false`，导致带旧文件任务生成中开启手动联网并排队后，自动发送请求既无联网工具又误带旧文件原文。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 第二轮修复 · CHAT-007 / 队列快照与联网授权**　关联 [CHAT-007](#chat-007-chat-统一输入与连续消息)。基线 `23b33ca` 中 `enqueueCurrent` 未冻结手动「联网」开关且 `deliverQueued` 硬编码 `web: false`，导致带旧文件任务生成中开启手动联网并排队后，自动发送请求既无联网工具又误带旧文件原文。
 
 **修复**　[conversation.tsx](../Haharness/apps/chat/ui/conversation.tsx) 与 [main.tsx](../Haharness/apps/chat/ui/main.tsx) 在 `QueuedItem` 显式冻结 `web` 与旧文件排除标记（`skipFiles = true`），在 `QueueCard` 元信息展示 `联网` 标记，撤回到空主框时恢复手动联网开关，发送前重新校验联网与文件冲突（冲突时保留待发卡片并提示原因，不静默删文件或改授权），自动发送时传入冻结的 `web` 与 `skipFiles`。
 
@@ -98,7 +104,7 @@
 
 ## CHAT-011 追加时取消可用会话资料仍发送旧文件
 
-**2026-12-26 · 未发布 · 第二轮修复 · CHAT-006 / CHAT-007 / 资料复用**　关联 [CHAT-006](#chat-006-harness-运行中修订任务) 与 [CHAT-007](#chat-007-chat-统一输入与连续消息)。基线 `23b33ca` 中运行中取消「可用会话资料」虽传入 `skipFiles: true`，但仅落盘在修订记录上，未更新运行中的 `shelf`、上下文与附件工具策略。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 第二轮修复 · CHAT-006 / CHAT-007 / 资料复用**　关联 [CHAT-006](#chat-006-harness-运行中修订任务) 与 [CHAT-007](#chat-007-chat-统一输入与连续消息)。基线 `23b33ca` 中运行中取消「可用会话资料」虽传入 `skipFiles: true`，但仅落盘在修订记录上，未更新运行中的 `shelf`、上下文与附件工具策略。
 
 **修复**　[attachments.ts](../Haharness/apps/chat/src/desktop/attachments.ts) 维护动态 `sessionFilesAllowed` 与粘性 `hadAttachedFiles`（防绕过文件↔联网冲突），新增 `setSkipFiles(skip)` 立即清空已复用集合与 `answer.reused` 并刷新 `current`，同时不永久修改原消息 `reusable`；[tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 在动态目录按 `!online() && hasAvailableFiles()` 开关 `attachment.*` 工具，并通过 `excludeSessionFiles()` 在 `projectSteps` 中移除此前 `attachment.*` 工具回执防止绕回；[conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts)、[main.ts](../Haharness/apps/chat/src/desktop/main.ts) 与 [main.tsx](../Haharness/apps/chat/ui/main.tsx) 透传并应用布尔 `skipFiles`。
 
@@ -108,7 +114,7 @@
 
 ## CHAT-010 文件回答停止后自然续写丢失会话隔离
 
-**2026-12-26 · 未发布 · 第二轮修复 · CHAT-006 / 自然续写与跨会话检索**　关联 [CHAT-006](#chat-006-harness-运行中修订任务)。基线 `23b33ca` 中 `prepare()` 跳过未完成轮次后另行将文件派生的可见正文注入 `unfinished`，漏设 `answer.localOnly = true`，导致续写回答在开启历史引用时被其他会话 `history.search` 命中。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 第二轮修复 · CHAT-006 / 自然续写与跨会话检索**　关联 [CHAT-006](#chat-006-harness-运行中修订任务)。基线 `23b33ca` 中 `prepare()` 跳过未完成轮次后另行将文件派生的可见正文注入 `unfinished`，漏设 `answer.localOnly = true`，导致续写回答在开启历史引用时被其他会话 `history.search` 命中。
 
 **修复**　在 [recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 抽出统一的 `hasLocalFileDerivation(q, a)`；在 [conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 注入 `unfinished` 时若原未完成轮次属于文件派生则标记 `answer.localOnly = true`；在 [recall-tools.ts](../Haharness/packages/memory/src/recall-tools.ts) 与 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 增加 `onLocalOnly` 回调，凡通过 `recall.search`/`recall.read`/`restore` 接触本会话文件派生未完成记录均立即标记 `answer.localOnly = true`。
 
@@ -116,7 +122,7 @@
 
 ## CHAT-009 删除附件后旧稿仍重发文件内容
 
-**2026-12-26 · 未发布 · 第二轮修复 · CHAT-006 / 资料删除与历史重放**　关联 [CHAT-006](#chat-006-harness-运行中修订任务)。基线 `23b33ca` 中删除附件仅移除附件数组并标记原回答 `detached`，但修订中的 `revision.before` 在重新生成/重试时仍随请求发出，且重新生成成功后的新回答丢失 `localOnly` 隔离标记。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 第二轮修复 · CHAT-006 / 资料删除与历史重放**　关联 [CHAT-006](#chat-006-harness-运行中修订任务)。基线 `23b33ca` 中删除附件仅移除附件数组并标记原回答 `detached`，但修订中的 `revision.before` 在重新生成/重试时仍随请求发出，且重新生成成功后的新回答丢失 `localOnly` 隔离标记。
 
 **修复**　在 [protocol.ts](../Haharness/apps/chat/src/desktop/protocol.ts) 为 `Revision` 增加 `beforeDetached?: boolean`；[conversations.ts](../Haharness/apps/chat/src/desktop/conversations.ts) 的 `detach` 在删除首轮或修订附件时为受影响及后续轮次的派生 `before` 标记 `beforeDetached = true` 并设置 `detached = true` 与 `localOnly = true`；`selectVisibleDrafts`、`visiblePartialOf`、[recall-tools.ts](../Haharness/packages/memory/src/recall-tools.ts) 与 `annotate(decision)` 均跳过 `beforeDetached`；`prepare()` 在重新生成/重试时继承 `beforeDetached`（含兼容无该字段的旧 `detached` 记录）并保留 `answer.localOnly = true`；[recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 的 `historyCandidates` 同步排除含 `beforeDetached` 的轮次。
 
@@ -124,7 +130,7 @@
 
 ## CHAT-008 Chat 回答操作与诊断入口
 
-**2026-12-26 · 未发布 · 桌面 Chat / 回答操作与运行诊断**　原回答操作栏按单条回答状态与运行字段判断是否显示独立诊断按钮，导致四次工具调用正常完成时没有排查入口、增加修订后才出现。本次统一回答底部操作栏并固定「更多（`···`）」诊断入口，取舍见[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 桌面 Chat / 回答操作与运行诊断**　原回答操作栏按单条回答状态与运行字段判断是否显示独立诊断按钮，导致四次工具调用正常完成时没有排查入口、增加修订后才出现。本次统一回答底部操作栏并固定「更多（`···`）」诊断入口，取舍见[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。
 
 **实现与边界**
 
@@ -140,7 +146,7 @@
 
 **复审跟进**　`23b33ca` 的资料选择、排队、回滚、思考开关和纯聊天展示问题已于第二轮修复并归档，分别见 [CHAT-011](#chat-011-追加时取消可用会话资料仍发送旧文件)、[CHAT-012](#chat-012-排队遗失联网选择并误带旧文件)、[CHAT-013](#chat-013-重新生成回滚时误发队列或丢失追加)、[CHAT-015](#chat-015-追加时深度思考开关与实际请求不一致) 与 [CHAT-016](#chat-016-普通追加重复显示消息和内部执行信息)。以下为首轮记录。
 
-**2026-12-26 · 未发布 · 桌面 Chat / 统一输入与连续时间线**　原实现在生成期间将主输入框仅用于准备下一条或排队，修订本轮需另点「补充要求」打开第二输入框，提交后显示通栏标签且覆盖先前正文。与 [CHAT-006](#chat-006-harness-运行中修订任务) 联合交付统一主输入框、显式独立队列与连续气泡时间线，取舍见[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 桌面 Chat / 统一输入与连续时间线**　原实现在生成期间将主输入框仅用于准备下一条或排队，修订本轮需另点「补充要求」打开第二输入框，提交后显示通栏标签且覆盖先前正文。与 [CHAT-006](#chat-006-harness-运行中修订任务) 联合交付统一主输入框、显式独立队列与连续气泡时间线，取舍见[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。
 
 **实现与边界**
 
@@ -156,7 +162,7 @@
 
 **复审跟进**　`23b33ca` 的资料重放与隔离、回滚及容量预检问题已于第二轮修复并归档，分别见 [CHAT-009](#chat-009-删除附件后旧稿仍重发文件内容)、[CHAT-010](#chat-010-文件回答停止后自然续写丢失会话隔离)、[CHAT-011](#chat-011-追加时取消可用会话资料仍发送旧文件)、[CHAT-013](#chat-013-重新生成回滚时误发队列或丢失追加) 与 [CHAT-014](#chat-014-新增研究能力时容量预检漏算)。以下为首轮记录。
 
-**2026-12-26 · 未发布 · Chat / Execution / Ability / Loop / Context**　原实现中运行中补充仅支持纯文本且硬编码 2,000 字、8 次上限，并丢弃已展示正文、不传递运行中附加的文件/图片/引用/Ability 提及。与 [CHAT-007](#chat-007-chat-统一输入与连续消息) 联合完成结构化运行中任务修订，取舍见[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · Chat / Execution / Ability / Loop / Context**　原实现中运行中补充仅支持纯文本且硬编码 2,000 字、8 次上限，并丢弃已展示正文、不传递运行中附加的文件/图片/引用/Ability 提及。与 [CHAT-007](#chat-007-chat-统一输入与连续消息) 联合完成结构化运行中任务修订，取舍见[决定 0018](../Haharness/docs/decisions/0018-running-messages.md)。
 
 **实现与边界**
 
@@ -174,7 +180,7 @@
 
 ## CHAT-005 切换联网时输入框上移
 
-**2026-12-26 · 未发布 · 桌面 Chat / 输入体验**　固定窗口和草稿反复切换「联网」时，首页字标与输入框上下跳动，已有对话消息可视区缩小、底部正文随之移动。首轮修复见 `472c750`，独立审查后补充修复排队/撤回时的资料卡片位移。
+**2026-12-26 · [v0.0.8](../CHANGELOG.md#v008) · 桌面 Chat / 输入体验**　固定窗口和草稿反复切换「联网」时，首页字标与输入框上下跳动，已有对话消息可视区缩小、底部正文随之移动。首轮修复见 `472c750`，独立审查后补充修复排队/撤回时的资料卡片位移。
 
 **复现与原因**　[Composer](../Haharness/apps/chat/ui/conversation.tsx) 在 `.composer` 下方、同一 `.write-area` 内按条件插入 `.web-hint`（`13px` 行高 `1.65` 与 `8px` 上下外边距，单行占 `37.5 px`，窄主栏换行占 `58.9 px`），另在排队时插入 `.queued`（占 `40 px`）。此外，排队时 [Composer](../Haharness/apps/chat/ui/conversation.tsx) 原通过省略 `remove` 回调令 [Materials](../Haharness/apps/chat/ui/drafts.tsx) 从 DOM 移除每张卡片的删除按钮（`29 px` 宽 + `8 px` 间距 = `37 px`）以及多段预览 `.pick-row` 中的「清空 / 自动选取」按钮，导致：
 

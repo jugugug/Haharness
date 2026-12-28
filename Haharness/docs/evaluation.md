@@ -4,7 +4,7 @@
 
 ## MODEL-001 阶段验收
 
-2026-12-27 · [MODEL-001](../../agent/backlog.md#model-001-deepseek-api-接入与能力完善) · [决定 0021](decisions/0021-deepseek.md)。以下先记录离线与模拟网络验收，文末附授权后的真实 DeepSeek API 全五阶段实测记录。
+2026-12-27 · [MODEL-001](../../agent/completed.md#model-001-deepseek-api-接入与能力完善) · [决定 0021](decisions/0021-deepseek.md)。以下先记录离线与模拟网络验收，文末附授权后的真实 DeepSeek API 全五阶段实测记录。
 
 - **第一阶段（账户与凭据）**：`npm run check` **243/243** 与本地示例通过（新增 [model/account.test.ts](../packages/model/test/account.test.ts) 4 组与 [chat/account.test.ts](../apps/chat/test/account.test.ts) 5 组），`npm run test:desktop` 全量通过（含 [account-desktop.mjs](../apps/chat/test/account-desktop.mjs) 独立 `--account` 入口）。覆盖 `GET /models` 与 `GET /user/balance` 协议解析、有效/无效/零余额/缺失字段（绝不伪造成零）/限流/服务错误/网络失败、Electron `safeStorage` 加密存储与不可加密拒写明文、本机保存 > 环境变量 > `.env` 优先级、并发刷新/更换防串用、Runtime 原子切换、有活动任务时删密钥阻断与停止后彻底失效、重启复验、金丝雀密钥零泄露扫描，以及验证与余额操作不触发推理接口且不进入 Agent 工具目录。
 - **第二阶段（输入框选模、思考强度与 TD-004）**：`npm run check` **253/253** 与本地示例通过（新增 [model/model-effort.test.ts](../packages/model/test/model-effort.test.ts) 4 组与 [chat/model-selection.test.ts](../apps/chat/test/model-selection.test.ts) 6 组），`npm run test:desktop` 全量通过（含 [model-desktop.mjs](../apps/chat/test/model-desktop.mjs) 独立 `--model` 入口、`checkComposerStability` 0.0 px 零位移及窄窗复核）。覆盖 Flash / Pro 双模型与关闭/低/高/最高四档思考强度请求体及工具往返、旧记录兼容与不补造历史强度、不可用模型拒发且不静默替换、A 会话运行中切 B 会话与排队独立选模隔离、双模型独立应用预算与校准隔离，以及 [TD-004](../../agent/technical-debt.md#td-004-运行中追加的容量预检工具结果预估与最终请求的预算口径) 在 Flash / Pro 下完整共存、缩减回执保留摘录、超限明确报错三类边界（保留 CORE-011 临界回归）。

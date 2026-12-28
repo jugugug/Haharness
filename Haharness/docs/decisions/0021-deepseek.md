@@ -1,6 +1,6 @@
 # 0021　主模型与 Agent 可用能力
 
-2026-12-27 · 负责人确认设计方向 · [索引](README.md) · 延续 [0019](0019-discovery.md) 与 [0020](0020-components.md)。实施范围与验收见 [MODEL-001](../../../agent/backlog.md#model-001-deepseek-api-接入与能力完善)。
+2026-12-27 · 负责人确认设计方向 · [索引](README.md) · 延续 [0019](0019-discovery.md) 与 [0020](0020-components.md)。实施范围与验收见 [MODEL-001](../../../agent/completed.md#model-001-deepseek-api-接入与能力完善)。
 
 ## 问题
 

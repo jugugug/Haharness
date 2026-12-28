@@ -1,6 +1,6 @@
 {
   "name": "@haharness/memory",
-  "version": "0.0.6",
+  "version": "0.0.8",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -18,7 +18,7 @@
     "dist"
   ],
   "dependencies": {
-    "@haharness/ability": "0.0.6",
-    "@haharness/hacore": "0.0.6"
+    "@haharness/ability": "0.0.8",
+    "@haharness/hacore": "0.0.8"
   }
 }
