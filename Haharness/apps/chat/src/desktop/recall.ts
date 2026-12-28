@@ -37,10 +37,17 @@ export interface UnfinishedTurn {
   partial: string;
 }
 
+export interface ChatBackgroundOptions {
+  hasAttachments?: boolean;
+  hasReusableImages?: boolean;
+  hasUnfinishedRecall?: boolean;
+  hasTask?: boolean;
+}
+
 export function chatBackground(state: NotebookState, answer: Message, tools: ReadonlySet<string>, network: boolean,
   sources: Message[], read: (source: Message) => string, factor: number, eligible: [Message, Message][] = [],
   unfinished?: UnfinishedTurn, model: string = deepSeekModel, nativeVision = true,
-  onAboutVisibility?: (complete: boolean) => void): Background {
+  onAboutVisibility?: (complete: boolean) => void, options: ChatBackgroundOptions = {}): Background {
   const budget = modelContextLimits(model);
   const aboutSelection = selectAboutMemories(state, budget.limits.about, factor);
   const materials: Background['materials'] = aboutSelection.text
@@ -68,13 +75,27 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
   }
   const refs = answer.evidence?.flatMap((s) => s.ref && (s.kind !== 'note' ||
     state.notes.some((n) => n.id === s.id && n.updated === s.updated)) ? ['【' + s.ref + '】'] : []) ?? [];
-  const hasRevisions = revisionsOf(answer).length > 0;
-  const system = instructions(state, model, new Date(), tools, network, !!answer.memoryChanges?.length, nativeVision, aboutSelection.truncated) +
+  const revs = revisionsOf(answer);
+  const hasRevisions = revs.length > 0;
+  const hasVisibleDraft = revs.some((r) => !r.beforeDetached && !!r.before?.trim());
+  const revisionNote = hasRevisions
+    ? '\n本轮任务已修订并重新分配预算：以最新追加要求为准，保留不冲突的原要求，不重复已生效的操作，区分沿用已有来源与重新查询。' +
+      (hasVisibleDraft ? '标注“已向用户展示的上一版未完成回答”的部分是被中断的旧稿（非最终回答），若用户要求保留开头、修改某段或调整风格，直接准确使用该可见片段。' : '') +
+      (options.hasTask ? '旧清单可能已过期，先判断已有结果是否足够，再决定更新步骤或取消重建。' : '')
+    : '';
+  const system = instructions(state, model, new Date(), tools, network, {
+    changed: !!answer.memoryChanges?.length,
+    nativeVision,
+    aboutTruncated: aboutSelection.truncated,
+    hasAttachments: !!options.hasAttachments,
+    hasReusableImages: !!options.hasReusableImages,
+    hasCurrentRecall: eligible.length > 0 || !!unfinished || !!options.hasUnfinishedRecall,
+  }) +
     (answer.memoryChanges?.some((m) => m.forgotten || m.label.includes('删除') || m.label.includes('移除')) ?
       '\n本轮遗忘已执行。对该操作只回复“已删除这条个人记忆。”，禁止写出对象、称呼、引号内原文或来源编号。若还有其他任务请继续。' : '') +
-    (hasRevisions ? '\n本轮任务已修订。以末条追加要求为准，保留不冲突的要求。标注“已向用户展示的上一版未完成回答”的部分是被中断的旧稿（非最终回答），若用户要求保留开头、修改某段或调整风格，直接准确使用该可见片段，区分旧稿与新要求；旧清单可能已过期，复用已有结果，不重复已生效的操作。' : '') +
-    (refs.length ? '\n引用本轮检索到的资料时，仅在所依据的结论后标注对应的 ref。可用编号为 ' +
-      refs.join('、') + '。未引用的候选不要标注，个人称呼问答无需编号。' : '');
+    revisionNote +
+    (refs.length ? '\n引用本轮检索到的资料时，仅在所依据的结论后标注对应的 ref（可用编号：' +
+      refs.join('、') + '）；未引用的候选不要标注，个人称呼问答无需编号。' : '');
   return { system, materials, budget, factor, excerpt(index) {
     const source = sources[index];
     return source && !source.materials?.length ? read(source) : '';

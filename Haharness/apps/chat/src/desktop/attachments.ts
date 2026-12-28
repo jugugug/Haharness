@@ -170,6 +170,7 @@ export function attachments(
     freshCurrent: (): ActiveMaterial[] => [...fresh],
     canFallback: () => automatic && sessionFilesAllowed && chosen.size > 0,
     hasAvailable: () => sessionFilesAllowed && allAvailable.length > 0,
+    hasReusableImages: () => sessionFilesAllowed && allAvailable.some((r) => !!r.part.imageUrl),
     hasAnyReusable: () => allAvailable.length > 0,
     hasAttachedFiles: () => fresh.some((f) => !f.part.message) || (sessionFilesAllowed && chosen.size > 0),
     hadAttachedFiles: () => hadAttached || fresh.some((f) => !f.part.message) || chosen.size > 0,

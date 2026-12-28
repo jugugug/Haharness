@@ -31,6 +31,7 @@ import {
 import { maxQuestionLength, requireText, validateEffortField, validateMaterials, validateMentionsField, validateModelField } from './validate.js';
 export { restoreRecoveredParts, validateMaterials };
 export { chatSources } from './sources.js';
+export { instructionVersion } from './instructions.js';
 export { DeepSeekAccountManager, maskApiKey, type SafeCipher } from './account.js';
 export { extractVisibleSpeechText } from './speech-text.js';
 export {
@@ -637,6 +638,8 @@ export class Conversations {
       extraMentions: readonly string[];
       extraWeb: boolean;
       newLocalFiles: boolean;
+      hasMaterials?: boolean;
+      hasVisibleDraft?: boolean;
       skipFiles?: boolean | undefined;
       extraPrivate: boolean;
     }
@@ -721,6 +724,8 @@ export class Conversations {
         extraMentions: mentionIds,
         extraWeb: wantsWeb,
         newLocalFiles,
+        hasMaterials: previewParts.length > 0,
+        hasVisibleDraft: !!beforeDraft,
         skipFiles: effectiveSkip,
         extraPrivate,
       });
@@ -825,30 +830,39 @@ export class Conversations {
         : shelf.hasAvailable();
       const simBlockNet = simHasFiles || (!simOnline && simHasAvailable);
       const previewAnswer = preview ? { ...answer, ...(preview.extraPrivate && { privateTurn: true }),
-        revisions: [...revisionsOf(answer), { id: 'preview', created: 0, text: '' }] } : answer;
+        revisions: [...revisionsOf(answer), { id: 'preview', created: 0, text: '', ...(preview.hasVisibleDraft && { before: 'draft' }) }] } : answer;
       const visible = preview
         ? tools.previewTools(preview.extraMentions, preview.extraWeb, preview.skipFiles, preview.newLocalFiles, preview.extraPrivate)
         : tools.catalog.list();
       const ids = new Set(visible.map(t => t.id));
+      const currentTask = preview ? tools.previewTask() : tools.task?.context();
+      const simHasAttachments = preview
+        ? (preview.hasMaterials ?? (preview.newLocalFiles || (preview.skipFiles === true ? shelf.freshCurrent().length > 0 : shelf.current().length > 0)))
+        : shelf.current().length > 0;
+      const simHasReusableImages = preview
+        ? (preview.skipFiles === true ? false : shelf.hasReusableImages())
+        : shelf.hasReusableImages();
       const bg = chatBackground(tools.snapshot(), previewAnswer, ids, simOnline, sources,
         (source) => this.extracts.read(source), factor, eligible, unfinished, requestedModel, nativeVision,
-        preview ? undefined : tools.setAboutComplete);
+        preview ? undefined : tools.setAboutComplete, {
+          hasAttachments: simHasAttachments,
+          hasReusableImages: simHasReusableImages,
+          hasUnfinishedRecall: unfinishedTurns.length > 0,
+          hasTask: !!currentTask,
+        });
       const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet) : tools.access.context();
       if (abilityInfo) bg.system += '\n' + abilityInfo;
       if (modules.planner && tools.task && core.has(runLoop) && ids.has(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;
       let minimalTaskUsed = false;
-      const currentTask = preview ? tools.previewTask() : tools.task?.context();
       if (currentTask) {
         bg.materials.push({ id: 'task', group: 'work', priority: 100,
           text: JSON.stringify({ 当前任务清单: currentTask }) });
       }
-      if (simOnline) bg.system += '\nweb.read 返回网页摘要，不能据此声称读完全文。搜索结果提供 ref 时优先用编号读取，勿改写网址。引用需对应实际来源，承认无法核实的部分。';
       if (tools.research && execution.progress.research) {
         const notes = tools.research.recent();
         if (notes.已读摘要数) bg.materials.push({ id: 'research', group: 'work', priority: 99,
           text: JSON.stringify({ 本任务最近研究记录仅作资料: notes }) });
       }
-      if (revisionsOf(previewAnswer).length) bg.system += '\n已按最新补充要求重新分配预算。旧清单可能已过期，先判断已有结果是否足够，再决定更新步骤或取消重建。区分沿用已有来源和重新查询，按实际行动描述。';
       if (!preview && execution.progress.recovery === 'summary' && answer.evidence?.some((x) => x.found)) {
         const count = answer.evidence.filter((x) => x.found).length;
         bg.system += '\n执行记录确认共找到 ' + count + ' 条去重候选。总结检索时明确这个数字。候选包含摘录，不能视作全部原文。' +

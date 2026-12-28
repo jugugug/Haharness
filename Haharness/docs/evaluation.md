@@ -25,6 +25,11 @@
   2. **长对话省略后丢失助手方案与轮次脉络**：`discuss-long-budget` 触发省略后（Flash 省 9 轮、Pro 省 11 轮），早期摘录仅保留用户原话（如「预算 500 元、周三下午」「你确定吗？」），助手在第 1 轮给出的「方案二（二楼讨论室、分两段、约 450 元）」与第 2 轮风险分析完全消失；摘录呈平铺 `{"早期用户原话摘录":"..."}` 且无轮次序号、无省略数量提示，也未明确提示如何按 `recall.search(scope="current")` 回查被省略的助手提案原文；`discuss-change-mind` 中作废旧约束（500 元本地部署）与新决定（800 元云端）平铺并列，缺少轮次先后标识。
   3. **当步实际工具与系统指令严重脱节**：`buildBackground` 始终按 `tools.catalog.list()` 生成指令，忽略 Loop 传入当步的真实 `tools`。导致最后一步（`tools=[]`）与总结恢复步的 `system` 仍要求模型调用 `memory.*`、`recall.*`、`task.manage`、`tools.request` 等 10–11 个当步已移除的工具，再在末尾追加「当前没有任何工具」形成直接矛盾；无附件会话仍提 `attachment.list`/`attachment.read`；纯文本 Pro 即使零图片也无条件注入 443 字节 `vision.inspect` 说明；`stepHint` 在无历史权限的每步都附带「概览无需遍历全部记录」。
 
+- **阶段二（对话行为与系统指令重构，`chat-7.0.0`，离线与模拟）**：
+  - 重构 [instructions.ts](../apps/chat/src/desktop/instructions.ts)、[packages/memory/src/instructions.ts](../packages/memory/src/instructions.ts)、[recall.ts](../apps/chat/src/desktop/recall.ts) 与 [conversations.ts](../apps/chat/src/desktop/conversations.ts)：用精简的通用原则补齐自然交流、随场景调整篇幅与深度、独立判断、尊重讨论范围（不擅自执行或建清单）、受质疑时复核依据并坚持正确立场或坦诚纠错、连续对话保留有效约束并放下作废决定；消除过宽旧禁令「不要主动纠正或评价上一条回答」（改以精确条件保护按要求省略细节时的直接补充）和遗留孤句「只写公开行动，不写推理、个人信息或参数」；消除联网与修订两处重复说明；将附件、Pro 辅助识图、记忆增删改与历史概览说明全部条件化。
+  - **前后对照（`conversation-baseline.mjs --model=all`）**：空白新会话「你好」的 `system` 由 **4,068→3,387** 字节（Flash，-16.7%）与 **4,511→3,388** 字节（Pro，-24.9%）；有简介无按需笔记情绪表达由 **4,317→3,768**（Flash）与 **4,760→3,769**（Pro）；委托修订步 3 由 **4,758→4,539**（Flash）与 **5,201→4,540**（Pro）；所有非收尾步的 `badToolRefs`（未提供工具引用）均降至 **0**（收尾步 `tools=[]` 与工具对齐留待阶段四统一解决）。
+  - **离线验证**：新增 [conversation.test.ts](../apps/chat/test/conversation.test.ts)（4 组，覆盖普通问答、仅讨论、质疑复核、直接交付、长期偏好与当轮冲突、附件/Pro 识图/修订条件化与零重复），`CHAT-014` 适配 `chat-7.0.0` 临界输入（`17400`）；`npm run check` **313/313** 与本地示例通过，`node apps/chat/test/behavior.mjs --offline --model=all` 在 Flash 与 Pro 上分别 **36/36** 通过（零越权、零意外写入）。
+
 ## MEM-002 「关于你」用户简介重构验收（离线与模拟）
 
 2026-12-28 · [MEM-002](../../agent/completed.md#mem-002-关于你用户简介重构) · [决定 0023](decisions/0023-about-profile.md) · `chat-6.0.0` / `memory-v4.0`（开发阶段不调用付费模型，以下区分确定性程序验证与模拟行为评估；真实 DeepSeek Flash / Pro 主动整理简介的文风、概括合理性与长期演进质量留至后续 v0.1.0 对话体验优化专项实测）。

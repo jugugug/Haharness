@@ -1312,8 +1312,8 @@ test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新�
     (thread) => { runId = thread.messages.at(-1)!.run!.id; }, noop);
   await streamed.promise;
 
-  // chat-6.0.0 新增 memory.update_about 工具后，相同的 16200 字符只有显式研究授权时超限，纯文本对照仍可提交。
-  const overflowText = '@深度研究 ' + 'r'.repeat(16200);
+  // chat-7.0.0 精简系统提示后，相同的 17400 字符只有显式研究授权时超限，纯文本对照仍可提交。
+  const overflowText = '@深度研究 ' + 'r'.repeat(17400);
   assert.throws(() => db.control('t-preflight-reject', runId, {
     type: 'supplement',
     text: overflowText,
@@ -1409,7 +1409,7 @@ test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新�
   await taskGate.promise;
   assert.throws(() => db.control('t-preflight-task', taskRun, {
     type: 'supplement',
-    text: '@深度研究 ' + 'z'.repeat(16250),
+    text: '@深度研究 ' + 'z'.repeat(17400),
     mentions: [{ id: 'deep_research', offset: 0 }],
   }), /超出.*上下文容量/);
   assert.equal(taskAborted, false, '带 Task 与工具结果时预检拒绝不得中断原推理');
@@ -1442,7 +1442,7 @@ test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新�
   await edgeGate.promise;
   // 二分查找刚好通过预检的最大长度（精度 100 字节），再提交该长度并验证后续不触发 CONTEXT_OVERFLOW
   let lo = 10000;
-  let hi = 17000;
+  let hi = 18200;
   // 先确认 hi 被拒
   assert.throws(() => db.control('t-preflight-edge', edgeRun, {
     type: 'supplement',
@@ -1451,7 +1451,7 @@ test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新�
   }), /超出.*上下文容量/);
   // 用刚好能放下的长度（降序步进找到临界点）提交，一旦通过预检就必须真正成功到达下一次推理
   let acceptedLen = 0;
-  for (let len = 16500; len >= lo; len -= 250) {
+  for (let len = 17800; len >= lo; len -= 250) {
     try {
       db.control('t-preflight-edge', edgeRun, {
         type: 'supplement',
