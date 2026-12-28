@@ -164,8 +164,8 @@ test('提示与查找遵守实际来源，缺少申请通道仍能显式提及',
     const db = new Conversations(':memory:', () => runtime);
     t.after(() => db.close());
     db.change(db.notebook().revision, { type: 'options', key: 'history', value: true });
-    db.change(db.notebook().revision, { type: 'save', text: '项目云帆', usage: 'lookup' });
-    db.change(db.notebook().revision, { type: 'save', text: '称呼青叶', usage: 'base' });
+    db.change(db.notebook().revision, { type: 'save', text: '项目云帆', section: 'memory' });
+    db.change(db.notebook().revision, { type: 'save', text: '称呼青叶', section: 'about' });
     await db.ask('a', { type: 'send', question: '查找' }, noop, noop);
     const prompt = requests[0]!.messages[0]!.content;
     assert.match(requests[0]!.messages[1]!.content, /称呼青叶/);

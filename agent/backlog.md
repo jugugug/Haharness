@@ -6,7 +6,7 @@
 
 ## MEM-001 Memory 3.0
 
-**待开发 · v0.1.0 对话体验前置任务 · Chat / Memory / Context**　[决定 0022](../Haharness/docs/decisions/0022-personalization.md) · [专项计划](plans/MEM-001-memory.md)
+**开发中 · v0.1.0 对话体验前置任务 · Chat / Memory / Context**　[决定 0022](../Haharness/docs/decisions/0022-personalization.md) · [专项计划](plans/MEM-001-memory.md)
 
 **场景**　在 v0.0.8 临时库中开启记忆，聊天里保存首选称呼。新对话可以直接知道称呼，设置里却可能出现「关于你」空白、「基础」已有一条。[设置页](../Haharness/apps/chat/ui/memory.tsx)按录入入口显示资料，[请求背景](../Haharness/packages/memory/src/instructions.ts)按用途选取，两者不一致。
 
@@ -14,7 +14,7 @@
 
 | 阶段 | 状态 | 验收重点 |
 | --- | --- | --- |
-| [一、资料与兼容](plans/MEM-001-memory.md#一资料与兼容) | 待开发 | 旧资料不丢失、不重复、不扩大外发范围，重启后保持一致 |
+| [一、资料与兼容](plans/MEM-001-memory.md#一资料与兼容) | 已完成（离线） | 旧资料不丢失、不重复、不扩大外发范围，重启后保持一致；`npm run check` 289/289 通过 |
 | [二、对话读写](plans/MEM-001-memory.md#二对话读写) | 待开发 | 首轮认识用户、按需找细节、正确更新与遗忘，指令和授权独立 |
 | [三、设置与验收](plans/MEM-001-memory.md#三设置与验收) | 待开发 | 界面与实际请求一致，用户可查来源、纠错，完成离线与桌面回归 |
 

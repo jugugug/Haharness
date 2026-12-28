@@ -184,7 +184,7 @@ test('只搜索没有引用时，候选不记为已读，代码和未签发编�
   const core = createHacore();
   const db = new Conversations(':memory:', () => core);
   t.after(() => db.close());
-  db.change(db.notebook().revision, { type: 'save', text: '展位在南区', usage: 'lookup' });
+  db.change(db.notebook().revision, { type: 'save', text: '展位在南区', section: 'memory' });
   core.register(runLoop, boundedLoop);
   core.register(generateMessage, ({ messages }) => messages.at(-1)?.role === 'tool'
     ? { model: 'mock', text: '编号示例 `【r1】` 以及【r99】' }

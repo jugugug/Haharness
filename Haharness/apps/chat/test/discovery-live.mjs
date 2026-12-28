@@ -102,7 +102,7 @@ try {
     const db = new Conversations(':memory:', () => runtime, mode);
     try {
       if (key === 'recall') db.change(db.notebook().revision, {
-        type: 'save', usage: 'lookup', text: '“松柏”项目交付代号为 TB-392。',
+        type: 'save', section: 'memory', text: '“松柏”项目交付代号为 TB-392。',
       });
       const result = await db.ask('fiction', { type: 'send', question, thinking }, thread => {
         const run = thread.messages.at(-1).run;

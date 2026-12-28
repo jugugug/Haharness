@@ -580,7 +580,7 @@ export async function runModel001LiveSuite(options = {}) {
           const db = new Conversations(':memory:', () => runtime);
           try {
             const rev = db.notebook().revision;
-            db.change(rev, { type: 'save', text: '测试项目代号是银杏918', category: 'project', usage: 'lookup' });
+            db.change(rev, { type: 'save', text: '测试项目代号是银杏918', category: 'project', section: 'memory' });
             const res = await db.ask('s2-think-tool', {
               type: 'send',
               question: '请先查阅我的个人记忆，告诉我测试项目代号是什么。',

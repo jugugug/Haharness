@@ -1,7 +1,8 @@
-import type { Reference, NotebookState, Mutation } from '@haharness/memory/profile';
+import type { Reference, NotebookState, Mutation, Section } from '@haharness/memory/profile';
 import type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort, TtsAudioFormat, TtsVoiceId } from '@haharness/model';
-export { categories, suggestedUsage, type Category, type Usage, type Reference, type Note,
-  type Preferences, type NotebookState, type Mutation } from '@haharness/memory/profile';
+export { categories, aboutCategories, memoryCategories, suggestedSection, selectAboutMemories, DEFAULT_ABOUT_BUDGET,
+  type Category, type Section, type ClearScope, type Reference, type Note,
+  type Preferences, type NotebookState, type Mutation, type AboutSelection } from '@haharness/memory/profile';
 export type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort, TtsAudioFormat, TtsVoiceId };
 
 export interface Segment {
@@ -126,7 +127,7 @@ export interface Message {
   usedNotes?: string[];
   memoryEvent?: string;
   actions?: { committed?: boolean; query?: string; title: string; summary: string; status: 'pending' | 'success' | 'failed'; elapsed?: number; auxiliary?: string; tokens?: number }[];
-  memoryChanges?: { label: string; added?: string }[];
+  memoryChanges?: { label: string; added?: string; section?: Section; forgotten?: boolean }[];
   pages?: { url: string; title: string }[];
   addedNote?: string;
   privateTurn?: boolean;

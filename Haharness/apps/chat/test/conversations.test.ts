@@ -214,7 +214,7 @@ test('裁剪按整轮，原文仍保留，超预算的必要内容不发送', as
   assert.deepEqual(sizes, [2, 2]);
 });
 
-test('兼容旧笔记，读取不扩大外发范围，手动升级用途后跨重启保留', async (t) => {
+test('兼容旧笔记，读取不扩大外发范围，移入关于你后跨重启保留', async (t) => {
   const { core, path, open } = fixture(t);
   const old = new DatabaseSync(path);
   const store = sqliteMemory(old, 'personal');
@@ -232,14 +232,77 @@ test('兼容旧笔记，读取不扩大外发范围，手动升级用途后跨�
     return { text: '收到', model: 'fixture' };
   });
   const db = open();
+  assert.equal(db.notebook().notes.find((n) => n.id === 'a')?.section, 'about');
+  assert.equal(db.notebook().notes.find((n) => n.id === 'b')?.section, 'memory');
   await send(db, '你好');
   assert.match(prompt, /旧基础资料/);
   assert.doesNotMatch(prompt, /旧私有内容/);
-  db.change(db.notebook().revision, { type: 'save', id: 'b', text: '旧私有内容', usage: 'base' });
+  db.change(db.notebook().revision, { type: 'save', id: 'b', text: '旧私有内容', section: 'about' });
   const again = open();
   assert.equal(again.notebook().notes.find((n) => n.id === 'b')?.source?.message, 'foo');
   await send(again, '你好', 'B');
   assert.match(prompt, /旧私有内容/);
+});
+
+test('v0.0.8 真实 SQLite 升级到 Memory 3.0：旧基础统一纳入关于你、超长不截断、容量不足优先保留称呼、重启一致', async (t) => {
+  const { core, path, open } = fixture(t);
+  const old = new DatabaseSync(path);
+  const store = sqliteMemory(old, 'personal');
+  const scope = 'local-user';
+  const longA = '历史旧背景一'.repeat(180); // 1080 字 ≈ 3240 字节
+  const longB = '历史旧背景二'.repeat(180); // 1080 字 ≈ 3240 字节
+  const longC = '历史旧背景三'.repeat(180); // 1080 字 ≈ 3240 字节
+  store.change([
+    { put: { scope, id: 'settings', kind: 'preferences', text: '', source: 'local',
+      metadata: { enabled: true, learn: true, history: false, instructions: '优先给要点', revision: 'old-rev' } }, at: 10 },
+    { put: { scope, id: 'nick-base', kind: 'note', text: '叫我小竹', source: 'learned',
+      metadata: { kind: 'saved', origin: 'learned', category: 'nickname', usage: 'base',
+        source: { thread: 't1', message: 'm1', updated: 50 } } }, at: 50 },
+    { put: { scope, id: 'nick-lookup', kind: 'note', text: '按需旧称呼小雨', source: 'manual',
+      metadata: { kind: 'saved', origin: 'manual', category: 'nickname', usage: 'lookup' } }, at: 60 },
+    { put: { scope, id: 'proj-lookup', kind: 'note', text: '项目代号云帆', source: 'explicit',
+      metadata: { kind: 'saved', origin: 'explicit', category: 'project', usage: 'lookup' } }, at: 70 },
+    { put: { scope, id: 'about-1', kind: 'note', text: longA, source: 'manual',
+      metadata: { kind: 'about', origin: 'manual' } }, at: 80 },
+    { put: { scope, id: 'about-2', kind: 'note', text: longB, source: 'manual',
+      metadata: { kind: 'about', origin: 'manual' } }, at: 90 },
+    { put: { scope, id: 'about-3', kind: 'note', text: longC, source: 'manual',
+      metadata: { kind: 'about', origin: 'manual' } }, at: 100 },
+    { put: { scope, id: 'ex-1', kind: 'exclude', text: '', source: 'forget' }, at: 110 },
+  ]);
+  old.close();
+
+  let sentPrompt = '';
+  core.register(generateText, ({ messages }) => {
+    sentPrompt = JSON.stringify(messages);
+    return { text: '你好小竹', model: 'fixture' };
+  });
+
+  const db1 = open();
+  const state1 = db1.notebook();
+  assert.equal(state1.schemaVersion, 3);
+  assert.equal(state1.instructions, '优先给要点');
+  assert.equal(state1.notes.filter((n) => n.section === 'about').length, 4);
+  assert.equal(state1.notes.filter((n) => n.section === 'memory').length, 2);
+  // 总字数远超原 2000 字输入框上限，完整保留不截断
+  assert.equal(state1.notes.find((n) => n.id === 'about-1')?.text.length, longA.length);
+  assert.equal(state1.notes.find((n) => n.id === 'about-2')?.text.length, longB.length);
+  assert.equal(state1.notes.find((n) => n.id === 'about-3')?.text.length, longC.length);
+
+  // 实际请求在 about 组 6800 容量压力下优先保留首选称呼、绝不包含原按需称呼和项目代号
+  const reply = await send(db1, '我是谁？');
+  assert.equal(reply.thread.messages.at(-1)?.status, 'complete');
+  assert.match(sentPrompt, /叫我小竹/);
+  assert.match(sentPrompt, /优先给要点/);
+  assert.doesNotMatch(sentPrompt, /按需旧称呼小雨/);
+  assert.doesNotMatch(sentPrompt, /项目代号云帆/);
+  assert.ok(reply.thread.messages.at(-1)?.usedNotes?.includes('nick-base'));
+
+  // 重启多次保持完全一致
+  const db2 = open();
+  assert.deepEqual(db2.notebook(), state1);
+  const db3 = open();
+  assert.deepEqual(db3.notebook(), state1);
 });
 
 test('分组、置顶、归档、手动标题跨重启保留，导出只选定的对话', async (t) => {

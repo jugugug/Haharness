@@ -55,11 +55,11 @@ test('语义由主模型判断，普通自我介绍可零工具；写入后仍�
   assert.equal(db.notebook().notes.length, 0);
   const first = await ask('b', '大家都喊我青禾，查一下 TypeScript 最新版？',
     [save('大家都喊我青禾'), ['web.search', { text: 'TypeScript 最新版' }]], true);
-  assert.equal(first.answer.memoryEvent, '已保存基础记忆');
+  assert.equal(first.answer.memoryEvent, '已保存到关于你');
   assert.equal(first.answer.actions?.length, 2);
   assert.equal(first.answer.pages?.length, 1);
   assert.deepEqual(web, ['TypeScript 最新版']);
-  assert.equal(db.notebook().notes[0]?.usage, 'base');
+  assert.equal(db.notebook().notes[0]?.section, 'about');
   const known = await ask('c', '我叫青禾');
   assert.match(known.prompt(0), /大家都喊我青禾/);
   assert.equal(requests.length, 1);
@@ -100,7 +100,7 @@ test('关闭自动学习只允许明确保存和更新，遗忘清理旧工具�
   assert.equal(db.notebook().notes.length, 0);
   const add = await ask('b', '请记住，项目代号是云帆', [save('项目代号是云帆', 'project')]);
   assert.equal(db.notebook().notes[0]!.id, add.answer.addedNote);
-  assert.equal(db.notebook().notes[0]!.kind, 'saved');
+  assert.equal(db.notebook().notes[0]!.section, 'memory');
   const update = await ask('c', '更新记忆，项目代号改为天河。', [search('项目代号'),
     ['memory.update', { ref: 'r1', text: '项目代号改为天河' }]]);
   assert.doesNotMatch(update.prompt(0), /云帆/);
@@ -145,7 +145,7 @@ test('重新生成不重放记忆写入', async (t) => {
   const { db, ask, requests } = fixture(t);
   const { answer } = await ask('a', '我叫小林', [save('我叫小林')]);
   const result = await db.ask('a', { type: 'regenerate', target: answer.parent! }, () => {}, () => {});
-  assert.equal(result.thread.messages.at(-1)?.memoryEvent, '已保存基础记忆');
+  assert.equal(result.thread.messages.at(-1)?.memoryEvent, '已保存到关于你');
   assert.ok(!requests.at(-1)!.tools.some((tool) => tool.id === 'memory.save'));
   assert.equal(db.notebook().notes.length, 1);
 });
@@ -157,43 +157,44 @@ test('自动、明确、手动写入相同称呼，首轮可见且无需历史�
     else await ask('old', origin === 'explicit' ? '请记住，以后叫我小竹' : '叫我小竹', [save('叫我小竹')]);
     const note = db.notebook().notes[0]!;
     assert.equal(note.origin, origin);
-    assert.equal(note.usage, 'base');
+    assert.equal(note.section, 'about');
     const first = await ask('new', '我是谁');
-    assert.match(first.prompt(0), /已保存的基础记忆.*称呼.*叫我小竹/);
+    assert.match(first.prompt(0), /关于你（已保存的个人背景）.*称呼.*叫我小竹/);
     assert.deepEqual(first.answer.usedNotes, [note.id]);
     assert.ok(!first.names.includes('history.search'));
     assert.equal(requests.length, 1);
-    change({ type: 'save', text: note.text, id: note.id, usage: 'lookup' });
+    change({ type: 'save', text: note.text, id: note.id, section: 'memory' });
     assert.deepEqual(db.notebook().notes[0]?.source, note.source);
     const next = await ask('another', '我是谁', [search('称呼')]);
     assert.doesNotMatch(next.prompt(0), /小竹/);
     assert.match(next.prompt(1), /小竹/);
-    change({ type: 'save', text: note.text, id: note.id, usage: 'base' });
+    change({ type: 'save', text: note.text, id: note.id, section: 'about' });
     assert.match((await ask('restored', '我是谁')).prompt(0), /小竹/);
   }
 });
 
-test('同一称呼不能覆盖式新增，纠正后用户指定的用途仍然有效', async (t) => {
+test('同一称呼不能覆盖式新增，纠正后原按需分区仍然保留', async (t) => {
   const { db, change, ask } = fixture(t);
-  change({ type: 'save', text: '原称呼小竹', category: 'nickname', usage: 'lookup' });
+  change({ type: 'save', text: '原称呼小竹', category: 'nickname', section: 'memory' });
   const old = db.notebook().notes[0]!;
-  const conflict = await ask('old', '叫我小雨', [save('叫我小雨')]);
-  assert.equal(conflict.answer.actions?.[0]?.status, 'failed');
-  assert.deepEqual(db.notebook().notes, [old]);
   const corrected = await ask('now', '请记住，改叫我小雨', [search('称呼'),
     ['memory.update', { ref: 'r1', text: '改叫我小雨' }]]);
   assert.doesNotMatch(corrected.prompt(-1), /小竹/);
   assert.equal(db.notebook().notes[0]?.id, old.id);
-  assert.equal(db.notebook().notes[0]?.usage, 'lookup');
+  assert.equal(db.notebook().notes[0]?.section, 'memory');
   const later = await ask('later', '我的称呼', [search('称呼')]);
   assert.doesNotMatch(later.prompt(0), /小雨/);
   assert.match(later.prompt(1), /小雨/);
   assert.doesNotMatch(later.prompt(1), /小竹/);
   await ask('bad', '请记住，这是假资料', [save('这是假资料', 'invalid')]);
   assert.equal(db.notebook().notes.length, 1);
-  assert.throws(() => change({ type: 'save', category: 'nickname', text: '第二个称呼' }));
+  // 关于你中已有称呼时不能新增第二个关于你称呼
+  change({ type: 'save', category: 'nickname', section: 'about', text: '首选称呼小竹' });
+  const conflict = await ask('old', '叫我小雨', [save('叫我小雨')]);
+  assert.equal(conflict.answer.actions?.[0]?.status, 'failed');
+  assert.throws(() => change({ type: 'save', category: 'nickname', section: 'about', text: '第二个称呼' }));
   change({ type: 'delete', id: old.id });
-  assert.doesNotMatch((await ask('after', '称呼', [search('称呼')])).prompt(-1), /小雨|小竹/);
+  assert.doesNotMatch((await ask('after', '称呼', [search('称呼')])).prompt(-1), /小雨/);
 });
 
 test('本轮优先和长期指令独立，资料不能改变系统或取得联网授权', async (t) => {
@@ -224,7 +225,7 @@ test('统一查询覆盖授权来源，分页、阅读与范围隔离，旧会�
   const { ask, change, requests } = fixture(t);
   await ask('prior', '白松小说全文。' + '下雪了。'.repeat(50) + '结尾信号 631');
   await ask('now', '白松本轮决定选择东门');
-  change({ type: 'save', text: '白松偏好蓝色', usage: 'lookup' });
+  change({ type: 'save', text: '白松偏好蓝色', section: 'memory' });
   const find: Call = ['recall.search', { query: '白松' }];
   const limited = await ask('now', '查询', [find]);
   assert.equal(limited.answer.evidence?.length, 2);
@@ -275,11 +276,11 @@ test('概览仅在写入成功后失效，保留最新统计和未变更的读�
   assert.match(del.prompt(-1), /"memories":0/);
 });
 
-test('遗忘排除只在追加中出现的原文，使用过基础记忆时同样排除用户侧', async t => {
-  for (const usage of ['lookup', 'base'] as const) {
+test('遗忘排除只在追加中出现的原文，使用过关于你背景时同样排除用户侧', async t => {
+  for (const section of ['memory', 'about'] as const) {
     const { db, change, ask } = fixture(t);
     change({ type: 'options', key: 'history', value: true });
-    change({ type: 'save', text: 'CLARINET71342', usage });
+    change({ type: 'save', text: 'CLARINET71342', section });
     let sent = false;
     const result = await db.ask('a', { type: 'send', question: '初始问题' }, thread => {
       const run = thread.messages.at(-1)?.run;

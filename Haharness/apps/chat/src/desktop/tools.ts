@@ -99,10 +99,10 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   const memory = memoryTools(db.notebook, {
     question, source: { thread, message: user.id, updated: user.updated }, issue, refs,
     confirm: (note, signal) => execution ? execution.confirm(note, signal) : Promise.resolve(false),
-    onChange({ label, added, forgotten }) {
+    onChange({ label, added, section, forgotten }) {
       if (forgotten) answer.privateTurn = true;
       answer.memoryEvent = label;
-      (answer.memoryChanges ??= []).push({ label, ...(added && { added }) });
+      (answer.memoryChanges ??= []).push({ label, ...(added && { added }), ...(section && { section }), ...(forgotten && { forgotten }) });
       if (added) answer.addedNote = added;
     },
   });

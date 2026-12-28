@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createHacore } from '@haharness/hacore';
 import { createCatalog } from '@haharness/ability';
-import { baseMemories, memoryTools, recallTools, Notebook, sqliteMemory } from '@haharness/memory';
+import {
+  aboutMemories, aboutNotes, baseMemories, memoryNotes, memoryTools, recallTools,
+  selectAboutMemories, Notebook, sqliteMemory, type Memory,
+} from '@haharness/memory';
 
 test('独立个人记忆按原文保存、更新、复查版本，遗忘需确认且排除来源', async t => {
   const db = new DatabaseSync(':memory:');
@@ -45,7 +48,7 @@ test('多来源召回在阅读和恢复时重新验证授权与原文，禁用�
   let reads = 0, history = false, text = 'project alpha';
   const context = { core: createHacore(), signal: new AbortController().signal };
   const recall = recallTools({
-    snapshot: () => ({ enabled: false, learn: false, instructions: '', history, notes: [], revision: '' }),
+    snapshot: () => ({ enabled: false, learn: false, instructions: '', history, notes: [], revision: '', schemaVersion: 3 }),
     current: () => [],
     history() {
       reads++;
@@ -100,4 +103,276 @@ test('独立使用 Memory 时，禁止记忆同时约束目录和直接保存、
   assert.ok(kit.available('memory.search', true));
   book.change(book.read().revision, { type: 'options', key: 'enabled', value: false });
   assert.ok(kit.tools.every(tool => !kit.available(tool.id, true)));
+});
+
+test('Memory 3.0 升级覆盖全部旧形态：复现并消除 v0.0.8 展示差异、不扩大按需范围且重复启动幂等', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = sqliteMemory(db, 'personal');
+  const scope = 'local-user';
+  // 模拟 v0.0.8 及更早版本混合数据：
+  // 1. 旧手填 about（无 category/usage）
+  // 2. v0.0.8 自动学到的称呼（kind=saved, usage=base —— 导致旧版“关于你”空白但默认请求已携带）
+  // 3. v0.0.8 明确保存的基础身份（kind=saved, usage=base）
+  // 4. v0.0.8 手动改成按需的称呼（kind=saved, category=nickname, usage=lookup —— 严禁升格进关于你）
+  // 5. v0.0.8 项目代号（usage=lookup）
+  // 6. Memory 1.0 缺字段按需记录（kind=saved，无 category/usage）
+  // 7. 旧设置、指令与遗忘排除记录
+  store.change([
+    { put: { scope, id: 'settings', kind: 'preferences', text: '', source: 'local',
+      metadata: { enabled: true, learn: false, history: true, instructions: '先说结论', revision: 'rev-v2' } }, at: 50 },
+    { put: { scope, id: 'legacy-about', kind: 'note', text: '旧手填背景：在深圳工作', source: 'manual',
+      metadata: { kind: 'about', origin: 'manual' } }, at: 100 },
+    { put: { scope, id: 'learned-nick', kind: 'note', text: '叫我小竹', source: 'learned',
+      metadata: { kind: 'saved', origin: 'learned', category: 'nickname', usage: 'base',
+        source: { thread: 't1', message: 'm1', updated: 110 } } }, at: 120 },
+    { put: { scope, id: 'explicit-id', kind: 'note', text: '负责星舟产品设计', source: 'explicit',
+      metadata: { kind: 'saved', origin: 'explicit', category: 'identity', usage: 'base',
+        source: { thread: 't2', message: 'm2', updated: 210 } } }, at: 220 },
+    { put: { scope, id: 'lookup-nick', kind: 'note', text: '备用称呼小雨', source: 'learned',
+      metadata: { kind: 'saved', origin: 'learned', category: 'nickname', usage: 'lookup',
+        source: { thread: 't3', message: 'm3', updated: 310 } } }, at: 320 },
+    { put: { scope, id: 'project-code', kind: 'note', text: '星舟项目代号是云帆', source: 'explicit',
+      metadata: { kind: 'saved', origin: 'explicit', category: 'project', usage: 'lookup',
+        source: { thread: 't4', message: 'm4', updated: 410 } } }, at: 420 },
+    { put: { scope, id: 'legacy-saved', kind: 'note', text: '旧版无字段按需记录', source: 'explicit',
+      metadata: { kind: 'saved', origin: 'explicit' } }, at: 450 },
+    { put: { scope, id: 'excluded-msg', kind: 'exclude', text: '', source: 'forget' }, at: 460 },
+  ]);
+
+  // 确认 v0.0.8 迁移前确实存在展示差异：旧版 aboutOf 只看 kind==='about'，漏掉了 learned-nick 与 explicit-id
+  const rawBefore = store.query({ scope, kind: 'note' });
+  assert.deepEqual(rawBefore.filter(r => r.metadata?.kind === 'about').map(r => r.id), ['legacy-about']);
+  assert.deepEqual(
+    rawBefore.filter(r => r.metadata?.usage === 'base' || (!r.metadata?.usage && r.metadata?.kind === 'about')).map(r => r.id),
+    ['legacy-about', 'learned-nick', 'explicit-id'],
+  );
+
+  // 升级到 Memory 3.0
+  const book = new Notebook(store);
+  const state = book.read();
+  assert.equal(state.schemaVersion, 3);
+  assert.equal(state.revision, 'rev-v2');
+  assert.equal(state.enabled, true);
+  assert.equal(state.learn, false);
+  assert.equal(state.history, true);
+  assert.equal(state.instructions, '先说结论');
+  assert.deepEqual(book.excluded(), new Set(['excluded-msg']));
+  assert.equal(state.notes.length, 6);
+
+  // 旧基础资料统一进入「关于你」，展示与默认请求完全一致
+  assert.deepEqual(aboutNotes(state).map(n => n.id), ['legacy-about', 'learned-nick', 'explicit-id']);
+  assert.deepEqual(aboutMemories(state).map(m => m.id), ['note:legacy-about', 'note:learned-nick', 'note:explicit-id']);
+
+  // 原按需内容（含手动改成按需的称呼）绝不进入「关于你」或默认背景
+  assert.deepEqual(memoryNotes(state).map(n => n.id), ['lookup-nick', 'project-code', 'legacy-saved']);
+  const lookupNick = state.notes.find(n => n.id === 'lookup-nick')!;
+  assert.equal(lookupNick.section, 'memory');
+  assert.equal(lookupNick.category, 'nickname');
+  assert.deepEqual(lookupNick.source, { thread: 't3', message: 'm3', updated: 310 });
+
+  // 验证来源和用户修改保留
+  assert.equal(state.notes.find(n => n.id === 'legacy-about')?.origin, 'manual');
+  assert.deepEqual(state.notes.find(n => n.id === 'learned-nick')?.source, { thread: 't1', message: 'm1', updated: 110 });
+  assert.deepEqual(state.notes.find(n => n.id === 'explicit-id')?.source, { thread: 't2', message: 'm2', updated: 210 });
+
+  // 重复启动完全幂等，零写入
+  let writes = 0;
+  const wrapped: Memory = {
+    query: (q) => store.query(q),
+    change: (c) => { writes++; store.change(c); },
+  };
+  const restarted = new Notebook(wrapped);
+  assert.equal(writes, 0);
+  assert.deepEqual(restarted.read(), state);
+});
+
+test('分库测试相互冲突的称呼：手改优先、较新优先、手填共存且绝不丢记录', t => {
+  // 库 A：手改称呼(早) vs 自动学到称呼(晚) —— 手改优先留在关于你，自动学到降级到记忆不丢
+  {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    const store = sqliteMemory(db, 'personal');
+    store.change([
+      { put: { scope: 'local-user', id: 'n-manual', kind: 'note', text: '手改称呼老陈', source: 'manual',
+        metadata: { kind: 'saved', origin: 'manual', category: 'nickname', usage: 'base' } }, at: 100 },
+      { put: { scope: 'local-user', id: 'n-learned', kind: 'note', text: '学到称呼小竹', source: 'learned',
+        metadata: { kind: 'saved', origin: 'learned', category: 'nickname', usage: 'base',
+          source: { thread: 't1', message: 'm1' } } }, at: 500 },
+    ]);
+    const state = new Notebook(store).read();
+    assert.equal(state.notes.length, 2);
+    assert.deepEqual(aboutNotes(state).map(n => n.id), ['n-manual']);
+    assert.deepEqual(memoryNotes(state).map(n => n.id), ['n-learned']);
+    assert.equal(state.notes.find(n => n.id === 'n-learned')?.source?.message, 'm1');
+  }
+  // 库 B：两条非手改称呼冲突 —— 较新胜出留在关于你，较旧降级到记忆不丢
+  {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    const store = sqliteMemory(db, 'personal');
+    store.change([
+      { put: { scope: 'local-user', id: 'n-old', kind: 'note', text: '旧称呼小竹', source: 'learned',
+        metadata: { kind: 'saved', origin: 'learned', category: 'nickname', usage: 'base' } }, at: 100 },
+      { put: { scope: 'local-user', id: 'n-new', kind: 'note', text: '新称呼小雨', source: 'explicit',
+        metadata: { kind: 'saved', origin: 'explicit', category: 'nickname', usage: 'base' } }, at: 300 },
+    ]);
+    const state = new Notebook(store).read();
+    assert.equal(state.notes.length, 2);
+    assert.deepEqual(aboutNotes(state).map(n => n.id), ['n-new']);
+    assert.deepEqual(memoryNotes(state).map(n => n.id), ['n-old']);
+  }
+  // 库 C：旧手填 about（无 category）与旧 base 称呼并存 —— 均纳入关于你不丢失，且称呼优先级 99 最高
+  {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    const store = sqliteMemory(db, 'personal');
+    store.change([
+      { put: { scope: 'local-user', id: 'hand-about', kind: 'note', text: '以前大家叫我老林', source: 'manual',
+        metadata: { kind: 'about', origin: 'manual' } }, at: 100 },
+      { put: { scope: 'local-user', id: 'base-nick', kind: 'note', text: '叫我小林', source: 'explicit',
+        metadata: { kind: 'saved', origin: 'explicit', category: 'nickname', usage: 'base' } }, at: 200 },
+    ]);
+    const state = new Notebook(store).read();
+    assert.deepEqual(aboutNotes(state).map(n => n.id), ['hand-about', 'base-nick']);
+    const materials = aboutMemories(state);
+    assert.equal(materials.find(m => m.id === 'note:base-nick')?.priority, 99);
+    assert.ok((materials.find(m => m.id === 'note:hand-about')?.priority ?? 0) < 99);
+  }
+  // 库 D：异常重复文本跨 base / lookup —— 去重不留两份独立事实
+  {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    const store = sqliteMemory(db, 'personal');
+    store.change([
+      { put: { scope: 'local-user', id: 'dup-base', kind: 'note', text: '叫我小竹', source: 'learned',
+        metadata: { kind: 'saved', origin: 'learned', category: 'nickname', usage: 'base' } }, at: 100 },
+      { put: { scope: 'local-user', id: 'dup-lookup', kind: 'note', text: '叫我小竹。', source: 'explicit',
+        metadata: { kind: 'saved', origin: 'explicit', category: 'other', usage: 'lookup',
+          source: { thread: 't', message: 'm' } } }, at: 200 },
+    ]);
+    const state = new Notebook(store).read();
+    assert.equal(state.notes.length, 1);
+    assert.equal(state.notes[0]?.section, 'about');
+    assert.equal(state.notes[0]?.source?.message, 'm');
+  }
+});
+
+test('旧基础资料总量超过 2000 字不静默截断，容量不足时明确优先保留首选称呼与手改身份', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const store = sqliteMemory(db, 'personal');
+  const chunkA = '旧背景甲'.repeat(250); // 1000 字 ≈ 3000 字节
+  const chunkB = '旧背景乙'.repeat(250); // 1000 字 ≈ 3000 字节
+  const chunkC = '旧背景丙'.repeat(250); // 1000 字 ≈ 3000 字节
+  store.change([
+    { put: { scope: 'local-user', id: 'nick', kind: 'note', text: '首选称呼：小竹', source: 'learned',
+      metadata: { kind: 'saved', origin: 'learned', category: 'nickname', usage: 'base' } }, at: 10 },
+    { put: { scope: 'local-user', id: 'id-manual', kind: 'note', text: '手改身份：星舟产品架构师', source: 'manual',
+      metadata: { kind: 'saved', origin: 'manual', category: 'identity', usage: 'base' } }, at: 20 },
+    { put: { scope: 'local-user', id: 'long-a', kind: 'note', text: chunkA, source: 'manual',
+      metadata: { kind: 'about', origin: 'manual' } }, at: 30 },
+    { put: { scope: 'local-user', id: 'long-b', kind: 'note', text: chunkB, source: 'manual',
+      metadata: { kind: 'about', origin: 'manual' } }, at: 40 },
+    { put: { scope: 'local-user', id: 'long-c', kind: 'note', text: chunkC, source: 'manual',
+      metadata: { kind: 'about', origin: 'manual' } }, at: 50 },
+  ]);
+
+  const book = new Notebook(store);
+  const state = book.read();
+  assert.equal(aboutNotes(state).length, 5);
+  assert.equal(state.notes.find(n => n.id === 'long-a')?.text.length, 1000);
+  assert.equal(state.notes.find(n => n.id === 'long-b')?.text.length, 1000);
+  assert.equal(state.notes.find(n => n.id === 'long-c')?.text.length, 1000);
+
+  // 背景容量 6800 字节下：首选称呼、手改身份和最新长条必然保留，最旧超额条目明确省略
+  const selected = selectAboutMemories(state, 6800);
+  assert.ok(selected.included.some(n => n.id === 'nick'), '首选称呼必须优先保留');
+  assert.ok(selected.included.some(n => n.id === 'id-manual'), '手改身份必须优先保留');
+  assert.ok(selected.omitted.length >= 1, '超出 6800 字节的较旧长条目应明确进入省略列表');
+  assert.equal(selected.included.length + selected.omitted.length, 5);
+
+  // 独立修改自定义指令不会截断或改动超 2000 字的关于你
+  const afterInstr = book.change(state.revision, { type: 'instructions', instructions: '简洁回复' });
+  assert.equal(afterInstr.instructions, '简洁回复');
+  assert.equal(aboutNotes(afterInstr).length, 5);
+});
+
+test('迁移中断时整批回滚无部分写入，修复故障后重新打开迁移成功', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const raw = sqliteMemory(db, 'personal');
+  raw.change([
+    { put: { scope: 'local-user', id: 'legacy-1', kind: 'note', text: '叫我小竹', source: 'learned',
+      metadata: { kind: 'saved', origin: 'learned', category: 'nickname', usage: 'base' } }, at: 100 },
+    { put: { scope: 'local-user', id: 'legacy-2', kind: 'note', text: '项目云帆', source: 'explicit',
+      metadata: { kind: 'saved', origin: 'explicit', category: 'project', usage: 'lookup' } }, at: 200 },
+  ]);
+  const beforeRows = raw.query({ scope: 'local-user' });
+
+  // 模拟写库中途崩溃：第一条写入后强制抛错
+  const flaky: Memory = {
+    query: (q) => raw.query(q),
+    change(changes) {
+      raw.change([changes[0]!, { put: { scope: '', id: 'bad', kind: 'note', source: 'x', text: '' } }]);
+    },
+  };
+  assert.throws(() => new Notebook(flaky));
+  // SQLite SAVEPOINT 回滚后原库一字未改
+  assert.deepEqual(raw.query({ scope: 'local-user' }), beforeRows);
+
+  // 恢复正常存储后重启，迁移完整成功
+  const recovered = new Notebook(raw);
+  const state = recovered.read();
+  assert.equal(state.schemaVersion, 3);
+  assert.equal(state.notes.find(n => n.id === 'legacy-1')?.section, 'about');
+  assert.equal(state.notes.find(n => n.id === 'legacy-2')?.section, 'memory');
+});
+
+test('用户手改优先、防已排除旧来源再生、分范围清空保持自定义指令与隔离边界', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const book = new Notebook(sqliteMemory(db, 'personal'));
+  let state = book.change('', { type: 'instructions', instructions: '使用简洁中文' });
+  state = book.change(state.revision, { type: 'save', section: 'about', category: 'identity', text: '资深交互设计师' });
+  state = book.change(state.revision, { type: 'save', section: 'memory', category: 'project', text: '项目代号：云帆' });
+  const manualIdentity = aboutNotes(state)[0]!;
+  assert.equal(manualIdentity.origin, 'manual');
+
+  // 自动了解不能覆盖用户手改记录
+  assert.throws(() => book.remember(state, {
+    text: '初级设计师', evidence: '初级设计师', origin: 'learned',
+    source: { thread: 't1', message: 'm1' }, old: manualIdentity,
+  }), /手动维护/);
+
+  // 明确要求更正时允许更新
+  const updated = book.remember(state, {
+    text: '产品设计负责人', evidence: '我负责产品设计', origin: 'explicit',
+    source: { thread: 't2', message: 'm2' }, old: manualIdentity,
+  });
+  assert.equal(updated?.text, '产品设计负责人');
+  assert.equal(updated?.evidence, '我负责产品设计');
+
+  // 删除后尝试用原已排除消息再生被拒
+  state = book.read();
+  state = book.change(state.revision, { type: 'delete', id: updated!.id });
+  assert.ok(book.excluded().has('m2'));
+  assert.throws(() => book.remember(state, {
+    text: '产品设计负责人', evidence: '我负责产品设计', origin: 'explicit',
+    source: { thread: 't2', message: 'm2' },
+  }), /移除/);
+
+  // 分范围清空：清空按需记忆不影响关于你与自定义指令
+  state = book.change(state.revision, { type: 'save', section: 'about', category: 'nickname', text: '小竹' });
+  state = book.change(state.revision, { type: 'clear', scope: 'memory' });
+  assert.equal(memoryNotes(state).length, 0);
+  assert.equal(aboutNotes(state).length, 1);
+  assert.equal(state.instructions, '使用简洁中文');
+
+  // 清空关于你不影响按需记忆与自定义指令
+  state = book.change(state.revision, { type: 'save', section: 'memory', category: 'project', text: '设备：ThinkPad' });
+  state = book.change(state.revision, { type: 'clear', scope: 'about' });
+  assert.equal(aboutNotes(state).length, 0);
+  assert.equal(memoryNotes(state).length, 1);
+  assert.equal(state.instructions, '使用简洁中文');
 });

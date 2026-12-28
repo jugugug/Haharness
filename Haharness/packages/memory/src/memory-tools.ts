@@ -1,7 +1,7 @@
 import { rankRecords } from './recall.js';
 import { defineTool, ToolError, toolset } from '@haharness/ability';
 import type { Notebook } from './notebook.js';
-import { categories, type Category, type Note, type Reference } from './personal.js';
+import { categories, type Category, type Note, type Reference, type Section } from './personal.js';
 
 export const unsafe = /密码|口令|验证码|身份证|银行卡|病历|疾病|宗教|政治倾向|住址|电话|手机号|密钥|secret|api[ _-]?key|password|token\s*[:=]|sk-[\w-]{10}|\d{10,}|\S+@\S+\.\S+/i;
 
@@ -41,6 +41,7 @@ export function memoryInvalidates(id: string) {
 export interface MemoryChange {
   label: string;
   added?: string;
+  section?: Section;
   forgotten?: boolean;
 }
 
@@ -85,8 +86,8 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     revision = book.read().revision;
     touched.add(note.id);
     if (!added) modified.add(note.id);
-    task.onChange?.({ label, ...(added && { added: note.id }), ...(forgotten && { forgotten }) });
-    return { data: { changed: true, message: label, category: note.category, usage: note.usage }, summary: label };
+    task.onChange?.({ label, section: note.section, ...(added && { added: note.id }), ...(forgotten && { forgotten }) });
+    return { data: { changed: true, message: label, section: note.section, category: note.category }, summary: label };
   }
   function remember(value: string, type: string | undefined, old?: Note) {
     const state = enabled();
@@ -101,11 +102,30 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     const explicit = explicitWrite.test(question.trim());
     if (!state.learn && !explicit) throw new ToolError('自动了解已关闭，仅接受用户明确要求的保存或更新');
     if (type !== undefined && !Object.hasOwn(categories, type)) throw new ToolError(category.description);
-    if (type === 'nickname' && state.notes.some((n) => n.category === 'nickname' && n.id !== old?.id))
+    if (type === 'nickname' && (!old || old.section === 'about') &&
+        state.notes.some((n) => n.section === 'about' && n.category === 'nickname' && n.id !== old?.id))
       throw new ToolError('已有首选称呼。若用户要求更正，先搜索原记录再更新。');
-    const note = book.remember(state, quote, explicit ? 'explicit' : 'learned', source, old, type as Category | undefined);
+    let note: Note | undefined;
+    try {
+      note = book.remember(state, {
+        text: quote,
+        evidence: quote,
+        origin: explicit ? 'explicit' : 'learned',
+        source,
+        old,
+        category: type as Category | undefined,
+      });
+    } catch (err) {
+      throw new ToolError(err instanceof Error ? err.message : '未能写入记忆');
+    }
     if (!note) return { data: { changed: false, message: '已有相同记忆' }, summary: '已有相同记忆，未重复写入' };
-    return record(old ? '已更新记忆' : note.usage === 'base' ? '已保存基础记忆' : '已保存按需记忆', note, !old);
+    return record(
+      old
+        ? (note.section === 'about' ? '已更新关于你' : '已更新记忆')
+        : (note.section === 'about' ? '已保存到关于你' : '已保存记忆'),
+      note,
+      !old,
+    );
   }
   const tools = toolset(
     defineTool({
@@ -116,7 +136,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
         const notes = enabled().notes.map((n) => ({ ...n, scope: 'user', title: categories[n.category] + ' ' + n.category }));
         const hits = rankRecords(notes, { text: query, limit: 1000 }, 'search');
         const items = hits.slice(offset, offset + limit).map((hit) => hit.record);
-        return { data: { items: items.map((n) => ({ ref: issue('note:' + n.id), category: n.category, usage: n.usage, excerpt: n.text.slice(0, 140) })),
+        return { data: { items: items.map((n) => ({ ref: issue('note:' + n.id), section: n.section, category: n.category, origin: n.origin, excerpt: n.text.slice(0, 140) })),
           nextOffset: offset + items.length < hits.length ? offset + items.length : null },
           summary: '找到 ' + items.length + ' 条记忆', sources: items.map((n) => ({ kind: 'note', id: n.id, updated: n.updated })) };
       },

@@ -306,7 +306,7 @@ test('长链裁剪后模型请求仍包含有效清单，且旧版 plans 重启�
 
 test('复现 0/3：模型建单后直接交付正文不更新，保留真实 0/3 且无假完成或额外请求', async (t) => {
   const { core, db } = createEnv(t);
-  db.change(db.notebook().revision, { type: 'save', text: '资料甲：9:00-10:00', usage: 'lookup' });
+  db.change(db.notebook().revision, { type: 'save', text: '资料甲：9:00-10:00', section: 'memory' });
   let requests = 0;
   core.register(generateMessage, () => {
     requests++;

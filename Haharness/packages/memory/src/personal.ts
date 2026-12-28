@@ -4,20 +4,30 @@ export interface Reference {
   message: string;
 }
 
+export type Section = 'about' | 'memory';
+
 export const categories = {
-  nickname: '称呼', identity: '个人背景', preference: '长期偏好', project: '项目资料', other: '其他',
-};
+  nickname: '称呼',
+  identity: '个人背景',
+  preference: '长期偏好',
+  project: '项目资料',
+  other: '其他',
+} as const;
 export type Category = keyof typeof categories;
-export type Usage = 'base' | 'lookup';
-export const suggestedUsage = (category: Category): Usage =>
-  category === 'project' || category === 'other' ? 'lookup' : 'base';
+
+export const aboutCategories: readonly Category[] = ['nickname', 'identity', 'preference', 'other'];
+export const memoryCategories: readonly Category[] = ['project', 'other'];
+
+export const suggestedSection = (category: Category): Section =>
+  category === 'nickname' || category === 'identity' || category === 'preference' ? 'about' : 'memory';
 
 export interface Note {
-  category: Category;
-  usage: Usage;
   id: string;
-  kind: 'about' | 'saved';
+  section: Section;
+  category: Category;
   text: string;
+  /** 本轮用户原话依据（概括与原话分开保存；用户手填时省略） */
+  evidence?: string;
   origin: 'manual' | 'explicit' | 'learned';
   source?: Reference;
   updated: number;
@@ -32,12 +42,16 @@ export interface Preferences {
 
 export interface NotebookState extends Preferences {
   revision: string;
+  schemaVersion: number;
   notes: Note[];
 }
 
+export type ClearScope = 'all' | 'about' | 'memory';
+
 export type Mutation =
   | { type: 'options'; key: 'enabled' | 'learn' | 'history'; value: boolean }
-  | { type: 'personalize'; about: string; instructions: string }
-  | { type: 'save'; text: string; id?: string; category?: Category; usage?: Usage }
+  | { type: 'instructions'; instructions: string }
+  | { type: 'personalize'; about?: string; instructions: string }
+  | { type: 'save'; text: string; id?: string; section?: Section; category?: Category }
   | { type: 'delete'; id: string }
-  | { type: 'clear' };
+  | { type: 'clear'; scope?: ClearScope };

@@ -221,7 +221,7 @@ test('保存后新任务立即使用新 Runtime，在途任务不混用凭据；
   // 无密钥时本地操作正常，且账户管理不进入 Agent 候选目录
   assert.deepEqual(chats.list(), []);
   assert.ok(chats.choices().every((c) => !/account|balance|key/i.test(c.id)));
-  const note = chats.change(chats.notebook().revision, { type: 'save', text: '本地测试记忆', usage: 'base' });
+  const note = chats.change(chats.notebook().revision, { type: 'save', text: '本地测试记忆', section: 'about' });
   assert.equal(note.notes.length, 1);
 
   // 保存账号 A 并启动任务 1

@@ -66,7 +66,7 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
     state.notes.some((n) => n.id === s.id && n.updated === s.updated)) ? ['【' + s.ref + '】'] : []) ?? [];
   const hasRevisions = revisionsOf(answer).length > 0;
   const system = instructions(state, model, new Date(), tools, network, !!answer.memoryChanges?.length, nativeVision) +
-    (answer.memoryChanges?.some((m) => m.label === '已删除记忆') ?
+    (answer.memoryChanges?.some((m) => m.forgotten || m.label.includes('删除') || m.label.includes('移除')) ?
       '\n本轮遗忘已执行。对该操作只回复“已删除这条个人记忆。”，禁止写出对象、称呼、引号内原文或来源编号。若还有其他任务请继续。' : '') +
     (hasRevisions ? '\n本轮任务已修订。以末条追加要求为准，保留不冲突的要求。标注“已向用户展示的上一版未完成回答”的部分是被中断的旧稿（非最终回答），若用户要求保留开头、修改某段或调整风格，直接准确使用该可见片段，区分旧稿与新要求；旧清单可能已过期，复用已有结果，不重复已生效的操作。' : '') +
     (refs.length ? '\n引用本轮检索到的资料时，仅在所依据的结论后标注对应的 ref。可用编号为 ' +

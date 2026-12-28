@@ -38,9 +38,9 @@ export class History {
     try {
       this.store = sqliteMemory(this.db, 'chat');
       this.notebook = new Notebook(sqliteMemory(this.db, 'personal'), removed => {
-        // 只有 Chat 解释消息元数据和可能复述记忆的原文。
+        // 只有 Chat 解释消息元数据和可能复述记忆的原文（同时覆盖精简正文与原话依据）。
         const ids = new Set(removed.map(n => n.id));
-        const texts = removed.map(n => normalizeNote(n.text)).filter(s => s.length >= 3);
+        const texts = removed.flatMap(n => [n.text, n.evidence ?? '']).map(normalizeNote).filter(s => s.length >= 3);
         const messages = this.store.query({ kind: 'message' }).map(decode);
         const questions = new Map(messages.filter(m => m.role === 'user').map(m => [m.id, m.content]));
         const related = new Set<string>();

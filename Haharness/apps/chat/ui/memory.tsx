@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { BookOpen, Bookmark, Check, ChevronRight, Layers, Search, SlidersHorizontal, Pencil, Plus, Trash2, X } from 'lucide-react';
 import type { Message, Mutation, NotebookState, Reference, Thread } from '../src/desktop/protocol.js';
-import { categories, suggestedUsage, type Usage, type Category } from '../src/desktop/protocol.js';
+import { categories, suggestedSection, type Section, type Category } from '../src/desktop/protocol.js';
 import { customInstruction } from '../src/desktop/instructions.js';
 import { ModelSettings } from './model-settings.js';
 import './memory.css';
@@ -28,7 +28,8 @@ export function Source({ source }: { source: Reference }) {
 export function MemoryInfo({ reply }: { reply: Message }) {
   const nav = useContext(MemoryNavigation)!;
   const [undo, setUndo] = useState<Record<string, string>>({});
-  const changes = reply.memoryChanges ?? (reply.memoryEvent ? [{ label: reply.memoryEvent, added: reply.addedNote }] : []);
+  const changes: { label: string; added?: string; section?: Section; forgotten?: boolean }[] =
+    reply.memoryChanges ?? (reply.memoryEvent ? [{ label: reply.memoryEvent, ...(reply.addedNote && { added: reply.addedNote }) }] : []);
   const references = reply.evidence ? [] : reply.references ?? [];
   async function revert(id: string) {
     const feedback = (message: string) => setUndo((previous) => ({ ...previous, [id]: message }));
@@ -45,9 +46,9 @@ export function MemoryInfo({ reply }: { reply: Message }) {
   }
   if (!reply.memoryEvent && !references.length) return null;
   return <div className="memory-info">
-    {changes.map(({ label, added }, i) => <div key={i} className="memory-event">
+    {changes.map(({ label, added, section }, i) => <div key={i} className="memory-event">
       <Bookmark/>{(added && undo[added]) || label}
-      <button onClick={() => nav.open(label.includes('关于你') ? '个性化' : '记忆')}>查看</button>
+      <button onClick={() => nav.open(section === 'about' || label.includes('关于你') ? '个性化' : '记忆')}>查看</button>
       {added && !undo[added] && <button disabled={reply.status === 'generating'} onClick={() => void revert(added)}>撤销</button>}
     </div>)}
     {!!references.length && <details>
@@ -62,7 +63,7 @@ const shortcuts = [
   ['新对话', 'Ctrl', 'N'], ['搜索对话', 'Ctrl', 'K'], ['显示或隐藏侧栏', 'Ctrl', 'B'],
   ['发送消息', 'Enter'], ['输入时换行', 'Shift', 'Enter'], ['空输入框中调出上次提问', '↑'],
 ] as const;
-const aboutOf = (state: NotebookState) => state.notes.filter((n) => n.kind === 'about').map((n) => n.text).join('\n');
+const aboutOf = (state: NotebookState) => state.notes.filter((n) => n.section === 'about').map((n) => n.text).join('\n');
 
 export function Settings({ initial, close, dark, toggleTheme }: {
   initial: Tab; close: () => void; dark: boolean; toggleTheme: () => void;
@@ -73,8 +74,8 @@ export function Settings({ initial, close, dark, toggleTheme }: {
   const [about, setAbout] = useState('');
   const [instructions, setInstructions] = useState('');
   const [filter, search] = useState('');
-  const [edit, setEdit] = useState<{ text: string; category: Category; usage: Usage; id?: string }>();
-  const [view, setView] = useState<Usage | 'all'>('all');
+  const [edit, setEdit] = useState<{ text: string; category: Category; section: Section; id?: string }>();
+  const [view, setView] = useState<Section | 'all'>('all');
   const [removing, remove] = useState('');
   const [modelDirty, setModelDirty] = useState(false);
   const [error, warn] = useState('');
@@ -98,7 +99,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
       else {
         if (action.type === 'save') {
           if (!action.text.toLowerCase().includes(filter.trim().toLowerCase())) search('');
-          if (view !== 'all' && action.usage !== view) setView('all');
+          if (view !== 'all' && action.section !== view) setView('all');
         }
         sync(next);
         setEdit(undefined);
@@ -111,8 +112,8 @@ export function Settings({ initial, close, dark, toggleTheme }: {
     finally { save(false); }
   }
   const dirty = state && (instructions !== state.instructions || about !== aboutOf(state));
-  const base = state?.notes.filter((n) => n.usage === 'base') ?? [];
-  const notes = state?.notes.filter((n) => (view === 'all' || n.usage === view) && n.text.toLowerCase().includes(filter.trim().toLowerCase())).reverse() ?? [];
+  const base = state?.notes.filter((n) => n.section === 'about') ?? [];
+  const notes = state?.notes.filter((n) => (view === 'all' || n.section === view) && n.text.toLowerCase().includes(filter.trim().toLowerCase())).reverse() ?? [];
   function option(key: 'enabled' | 'history' | 'learn', label: string, help: string) {
     return <div className="preference"><div>{label}<small>{help}</small></div>
       <button role="switch" aria-label={label} aria-checked={!!state?.[key]}
@@ -169,13 +170,13 @@ export function Settings({ initial, close, dark, toggleTheme }: {
         {option('learn', '自动了解你', '助手可从本次原话中记下新的长期偏好和背景。关闭后仅在你明确要求时保存或更新。')}
         {option('history', '参考历史对话', '允许助手按需检索其他会话，将选中片段发送给 DeepSeek。')}
         <div className="memory-title"><strong>管理记忆 · {state.notes.length}</strong>
-          {!edit && <button onClick={() => { setEdit({ text: '', category: 'other', usage: 'lookup' }); remove(''); warn(''); }}><Plus/>添加记忆</button>}</div>
+          {!edit && <button onClick={() => { setEdit({ text: '', category: 'other', section: 'memory' }); remove(''); warn(''); }}><Plus/>添加记忆</button>}</div>
         {edit ? <div className="note-edit">
           <div className="edit-kind">
             <strong>{edit.id ? '编辑记忆' : '新记忆'}</strong>
             <select aria-label="记忆类型" value={edit.category} onChange={(e) => {
               const category = e.target.value as Category;
-              setEdit({ ...edit, category, usage: edit.id ? edit.usage : suggestedUsage(category) });
+              setEdit({ ...edit, category, section: edit.id ? edit.section : suggestedSection(category) });
             }}>
               {Object.entries(categories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </select>
@@ -183,16 +184,16 @@ export function Settings({ initial, close, dark, toggleTheme }: {
           <textarea autoFocus aria-label="记忆内容" placeholder="写下一条希望助手记住的信息" rows={3} maxLength={2000} value={edit.text}
             onChange={(e) => setEdit({ ...edit, text: e.target.value })}/>
           <div className="usage-picker" role="group" aria-label="记忆用途">
-            {(['base', 'lookup'] as const).map((value) => <button key={value} aria-pressed={edit.usage === value}
-              onClick={() => setEdit({ ...edit, usage: value })}>
-              {value === 'base' ? <Layers/> : <Search/>}
-              <span>{value === 'base' ? '基础记忆' : '按需记忆'}
-                <small>{value === 'base' ? '每轮按容量提供' : '助手查询时提供'}</small></span>
-              {edit.usage === value && <Check/>}
+            {(['about', 'memory'] as const).map((value) => <button key={value} aria-pressed={edit.section === value}
+              onClick={() => setEdit({ ...edit, section: value })}>
+              {value === 'about' ? <Layers/> : <Search/>}
+              <span>{value === 'about' ? '关于你' : '按需记忆'}
+                <small>{value === 'about' ? '每轮按容量提供' : '助手查询时提供'}</small></span>
+              {edit.section === value && <Check/>}
             </button>)}
           </div>
           <small>{!state.enabled ? '记忆已关闭，开启后才会使用。' :
-            edit.usage === 'base' ? '适合称呼、身份和长期偏好，会随对话发送给 DeepSeek。' : '适合项目和具体细节，避免无关对话携带这些资料。'}</small>
+            edit.section === 'about' ? '适合称呼、身份和长期偏好，会随对话发送给 DeepSeek。' : '适合项目和具体细节，避免无关对话携带这些资料。'}</small>
           <div className="dialog-actions">
             <button className="cancel" onClick={() => { setEdit(undefined); warn(''); }}>取消</button>
             <button className="save" disabled={!edit.text.trim() || saving}
@@ -200,9 +201,9 @@ export function Settings({ initial, close, dark, toggleTheme }: {
           </div>
         </div> : <>
           <div className="memory-filter">
-            {(['all', 'base', 'lookup'] as const).map((value) => <button key={value}
+            {(['all', 'about', 'memory'] as const).map((value) => <button key={value}
               aria-pressed={view === value} onClick={() => { setView(value); remove(''); }}>
-              {value === 'all' ? '全部' : value === 'base' ? '基础 ' + base.length : '按需 ' + (state.notes.length - base.length)}
+              {value === 'all' ? '全部' : value === 'about' ? '关于你 ' + base.length : '按需 ' + (state.notes.length - base.length)}
             </button>)}
           </div>
           <input type="search" aria-label="搜索记忆" placeholder="搜索记忆" value={filter}
@@ -210,7 +211,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
           {!notes.length && <p>{filter || view !== 'all' ? '没有匹配的记忆' : '暂无记忆。你可以在聊天时说“请记住…”'}</p>}
           {notes.map((n) => <div className="note" key={n.id}>
             <div className="note-body"><span>{n.text}</span>
-              <div className="note-meta"><span data-usage={n.usage}>{n.usage === 'base' ? '基础' : '按需'}</span>
+              <div className="note-meta"><span data-usage={n.section === 'about' ? 'base' : 'lookup'}>{n.section === 'about' ? '关于你' : '按需'}</span>
                 <small>{categories[n.category]} · {
                 { learned: '聊天中了解', manual: '手动填写', explicit: '主动保存' }[n.origin]}</small></div>
               {n.source && <Source source={n.source}/>}
@@ -218,7 +219,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
             </div>
             <button className="icon" title="编辑记忆" onClick={() => {
               remove(''); warn('');
-              setEdit({ id: n.id, text: n.text, usage: n.usage, category: n.category });
+              setEdit({ id: n.id, text: n.text, section: n.section, category: n.category });
             }}><Pencil/></button>
             <button className="icon" title="删除记忆" onClick={() => remove(n.id)}><Trash2/></button>
           </div>)}
