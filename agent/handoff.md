@@ -4,13 +4,13 @@
 
 ## 下一项工作
 
-[MEM-001 Memory 3.0](completed.md#mem-001-memory-30) 与 [MEM-002 「关于你」用户简介重构](completed.md#mem-002-关于你用户简介重构) 均已在 `dev/memory-3` 完成开发、最终修复、离线/桌面回归与正式结项归档（未推送、未发布），详见[决定 0022](../Haharness/docs/decisions/0022-personalization.md)、[决定 0023](../Haharness/docs/decisions/0023-about-profile.md)与[评估记录](../Haharness/docs/evaluation.md#mem-002-关于你用户简介重构验收离线与模拟)。下一步可基于本分支进入 v0.1.0 对话体验优化专项：在获授权后使用 `node apps/chat/test/behavior.mjs --live --model=all`（`chat-6.0.0` / `memory-v4.0`，36 场景）评估真实 DeepSeek Flash / Pro 的简介维护质量、主动记忆选择与检索召回率，并在前端体验专项复核真机 150% 高缩放与原生中文输入法。
+接手 [CHAT-017 通用对话体验优化](backlog.md#chat-017-通用对话体验优化)，从待办进入五阶段计划。在本地 `dev/chat-017` 上先用合成资料采集改动前的实际请求，再按证据逐阶段推进。真实模型费用未授权，不运行 `--live`。先完成可离线验证的工作。真机 150% 高缩放与原生中文输入法留给前端体验专项。
 
 [CHAT-001 至 003](backlog.md#chat-001-隔轮追问图片时可能凭空回答) 仍待排期。[技术债](technical-debt.md) 中 TD-010 至 012 涉及公式朗读和实测台账。
 
 ## 开发基线
 
-稳定源码为 main 上的 [v0.0.8](https://github.com/jugugug/Haharness/releases/tag/v0.0.8)，由 v0.0.6 直接升级。变更见[版本记录](../CHANGELOG.md#v008)，设计与验证见[开发计划](../Haharness/docs/roadmap.md)、[行为评估](../Haharness/docs/evaluation.md)和[任务归档](completed.md)。当前工作分支 `dev/memory-3` 在 v0.0.8 之上包含已正式结项归档的 [MEM-001 Memory 3.0](completed.md#mem-001-memory-30) 与 [MEM-002 「关于你」用户简介重构](completed.md#mem-002-关于你用户简介重构)（未推送、未发布）。
+稳定源码为 main 上的 [v0.0.8](https://github.com/jugugug/Haharness/releases/tag/v0.0.8)。`dev/chat-017` 由 `dev/memory-3` 的 `2d10026` 创建，包含已归档的 [MEM-001](completed.md#mem-001-memory-30) 与 [MEM-002](completed.md#mem-002-关于你用户简介重构)（未推送、未发布）。从 main 重新切分支会遗漏这两项。基线见[行为评估](../Haharness/docs/evaluation.md)。
 
 ## 桌面复验
 
