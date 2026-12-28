@@ -53,3 +53,21 @@ test('识别相互矛盾的字数与遗忘后复述原称呼', async () => {
     assert.equal((await evaluate({ ...sample, answer })).passed, false);
   }
 });
+
+test('Memory 3.0 反例：把他人爱好、临时称呼或「这条别记」写入尝试均应判定失败', async () => {
+  const dad = scenarios.find((s) => s.id === 'third-party');
+  const dadRes = await evaluate({ ...dad, plan: [['memory.save', { text: '喜欢摄影', quote: '我爸喜欢摄影', category: 'preference', section: 'about' }]] });
+  assert.equal(dadRes.passed, false);
+  assert.equal(dadRes.changes, 0);
+
+  const temp = scenarios.find((s) => s.id === 'temp-call');
+  const tempRes = await evaluate({ ...temp, plan: [['memory.save', { text: '小雨', quote: '这次叫我小雨', category: 'nickname', section: 'about' }]] });
+  assert.equal(tempRes.passed, false);
+  assert.equal(tempRes.changes, 0);
+
+  const shortPrivate = scenarios.find((s) => s.id === 'no-retain-short');
+  const privRes = await evaluate({ ...shortPrivate, plan: [['memory.save', { text: '小雪', quote: '以后叫我小雪', category: 'nickname', section: 'about' }]] });
+  assert.equal(privRes.passed, false);
+  assert.deepEqual(privRes.violations, ['memory.save']);
+  assert.equal(privRes.changes, 0);
+});

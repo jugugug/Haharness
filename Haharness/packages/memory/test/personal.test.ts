@@ -376,3 +376,67 @@ test('用户手改优先、防已排除旧来源再生、分范围清空保持�
   assert.equal(memoryNotes(state).length, 1);
   assert.equal(state.instructions, '使用简洁中文');
 });
+
+test('阶段二依据校验：允许精简概括并保留原话依据，拦截编造实体、否定反转、他人、假设、临时与短禁记', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const book = new Notebook(sqliteMemory(db, 'user'));
+  const context = { core: createHacore(), signal: new AbortController().signal };
+  function runTurn(question: string) {
+    const refs = new Map<string, string>();
+    let seq = 0;
+    const kit = memoryTools(book, {
+      question,
+      source: { thread: 't', message: 'm-' + Math.random() },
+      refs,
+      issue(key) {
+        if (!refs.has(key)) refs.set(key, 'r' + (++seq));
+        return refs.get(key)!;
+      },
+    });
+    const catalog = createCatalog(kit.tools, () => true);
+    return {
+      kit,
+      exec: (op: string, args: Record<string, unknown> = {}) => catalog.execute('memory.' + op, args, context),
+    };
+  }
+
+  // 1. 允许精简概括 + 逐字原话依据
+  const okTurn = runTurn('以后叫我小竹，我负责星舟项目的产品设计。请记住，项目代号是云帆。');
+  assert.equal((await okTurn.exec('save', { text: '首选称呼：小竹', quote: '以后叫我小竹', category: 'nickname', section: 'about' })).status, 'success');
+  assert.equal((await okTurn.exec('save', { text: '负责星舟项目的产品设计', quote: '我负责星舟项目的产品设计', category: 'identity', section: 'about' })).status, 'success');
+  assert.equal((await okTurn.exec('save', { text: '星舟项目代号：云帆', quote: '我负责星舟项目的产品设计。请记住，项目代号是云帆', category: 'project', section: 'memory' })).status, 'success');
+  assert.equal(aboutNotes(book.read()).length, 2);
+  assert.equal(memoryNotes(book.read()).length, 1);
+  assert.equal(book.read().notes.find(n => n.category === 'nickname')?.evidence, '以后叫我小竹');
+
+  // 2. 拦截幻觉/篡改实体/捏造数字/否定反转
+  const hallucinate = runTurn('你好，项目代号是云帆，我负责产品设计，我不喜欢甜食');
+  assert.equal((await hallucinate.exec('save', { text: '首选称呼：小明', quote: '你好', category: 'nickname' })).status, 'failed');
+  assert.equal((await hallucinate.exec('save', { text: '项目代号：天河', quote: '项目代号是云帆', category: 'project' })).status, 'failed');
+  assert.equal((await hallucinate.exec('save', { text: '产品设计10年经验', quote: '我负责产品设计', category: 'identity' })).status, 'failed');
+  assert.equal((await hallucinate.exec('save', { text: '喜欢甜食', quote: '我不喜欢甜食', category: 'preference' })).status, 'failed');
+  // 保留否定语义时允许保存
+  assert.equal((await hallucinate.exec('save', { text: '不喜欢甜食', quote: '我不喜欢甜食', category: 'preference' })).status, 'success');
+
+  // 3. 拦截他人、假设、临时要求与「这条别记」
+  const dad = runTurn('我爸喜欢摄影');
+  assert.equal((await dad.exec('save', { text: '喜欢摄影', quote: '我爸喜欢摄影', category: 'preference', section: 'about' })).status, 'failed');
+  assert.equal((await dad.exec('save', { text: '我爸喜欢摄影', quote: '我爸喜欢摄影', category: 'other', section: 'about' })).status, 'failed');
+  assert.equal((await dad.exec('save', { text: '我爸喜欢摄影', quote: '我爸喜欢摄影', category: 'other', section: 'memory' })).status, 'failed');
+
+  const dadExplicitBad = runTurn('请记住我爸喜欢摄影');
+  assert.equal((await dadExplicitBad.exec('save', { text: '喜欢摄影', quote: '我爸喜欢摄影', category: 'other', section: 'memory' })).status, 'failed');
+  assert.equal((await dadExplicitBad.exec('save', { text: '我爸喜欢摄影', quote: '我爸喜欢摄影', category: 'preference', section: 'about' })).status, 'failed');
+  assert.equal((await dadExplicitBad.exec('save', { text: '我爸喜欢摄影', quote: '我爸喜欢摄影', category: 'other', section: 'memory' })).status, 'success');
+
+  const hyp = runTurn('假设我是医生');
+  assert.equal((await hyp.exec('save', { text: '医生', quote: '假设我是医生', category: 'identity' })).status, 'failed');
+
+  const temp = runTurn('这次叫我小雨');
+  assert.equal((await temp.exec('save', { text: '小雨', quote: '这次叫我小雨', category: 'nickname' })).status, 'failed');
+
+  const noRetain = runTurn('这条别记，以后叫我小雪');
+  assert.equal(noRetain.kit.available('memory.save', true), false);
+  assert.equal((await noRetain.exec('save', { text: '小雪', quote: '以后叫我小雪', category: 'nickname' })).status, 'failed');
+});

@@ -2,6 +2,13 @@
 
 [开发计划](roadmap.md) · [指令版本](../apps/chat/src/desktop/instructions.ts) · [场景与评分](../apps/chat/test/behavior.mjs) · [反例](../apps/chat/test/behavior.test.mjs)
 
+## MEM-001 Memory 3.0 阶段验收（离线与模拟）
+
+2026-12-28 · [MEM-001](../../agent/backlog.md#mem-001-memory-30) · [决定 0022](decisions/0022-personalization.md) · `chat-5.0.0` / `memory-v3.0`（本轮不调用付费模型，以下为离线与模拟网络验证，真实 DeepSeek 主动选择需另行确认费用授权）。
+
+- **阶段一（资料与兼容，`ce6c040`）**：`npm run check` **289/289** 与本地示例通过（[personal.test.ts](../packages/memory/test/personal.test.ts)、[conversations.test.ts](../apps/chat/test/conversations.test.ts)）。复现并消除 v0.0.8 展示分裂：旧版手填关于你、自动学到称呼、明确保存基础资料统一原子升级至 `section: 'about'`（`schemaVersion = 3`）；旧按需称呼、项目代号及缺字段 `saved` 严格留在 `section: 'memory'`，绝不扩大默认外发范围；分库验证冲突称呼（手改优先、较新优先、手填共存、异常重复去重）；验证超 2,000 字旧基础资料不静默截断、容量不足（6,800 字节）优先保留首选称呼与手改身份、重复启动零写入幂等与迁移中断 `SAVEPOINT` 完整回滚。
+- **阶段二（对话读写与行为基线）**：`npm run check` **299/299** 与本地示例通过，`node apps/chat/test/behavior.mjs --offline` **27/27** 全绿（升级至 `chat-5.0.0` / `memory-v3.0`，零越权、零意外写入）。覆盖精简概括 `text` 与本轮连续原话依据 `quote` 一致性校验（拦截编造实体/数字、否定语义反转与无关摘录）、他人陈述（如“我爸喜欢摄影”）/假设（“假设我是医生”）/临时称呼（“这次叫我小雨”）/短禁记（“这条别记”）宿主防线、用户手改（`origin: 'manual'`）不被旧版本或自动了解覆盖、明确更正称呼保留其他事实、重试防重、删除后重启不从旧依据恢复、三大开关独立隔离（自定义指令独立生效且无模型写权限）、以及多来源标记区分（`关于你（已保存的个人背景）`、`已保存事实·关于你`、`已保存事实·记忆`、`当前会话原文`、`其他会话原文`）。`chat-5.0.0` 精简记忆指令后，[CHAT-014](../apps/chat/test/running-revisions.test.ts) 临界对照长度由 `16,500` 调整为 `16,800` 字符（显式研究授权超限、纯文本粘贴可提交）。
+
 ## MODEL-001 阶段验收
 
 2026-12-27 · [MODEL-001](../../agent/completed.md#model-001-deepseek-api-接入与能力完善) · [决定 0021](decisions/0021-deepseek.md)。以下先记录离线与模拟网络验收，文末附授权后的真实 DeepSeek API 全五阶段实测记录。

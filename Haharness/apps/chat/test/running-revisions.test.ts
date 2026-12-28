@@ -1312,8 +1312,8 @@ test('CHAT-014: 新增研究能力时容量预检须计入新系统说明、新�
     (thread) => { runId = thread.messages.at(-1)!.run!.id; }, noop);
   await streamed.promise;
 
-  // chat-4.8.1 收起未开放的历史指令后，旧样例 16250 已能发送。相同的 16500 字符只有显式授权时超限。
-  const overflowText = '@深度研究 ' + 'r'.repeat(16500);
+  // chat-5.0.0 精简记忆提示后，旧样例 16500 已能发送。相同的 16800 字符只有显式研究授权时超限，纯文本对照仍可提交。
+  const overflowText = '@深度研究 ' + 'r'.repeat(16800);
   assert.throws(() => db.control('t-preflight-reject', runId, {
     type: 'supplement',
     text: overflowText,

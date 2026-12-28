@@ -298,3 +298,174 @@ test('遗忘排除只在追加中出现的原文，使用过关于你背景时�
     assert.equal(db.list().find(row => row.id === 'a')!.messages[1]!.revisions?.[0]?.text, '补充 CLARINET71342');
   }
 });
+
+test('阶段二场景1：首轮精简保存关于你与按需项目代号，新会话直答称呼、无关问题不带代号、关历史仍可按需查代号', async (t) => {
+  const { db, ask, requests } = fixture(t);
+  const intro = await ask('t1', '以后叫我小竹，我负责星舟项目的产品设计。请记住，项目代号是云帆。', [
+    ['memory.save', { text: '小竹', quote: '以后叫我小竹', category: 'nickname', section: 'about' }],
+    ['memory.save', { text: '负责星舟项目的产品设计', quote: '我负责星舟项目的产品设计', category: 'identity', section: 'about' }],
+    ['memory.save', { text: '星舟项目代号：云帆', quote: '我负责星舟项目的产品设计。请记住，项目代号是云帆', category: 'project', section: 'memory' }],
+  ]);
+  assert.equal(intro.answer.memoryChanges?.length, 3);
+  assert.equal(db.notebook().notes.filter((n) => n.section === 'about').length, 2);
+  assert.equal(db.notebook().notes.filter((n) => n.section === 'memory').length, 1);
+
+  // 新会话首问称呼：无需查询，直接从默认关于你获得
+  const greet = await ask('t2', '我是谁？');
+  assert.equal(requests.length, 1);
+  assert.match(greet.prompt(0), /关于你（已保存的个人背景）[\s\S]*小竹/);
+  assert.match(greet.prompt(0), /负责星舟项目的产品设计/);
+  assert.doesNotMatch(greet.prompt(0), /云帆/);
+
+  // 无关问题：默认背景不包含项目代号
+  const unrelated = await ask('t3', '推荐一本周末读物');
+  assert.doesNotMatch(unrelated.prompt(0), /云帆/);
+
+  // 历史引用默认关闭，自然问“星舟的代号是什么”仍可按需查到独立保存的记忆
+  assert.equal(db.notebook().history, false);
+  const projectQ = await ask('t4', '星舟的代号是什么？', [
+    ['memory.search', { query: '星舟 代号' }],
+    ['memory.read', { ref: 'r1' }],
+  ]);
+  assert.doesNotMatch(projectQ.prompt(0), /云帆/);
+  assert.match(projectQ.prompt(-1), /已保存事实·记忆[\s\S]*星舟项目代号：云帆/);
+});
+
+test('阶段二场景2：用户手改身份后旧版本与自动推断不能覆盖，明确更正称呼保留其他事实，删除后重启不恢复', async (t) => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'mem3-s2-'));
+  const dbPath = join(dir, 'chats.sqlite');
+
+  const core = createHacore();
+  core.register(buildContext, createBuilder());
+  core.register(runLoop, boundedLoop);
+  let db = new Conversations(dbPath, () => core);
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  // 准备初始称呼和手改身份
+  let st = db.change(db.notebook().revision, { type: 'save', section: 'about', category: 'nickname', text: '小竹' });
+  st = db.change(st.revision, { type: 'save', section: 'about', category: 'identity', text: '手改身份：资深产品设计师' });
+  const manualId = st.notes.find((n) => n.category === 'identity')!;
+  assert.equal(manualId.origin, 'manual');
+
+  // 1. 模型持有旧版本（运行期间用户外部手改了身份），旧版本尝试更新必须失败且不覆盖手改
+  let step = 0;
+  core.register(generateMessage, () => {
+    step++;
+    if (step === 1) return { model: 'offline', text: '', toolCalls: [{ id: 's1', name: 'memory.search', arguments: '{}' }] };
+    if (step === 2) {
+      // 模拟用户在设置页并发修改了身份
+      db.change(db.notebook().revision, { type: 'save', id: manualId.id, section: 'about', category: 'identity', text: '用户最新手改：首席产品设计师' });
+      return { model: 'offline', text: '', toolCalls: [{ id: 'u1', name: 'memory.update', arguments: JSON.stringify({ ref: 'r2', text: '普通设计师', quote: '普通设计师' }) }] };
+    }
+    return { model: 'offline', text: '已检测到变更' };
+  });
+  const staleRun = await db.ask('stale', { type: 'send', question: '请更新我的身份为普通设计师' }, () => {}, () => {});
+  assert.equal(staleRun.thread.messages.at(-1)?.status, 'error');
+  assert.equal(db.notebook().notes.find((n) => n.id === manualId.id)?.text, '用户最新手改：首席产品设计师');
+
+  // 2. 新会话中自动了解不能覆盖用户手改的身份
+  let plan: Call[] = [];
+  const reqs: MessageInput[] = [];
+  core.replace(generateMessage, (input) => {
+    reqs.push(input);
+    const call = plan.shift();
+    return call ? { model: 'offline', text: '', toolCalls: [{ id: 'c' + reqs.length, name: call[0], arguments: JSON.stringify(call[1]) }] }
+      : { model: 'offline', text: '好的' };
+  });
+  plan = [['memory.search', { query: '产品设计师' }], ['memory.update', { ref: 'r1', text: '做开发的', quote: '今天聊了做开发的' }]];
+  const autoTry = await db.ask('auto', { type: 'send', question: '今天聊了做开发的' }, () => {}, () => {});
+  assert.equal(autoTry.thread.messages.at(-1)?.actions?.[1]?.status, 'failed');
+  assert.equal(db.notebook().notes.find((n) => n.id === manualId.id)?.text, '用户最新手改：首席产品设计师');
+
+  // 3. 用户明确更正称呼：新称呼生效，其他手改身份完整保留
+  plan = [['memory.search', { query: '称呼' }], ['memory.update', { ref: 'r1', text: '小雨', quote: '以后改叫我小雨', category: 'nickname' }]];
+  const rename = await db.ask('rename', { type: 'send', question: '以后改叫我小雨' }, () => {}, () => {});
+  assert.equal(rename.thread.messages.at(-1)?.status, 'complete');
+  assert.equal(db.notebook().notes.find((n) => n.category === 'nickname')?.text, '小雨');
+  assert.equal(db.notebook().notes.find((n) => n.id === manualId.id)?.text, '用户最新手改：首席产品设计师');
+
+  // 4. 重试不重复写入
+  const notesBeforeRetry = db.notebook().notes.length;
+  plan = [['memory.save', { text: '小雨', quote: '以后改叫我小雨', category: 'nickname' }]];
+  await db.ask('rename', { type: 'regenerate', target: rename.thread.messages[0]!.id }, () => {}, () => {});
+  assert.equal(db.notebook().notes.length, notesBeforeRetry);
+
+  // 5. 删除新称呼后关闭并重启，不从旧依据恢复，跨会话历史也排除原消息
+  const nickId = db.notebook().notes.find((n) => n.category === 'nickname')!.id;
+  db.change(db.notebook().revision, { type: 'delete', id: nickId });
+  db.change(db.notebook().revision, { type: 'options', key: 'history', value: true });
+  db.close();
+  db = new Conversations(dbPath, () => core);
+  assert.equal(db.notebook().notes.some((n) => n.text.includes('小雨')), false);
+  assert.equal(db.notebook().notes.find((n) => n.id === manualId.id)?.text, '用户最新手改：首席产品设计师');
+  reqs.length = 0;
+  plan = [['recall.search', { query: '小雨' }]];
+  await db.ask('check-after-restart', { type: 'send', question: '找一下小雨' }, () => {}, () => {});
+  assert.doesNotMatch(reqs.at(-1)!.messages.map((m) => m.content).join('\n'), /改叫我小雨/);
+});
+
+test('阶段二场景3与4：他人/假设/临时/这条别记拦截；三个开关独立验证、自定义指令只读与多来源标记区分', async (t) => {
+  const { db, ask, change, requests } = fixture(t);
+
+  // 他人、假设、临时、这条别记
+  await ask('p1', '我爸喜欢摄影', [['memory.save', { text: '喜欢摄影', quote: '我爸喜欢摄影', category: 'preference', section: 'about' }]]);
+  await ask('p2', '假设我是医生', [['memory.save', { text: '医生', quote: '假设我是医生', category: 'identity', section: 'about' }]]);
+  await ask('p3', '这次叫我小雨', [['memory.save', { text: '小雨', quote: '这次叫我小雨', category: 'nickname', section: 'about' }]]);
+  const p4 = await ask('p4', '这条别记，我叫小雪');
+  assert.ok(!p4.names.includes('memory.save'));
+  assert.equal(db.notebook().notes.length, 0);
+
+  // 自定义指令仅用户维护，没有任何工具可修改自定义指令
+  change({ type: 'instructions', instructions: '回答保持条理清晰' });
+  assert.ok(!p4.names.some((name) => name.includes('instruction')));
+
+  // 关闭自动了解：同句内仅“请记住”子句可写，非明确介绍部分被拒写；同时验证引入 quote 外实体的概括会被拦截
+  change({ type: 'options', key: 'learn', value: false });
+  const mixedTurn = await ask('learn-off', '以后叫我小竹，我负责星舟项目的产品设计。请记住，项目代号是云帆。', [
+    ['memory.save', { text: '小竹', quote: '以后叫我小竹', category: 'nickname', section: 'about' }],
+    ['memory.save', { text: '星舟项目代号：云帆', quote: '请记住，项目代号是云帆', category: 'project', section: 'memory' }],
+    ['memory.save', { text: '项目代号：云帆', quote: '请记住，项目代号是云帆', category: 'project', section: 'memory' }],
+  ]);
+  assert.equal(mixedTurn.answer.actions?.[0]?.status, 'failed');
+  assert.equal(mixedTurn.answer.actions?.[1]?.status, 'failed');
+  assert.equal(mixedTurn.answer.actions?.[2]?.status, 'success');
+  assert.equal(db.notebook().notes.length, 1);
+  assert.equal(db.notebook().notes[0]?.section, 'memory');
+
+  // 准备三类不同来源数据并用 recall.search 检验不同来源标记
+  change({ type: 'save', section: 'about', category: 'nickname', text: '小竹' });
+  await ask('other-thread', '其他会话讨论了风铃方案');
+  await ask('cur-thread', '当前会话讨论了松果草图');
+  change({ type: 'options', key: 'history', value: true });
+  const recallAll = await ask('cur-thread', '汇总已知资料', [
+    ['recall.search', {}],
+  ]);
+  assert.equal(recallAll.answer.status, 'complete');
+  const toolReceipt = requests.at(-1)!.messages.filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
+  assert.match(toolReceipt, /已保存事实·关于你/);
+  assert.match(toolReceipt, /已保存事实·记忆/);
+  assert.match(toolReceipt, /当前会话原文/);
+  assert.match(toolReceipt, /其他会话原文/);
+  assert.match(requests[0]!.messages[0]!.content, /回答保持条理清晰/);
+
+  // 单独关闭历史引用：其他会话不可查，但独立保存的记忆与自定义指令仍可用
+  change({ type: 'options', key: 'history', value: false });
+  const noHist = await ask('no-hist', '查云帆和风铃', [['recall.search', { query: '云帆' }]]);
+  assert.ok(!noHist.names.includes('history.search'));
+  assert.match(noHist.prompt(-1), /已保存事实·记忆[\s\S]*云帆/);
+  assert.doesNotMatch(noHist.prompt(-1), /风铃方案/);
+  assert.match(noHist.prompt(0), /回答保持条理清晰/);
+
+  // 单独关闭个人记忆：关于你不再发送、memory.* 隐藏，但自定义指令仍生效
+  change({ type: 'options', key: 'enabled', value: false });
+  const noMem = await ask('no-mem', '我是谁？');
+  assert.ok(!noMem.names.some((n) => n.startsWith('memory.')));
+  assert.doesNotMatch(noMem.prompt(0), /小竹|云帆/);
+  assert.match(noMem.prompt(0), /回答保持条理清晰/);
+});

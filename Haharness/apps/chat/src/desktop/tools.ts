@@ -123,7 +123,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   function hits(all: Turn[], { offset = 0, limit = 5 }: { offset?: number; limit?: number }, role = 'turn') {
     const items = all.slice(offset, offset + limit);
     return {
-      data: { total: all.length, items: items.map((item) => ({ session: session(item.scope), ref: issue('turn:' + item.id), title: item.title.slice(0, 80),
+      data: { total: all.length, items: items.map((item) => ({ session: session(item.scope), ref: issue('turn:' + item.id), sourceType: '其他会话原文', title: item.title.slice(0, 80),
         date: new Date(item.updated).toISOString(), excerpt: (role === 'user' ? item.q.content : role === 'assistant' ? item.response : item.text).slice(0, 120) })),
         nextOffset: offset + items.length < all.length ? offset + items.length : null },
       summary: '找到 ' + items.length + ' 条历史记录' + (offset ? ' · 从第 ' + (offset + 1) + ' 条起' : ''), sources: items.map(source),
@@ -276,7 +276,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
         if (!item) throw new ToolError('引用无效，请重新检索');
         const text = '用户：' + item.q.content + '\n助手：' + item.response;
         const nextOffset = offset + limit < text.length ? offset + limit : null;
-        return { data: { content: text.slice(offset, offset + limit), nextOffset },
+        return { data: { sourceType: '其他会话原文', content: text.slice(offset, offset + limit), nextOffset },
           summary: nextOffset ? '已读取片段，可继续翻页' : '已读至结尾', sources: [source(item)] };
       },
     }),
