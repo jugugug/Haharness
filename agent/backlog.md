@@ -6,7 +6,7 @@
 
 ## CHAT-017 通用对话体验优化
 
-**待开发 · v0.1.0 · Chat**　开发分支 `dev/chat-017`，起点为记忆专项结项提交 `2d10026`。见[专项计划](plans/CHAT-017-conversation.md)与[产品目标](../Haharness/docs/product.md#通用对话体验目标)。
+**开发中 · v0.1.0 · Chat**　开发分支 `dev/chat-017`，起点为记忆专项结项提交 `2d10026`（计划登记 `82327c8`）。见[专项计划](plans/CHAT-017-conversation.md)、[产品目标](../Haharness/docs/product.md#通用对话体验目标)与[阶段一基线记录](../Haharness/docs/evaluation.md#chat-017-通用对话体验优化阶段一请求检查与基线离线对照)。
 
 用户说「先讨论，别动手」时能得到有判断的建议。追问「你确定吗」时，助手复核依据。之后说「用第二个，只改时间」时，助手能接上具体方案并保留其他约束。简单交流直接自然，执行任务时按需查证、如实报告。
 
@@ -14,7 +14,7 @@
 
 | 阶段 | 状态 | 验收依据 |
 | --- | --- | --- |
-| [一 请求检查与评估基线](plans/CHAT-017-conversation.md#一-请求检查与评估基线) | 待开发 | 可复现的请求组成、上下文取舍和对照样例 |
+| [一 请求检查与评估基线](plans/CHAT-017-conversation.md#一-请求检查与评估基线) | 已完成 | [conversation-baseline.mjs](../Haharness/apps/chat/test/conversation-baseline.mjs) 覆盖三组场景与 Flash/Pro 基线，已记录于[评估基线](../Haharness/docs/evaluation.md#chat-017-通用对话体验优化阶段一请求检查与基线离线对照) |
 | [二 对话行为与系统指令](plans/CHAT-017-conversation.md#二-对话行为与系统指令) | 待开发 | 最终指令前后对照、个性化与权限回归 |
 | [三 多轮上下文](plans/CHAT-017-conversation.md#三-多轮上下文) | 待开发 | 完整及受限上下文中的指代、约束和回查 |
 | [四 工具与执行反馈](plans/CHAT-017-conversation.md#四-工具与执行反馈) | 待开发 | 当步工具、指令、回执和权限相符 |
