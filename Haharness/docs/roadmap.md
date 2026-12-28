@@ -2,6 +2,10 @@
 
 初始范围确认于 2026-12-24 · 状态更新于 2026-12-28 · [产品目标](product.md) · [设计原则](principles.md) · [当前架构](architecture.md) · [接手进度](../../agent/handoff.md)
 
+## Memory 3.0 · 2026-12-28
+
+v0.1.0 先统一用户看到的个人资料和助手默认获得的背景，再评估通用对话体验。沿用 [Memory 2.0](#memory-20) 的来源和权限保障，将稳定背景集中到「关于你」，详细记忆按需查阅。范围与验收见 [MEM-001](../../agent/backlog.md#mem-001-memory-30) 和[决定 0022](decisions/0022-personalization.md)。
+
 ## DeepSeek API 接入与能力完善 · 2026-12-27
 
 [MODEL-001](../../agent/completed.md#model-001-deepseek-api-接入与能力完善) 五阶段随 v0.0.8 交付，已完成离线、桌面模拟和真实接口联调。按[主模型与 Agent 可用能力](decisions/0021-deepseek.md)依次交付账户与安全存储、输入框选模与四档思考强度（含 TD-004 修复）、双模型共用来源与 Pro 经宿主校验引用调用 Flash 辅助识图、独立 Search/Fetch 与图片搜索/OCR、语音识别/朗读、JSON Output、Beta 前缀续写及 KV Cache 用量统计。详细验收记录见[评估说明](evaluation.md#model-001-阶段验收)。

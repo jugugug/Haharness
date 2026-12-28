@@ -4,7 +4,9 @@
 
 ## 下一项工作
 
-[MODEL-001](completed.md#model-001-deepseek-api-接入与能力完善) 已验收归档。剩余 [CHAT-001 至 003](backlog.md) 涉及隔轮图片、历史编号和网页来源，待负责人排期。[技术债](technical-debt.md) 中 TD-010 至 012 涉及公式朗读和实测台账。既往费用授权已结束。
+先接手 [MEM-001 Memory 3.0](backlog.md#mem-001-memory-30)。本地分支 `dev/memory-3` 已从 v0.0.8 建立，包含任务文档，直接在该分支继续。既往费用授权已结束。
+
+[CHAT-001 至 003](backlog.md#chat-001-隔轮追问图片时可能凭空回答) 仍待排期。[技术债](technical-debt.md) 中 TD-010 至 012 涉及公式朗读和实测台账。
 
 ## 开发基线
 
