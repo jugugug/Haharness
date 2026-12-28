@@ -4,17 +4,17 @@
 
 ## 下一项工作
 
-接手 [CHAT-017 通用对话体验优化](backlog.md#chat-017-通用对话体验优化)，从待办进入五阶段计划。在本地 `dev/chat-017` 上先用合成资料采集改动前的实际请求，再按证据逐阶段推进。真实模型费用未授权，不运行 `--live`。先完成可离线验证的工作。真机 150% 高缩放与原生中文输入法留给前端体验专项。
+[CHAT-017 通用对话体验优化](backlog.md#chat-017-通用对话体验优化)（分支 `dev/chat-017`，`chat-7.0.0`）已完成第一至四阶段开发与第五阶段全部离线及桌面回归。当前阻塞于**真实 DeepSeek 付费实测授权**：获负责人当轮明确授权范围与费用上限后，执行 [conversation-live.mjs](../Haharness/apps/chat/test/conversation-live.mjs)（`--live --model=all` 对照原生、改前 `82327c8` 与改后 `chat-7.0.0`）及可选的 `behavior.mjs --live --model=all`，人工评阅多轮答复后按证据做必要微调并归档 CHAT-017。未获授权前严禁运行 `--live`。真机 150% 高缩放与原生中文输入法仍留给前端体验专项。
 
 [CHAT-001 至 003](backlog.md#chat-001-隔轮追问图片时可能凭空回答) 仍待排期。[技术债](technical-debt.md) 中 TD-010 至 012 涉及公式朗读和实测台账。
 
 ## 开发基线
 
-稳定源码为 main 上的 [v0.0.8](https://github.com/jugugug/Haharness/releases/tag/v0.0.8)。`dev/chat-017` 由 `dev/memory-3` 的 `2d10026` 创建，包含已归档的 [MEM-001](completed.md#mem-001-memory-30) 与 [MEM-002](completed.md#mem-002-关于你用户简介重构)（未推送、未发布）。从 main 重新切分支会遗漏这两项。基线见[行为评估](../Haharness/docs/evaluation.md)。
+稳定源码为 main 上的 [v0.0.8](https://github.com/jugugug/Haharness/releases/tag/v0.0.8)。`dev/chat-017` 由 `dev/memory-3` 的 `2d10026` 创建，包含已归档的 [MEM-001](completed.md#mem-001-memory-30)、[MEM-002](completed.md#mem-002-关于你用户简介重构) 以及 CHAT-017 第一至五阶段离线交付（均未推送、未合并 main、未发布）。从 main 重新切分支会遗漏上述提交。基线与对照见[行为评估](../Haharness/docs/evaluation.md#chat-017-通用对话体验优化阶段一请求检查与基线离线对照)。
 
 ## 桌面复验
 
-在内层 `Haharness/` 运行 `npm run check`（当前 **309/309** 与本地示例通过；`node apps/chat/test/behavior.mjs --offline --model=all` 在 `deepseek-flash` 与 `deepseek-v4-pro` 上分别 **36/36** 通过）。桌面改动再运行 `npm run test:desktop`（可选 `--memory` / `--account` / `--model` / `--vision` / `--media` / `--stage5` / `--round2` / `--round3` / `--recovery-order` 快速单跑专项），使用临时用户目录和模拟网络。手动启动只用 `npm run haharness`。不打开日常会话库，既往真实 DeepSeek 付费授权不跨轮沿用。
+在内层 `Haharness/` 运行 `npm.cmd run check`（当前 **317/317** 与本地示例通过；`node apps/chat/test/behavior.mjs --offline --model=all` 在 `deepseek-flash` 与 `deepseek-v4-pro` 上分别 **36/36** 通过；`node apps/chat/test/conversation-baseline.mjs --model=all` 全量 12 步次 `badToolRefs` 为 **0**，长历史省略场景均保留方案二与约束；`node apps/chat/test/conversation-live.mjs --dry-run --model=all` 离线预案校验通过）。桌面改动再运行 `npm.cmd run test:desktop`（当前全量回归 `3m14s` 通过，`Clipboard bridge OK. Native clipboard: false` · `Electron offline smoke test passed`），使用临时用户目录和模拟网络。手动启动只用 `npm run haharness`。不打开日常会话库，既往真实 DeepSeek 付费授权不跨轮沿用。
 
 - [个性化与记忆专项桌面回归](../Haharness/apps/chat/test/memory-desktop.mjs)（`--memory` 与全量回归均覆盖）核验「个性化」页仅保留「关于你」与「自定义指令」两块：简洁空状态、多段可读用户简介展示（无条数/分类/来源/依据/容量参数与开发者预览）、全文编辑与保存/取消、用户编辑后 AI 继续补充新信息并保留用户纠正、清空影响范围确认与隔离、设置与聊天并发修改冲突一键刷新保稿、单份自然「关于用户」请求体核验（无 JSON 元数据与按需泄漏）、三开关独立边界、长简介展示、明暗主题、600×480 窄窗及重启持久化。
 - [Harness 回归](../Haharness/apps/chat/test/running-revisions.test.ts)（14 组集成回归）与[Loop 单测](../Haharness/packages/loop/test/loop.test.ts)、[桌面操作回归](../Haharness/apps/chat/test/agent-desktop.mjs)、[外观回归](../Haharness/apps/chat/test/appearance.mjs)、[工作区回归](../Haharness/apps/chat/test/workspace.mjs)、[模型与思考回归](../Haharness/apps/chat/test/model-desktop.mjs)共同覆盖明暗主题、窄窗、长文定位、统一主输入框状态机与统一模型/思考设置控件、同任务资料复选框生命周期、独立队列三路隔离（含手动联网与独立模型/思考设置）、重新生成回滚终态与含文件/图片/引用的追加恢复卡（跨再次重生成、真实关闭重启、同名附件身份与精确顺序、旧版记录保守恢复）、无工具纯聊天隐藏执行日志、回答「更多（`···`）」诊断入口以及 `checkComposerStability` 零位移检查。

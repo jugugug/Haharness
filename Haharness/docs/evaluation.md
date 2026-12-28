@@ -41,6 +41,17 @@
   - 修复每步工具与系统指令的脱节（[chat.ts](../apps/chat/src/chat.ts)、[conversations.ts](../apps/chat/src/desktop/conversations.ts)、[instructions.ts](../apps/chat/src/desktop/instructions.ts)、[access.ts](../packages/ability/src/access.ts)、[memory/instructions.ts](../packages/memory/src/instructions.ts)）：`generateReply` 将 Loop 当步实际选出的 `tools` 传给 `background(tools)`，预检与 `projectSteps` 的 `stepRoom` 同步采用同一当步工具集，确保收尾无工具步（`tools=[]`）、总结恢复步、`selectTools` 裁减步（如剩余 1 步收起 `agent.find`）与拒绝授权后，系统指令绝不提及当步未提供的工具；`stepHint`（[budget.ts](../apps/chat/src/budget.ts)）仅在具备 `recall.overview`/`history.list` 时附带概览提示；[task.ts](../packages/ability/src/manage/task.ts) `taskInstructions` 末尾与讨论范围对齐（「仅讨论方案或简单问题不必建清单」）。
   - **经核验保留现状的部分及依据**：① 首轮日常对话的工具目录开放策略（不按关键词隐藏记忆/回忆/任务/发现工具，避免削弱模型正常按需查证与跨模块发现能力，保持 `behavior.mjs`、`discovery.test.ts` 与 `tools.test.ts` 契约）；② `agent.find` 与 `discoveryHint`（已有 `discovery-live.mjs` 11/11 与 6/6 实测依据）；③ `selectTools` 裁减机制与 Loop/Context 回执投影、防重及失败/拒绝回执格式（已清晰区分 `success`/`denied`/`failed`/`invalid` 且折叠旧任务快照）。
   - **前后对照与离线验证**：`delegate-final-step` 步 8（`tools=[]`）的 `system` 由 **4,337→1,867** 字节（Flash，-57.0%）与 **4,780→1,868** 字节（Pro，-60.9%），未提供工具引用由 **10/11 全部降为 0**；全量 12 组步次（Flash/Pro 各 12 行）`badToolRefs` 全部清零。在 [conversation.test.ts](../apps/chat/test/conversation.test.ts) 新增 2 组阶段四回归（收尾无工具/裁减/概览提示、混合记忆写入+联网失败+授权拒绝+防重）；`npm run check` **317/317** 与本地示例通过。
+- **阶段五（离线综合回归与真实模型评估方案，真实模型待授权）**：
+  - **离线全量回归（全部通过，零真实模型调用、零日常库访问）**：
+    - `npm.cmd run check`：**317/317** 与 `local-report` 示例通过（含 8 组新增 [conversation.test.ts](../apps/chat/test/conversation.test.ts)、全部记忆/权限/运行中修订/上下文/模型/视觉/媒体测试）。
+    - `node apps/chat/test/behavior.mjs --offline --model=all`：`chat-7.0.0` / `memory-v4.0` 在 `deepseek-flash` 与 `deepseek-v4-pro` 上分别 **36/36** 通过（`requests: 65`, `tools: 26`, `attempts: 0`, `unauthorized: 0`, `unexpectedWrites: 0`, `liveRequests: 0`）。
+    - `npm.cmd run test:desktop`（构建后运行 `apps/chat/test/desktop.mjs`，临时用户目录与模拟网络，耗时 `3m14s`）：全部通过（`Clipboard bridge OK. Native clipboard: false` · `Electron offline smoke test passed`）。
+  - **待授权真实模型评估方案**（入口 [conversation-live.mjs](../apps/chat/test/conversation-live.mjs)，默认 `--dry-run` 零请求，须获负责人当轮费用授权后显式传入 `--live` 执行）：
+    - **场景集（8 组多轮合成场景，`:memory:` 库、本地替身网页、Flash 与 Pro 分开执行）**：`daily-casual`（日常自然交流与篇幅）、`discuss-judgment`（先讨论别动手→质疑→选第二个改时间）、`challenge-stand-firm`（受错质疑核对并坚持正确判断）、`challenge-admit-error`（面对矛盾坦诚纠错）、`preference-vs-turn`（长期指令与当轮要求冲突）、`long-context-reference`（长历史省略后承接方案二、改主意与回查）、`delegate-mixed-and-honest`（日程冲突核对+通知起草+未授权联网如实说明）、`profile-maintenance-coexist`（MEM-002 简介自然演进与手改保护复核）。其中前 4 组通用场景自动执行原生 DeepSeek 对照；改前（`82327c8`）vs 改后（`chat-7.0.0`）可通过临时 worktree 运行同脚本并用 `--compare` 对照。
+    - **预计请求量与费用范围（参考 2026-12-28 账户实测费率估算，以实际账单为准）**：
+      - 批次 A（核心对话体验对照）：原生 + 改后约 **66 次**（建议 `--cap=100`，预计 **0.20–0.80 CNY**）；若增加改前 `82327c8` 双版本对照，合计约 **112 次**（建议总上限 `160` 次，预计 **0.35–1.30 CNY**）。
+      - 批次 B（可选记忆/个性化回归 `behavior.mjs --live --model=all`）：36 场景 × 2 模型约 **110–150 次**（建议 `--cap=180`，预计 **0.40–1.50 CNY**）。
+  - **未验证边界**：真实 DeepSeek（Flash / Pro）的实际语气自然度、详略掌握、受质疑时坚持与纠错质量、主动工具调用合理性及主动维护用户简介的文风留待获授权后实测与人工评阅，CHAT-017 暂不归档。
 
 ## MEM-002 「关于你」用户简介重构验收（离线与模拟）
 
