@@ -8,7 +8,7 @@
 
 **开发中 · 五阶段离线/桌面及真实 DeepSeek API 联调实测通过，待 Codex 独立复审 · 基线 4c6ca9a · 2026-12-28 · Model / Chat**　[设计决定](../Haharness/docs/decisions/0021-deepseek.md) · [完整实施与验收](plans/MODEL-001-deepseek.md) · [验收记录](../Haharness/docs/evaluation.md#model-001-阶段验收) · [交接基线](handoff.md#下一项工作)
 
-**现状与目标**　全部五个阶段、两轮 Codex 独立复审修复及本轮授权的真实 DeepSeek API 全五阶段联调实测均已通过：离线回归 `npm run check` **279/279** 与本地示例通过，3 轮全量 `npm run test:desktop` 零崩溃通过；真实 DeepSeek API 联调实际使用 **168/300** 次出站请求（余额 `9.46 → 9.00 CNY`，消耗 `0.46 CNY`），覆盖账户与余额、双模型 4 档思考强度与工具往返、Flash 原生与 Pro 辅助识图审批流、Pro Task/记忆、独立 Search/Fetch/图片搜索/OCR、`research-live.mjs` 3/3、TTS→ASR 闭环、JSON Output、Beta 前缀续写、KV Cache 实测及 `behavior.mjs --live` **22/22** 全绿。同步登记 [TD-010](technical-debt.md#td-010-数学公式朗读仍会外发-latex-隐藏注释)（暂不改代码）。按要求暂不归档结项，待 Codex 独立复审后再决定收尾归档。
+**现状与目标**　全部五个阶段、两轮 Codex 独立复审修复及本轮授权的真实 DeepSeek API 全五阶段联调实测均已通过，且已完成 `681cbe8` 复审发现的实测脚本安全与报告/断言加固（仅改测试与文档，零生产代码变更）：离线回归 `npm run check` **283/283** 与本地示例通过，3 轮全量 `npm run test:desktop` 零崩溃通过；真实 DeepSeek API 联调实际使用 **168/300** 次出站请求（余额 `9.46 → 9.00 CNY`，消耗 `0.46 CNY`），覆盖账户与余额、双模型 4 档思考强度与工具往返、Flash 原生与 Pro 辅助识图审批流、Pro Task/记忆、独立 Search/Fetch/图片搜索/OCR、`research-live.mjs` 3/3、TTS→ASR 闭环、JSON Output、Beta 前缀续写、KV Cache 实测及 `behavior.mjs --live` **22/22** 全绿。同步登记 [TD-010](technical-debt.md#td-010-数学公式朗读仍会外发-latex-隐藏注释)（暂不改代码）。按要求暂不归档结项，待 Codex 独立复审后再决定收尾归档。
 
 | 阶段 | 交付与验收入口 | 状态 |
 | --- | --- | --- |
