@@ -2,7 +2,7 @@ import { modelContextLimits } from '../budget.js';
 import { compactTask, normalizeTasks } from '@haharness/ability';
 import { deepSeekModel } from '@haharness/model';
 import { instructions } from './instructions.js';
-import { ABOUT_PROFILE_ID, baseMemories } from '@haharness/memory';
+import { ABOUT_PROFILE_ID, selectAboutMemories } from '@haharness/memory';
 import { historyQuestion, revisionsOf } from './protocol.js';
 import type { Background } from '../chat.js';
 import type { Message, NotebookState, Thread } from './protocol.js';
@@ -39,9 +39,13 @@ export interface UnfinishedTurn {
 
 export function chatBackground(state: NotebookState, answer: Message, tools: ReadonlySet<string>, network: boolean,
   sources: Message[], read: (source: Message) => string, factor: number, eligible: [Message, Message][] = [],
-  unfinished?: UnfinishedTurn, model: string = deepSeekModel, nativeVision = true): Background {
+  unfinished?: UnfinishedTurn, model: string = deepSeekModel, nativeVision = true,
+  onAboutVisibility?: (complete: boolean) => void): Background {
   const budget = modelContextLimits(model);
-  const materials: Background['materials'] = baseMemories(state, budget.limits.about, factor);
+  const aboutSelection = selectAboutMemories(state, budget.limits.about, factor);
+  const materials: Background['materials'] = aboutSelection.text
+    ? [{ id: ABOUT_PROFILE_ID, group: 'about', priority: 99, text: aboutSelection.text }]
+    : [];
   const decision = eligible.flat().find((m) => m.decision);
   if (decision) materials.push({ id: 'decision', group: 'focus', priority: 100,
     text: JSON.stringify({ 用户固定的本会话决定: decision.decision, 摘自: decision.role }) });
@@ -65,7 +69,7 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
   const refs = answer.evidence?.flatMap((s) => s.ref && (s.kind !== 'note' ||
     state.notes.some((n) => n.id === s.id && n.updated === s.updated)) ? ['【' + s.ref + '】'] : []) ?? [];
   const hasRevisions = revisionsOf(answer).length > 0;
-  const system = instructions(state, model, new Date(), tools, network, !!answer.memoryChanges?.length, nativeVision) +
+  const system = instructions(state, model, new Date(), tools, network, !!answer.memoryChanges?.length, nativeVision, aboutSelection.truncated) +
     (answer.memoryChanges?.some((m) => m.forgotten || m.label.includes('删除') || m.label.includes('移除')) ?
       '\n本轮遗忘已执行。对该操作只回复“已删除这条个人记忆。”，禁止写出对象、称呼、引号内原文或来源编号。若还有其他任务请继续。' : '') +
     (hasRevisions ? '\n本轮任务已修订。以末条追加要求为准，保留不冲突的要求。标注“已向用户展示的上一版未完成回答”的部分是被中断的旧稿（非最终回答），若用户要求保留开头、修改某段或调整风格，直接准确使用该可见片段，区分旧稿与新要求；旧清单可能已过期，复用已有结果，不重复已生效的操作。' : '') +
@@ -81,6 +85,8 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
       excerpts: [...excerpts].map(([i, text]) => ({ source: sources[i]!.id, text })) };
     answer.omitted = result.omitted.filter((s) => s.startsWith('turn:')).length;
     answer.references ??= [];
+    const hasAbout = state.enabled && state.about.trim().length > 0;
+    onAboutVisibility?.(!hasAbout || (!aboutSelection.truncated && result.included.includes(ABOUT_PROFILE_ID)));
     answer.usedNotes = [...new Set([...(answer.usedNotes ?? []),
       ...result.included.filter((s) => s.startsWith('note:') || s === ABOUT_PROFILE_ID)
         .map((s) => s.startsWith('note:') ? s.slice(5) : s)])];

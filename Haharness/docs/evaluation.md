@@ -4,17 +4,17 @@
 
 ## MEM-002 「关于你」用户简介重构验收（离线与模拟）
 
-2026-12-28 · [MEM-002](../../agent/backlog.md#mem-002-关于你用户简介重构) · [决定 0023](decisions/0023-about-profile.md) · `chat-6.0.0` / `memory-v4.0`（开发阶段不调用付费模型，以下区分确定性程序验证与模拟行为评估；真实 DeepSeek Flash / Pro 主动整理简介的文风、概括合理性与长期演进质量留至后续 v0.1.0 对话体验优化专项实测）。
+2026-12-28 · [MEM-002](../../agent/completed.md#mem-002-关于你用户简介重构) · [决定 0023](decisions/0023-about-profile.md) · `chat-6.0.0` / `memory-v4.0`（开发阶段不调用付费模型，以下区分确定性程序验证与模拟行为评估；真实 DeepSeek Flash / Pro 主动整理简介的文风、概括合理性与长期演进质量留至后续 v0.1.0 对话体验优化专项实测）。
 
-- **确定性程序回归（`npm run check`：307/307 与本地示例通过）**：
-  - [personal.test.ts](../packages/memory/test/personal.test.ts) 与 [conversations.test.ts](../apps/chat/test/conversations.test.ts)：覆盖旧版 v1 / v2 / v3 真实 SQLite 原子幂等升级至 `schemaVersion = 4`（旧 `about` 合并为单份简介且超 2,000 字/6,800 字节不静默截断、容量适配保留靠前核心段、旧按需 `lookup` 绝不扩权、冲突称呼保留至按需不丢数据、`SAVEPOINT` 中断回滚、重复打开零写入）、单一数据源无重复旧条目、非锁定手改保护（用户改职业为“产品经理”并删除“深圳工作”后，AI 仍可补充“学习日语”，同时阻断自动覆盖手改或无依据复活已删内容，明确更正允许更新）、客观依据与敏感/引文隔离、分范围清空隔离。
-  - [memory.test.ts](../apps/chat/test/memory.test.ts)：覆盖全部 12 项固定验收场景，并逐字段断言实际模型请求仅在非信任背景区注入单份 `关于用户\n\n...` 纯文本材料（无 JSON 元数据、无旧版结构化重复条目、无按需项目代号），自定义指令独立在 `system`，`usedNotes` 追踪 `about:profile` 并在编辑/清空简介后排除关联历史与同源重叠依据，三开关边界与工具/指令口径完全一致。
+- **确定性程序回归（`npm run check`：309/309 与本地示例通过）**：
+  - [personal.test.ts](../packages/memory/test/personal.test.ts) 与 [conversations.test.ts](../apps/chat/test/conversations.test.ts)：覆盖旧版 v1 / v2 / v3 真实 SQLite 原子幂等升级至 `schemaVersion = 4`（旧 `about` 合并为单份简介且超 2,000 字/6,800 字节不静默截断、容量适配保留靠前核心段、旧按需 `lookup` 绝不扩权、冲突称呼保留至按需不丢数据、`SAVEPOINT` 中断回滚、重复打开零写入）、单一数据源无重复旧条目、非锁定手改保护（用户改职业为“产品经理”并删除“深圳工作”后，AI 仍可补充“学习日语”，同时阻断自动覆盖手改或无依据复活已删内容，明确更正允许更新）、客观依据与敏感/引文隔离、分范围清空隔离，以及 `memory.update_about` 按当次请求完整可见性决定是否允许覆盖（空简介可创建，已有简介不完整时明确拒写）。
+  - [memory.test.ts](../apps/chat/test/memory.test.ts)：覆盖全部 12 项固定验收场景，并逐字段断言实际模型请求仅在非信任背景区注入单份 `关于用户\n\n...` 纯文本材料（无 JSON 元数据、无旧版结构化重复条目、无按需项目代号），自定义指令独立在 `system`，`usedNotes` 追踪 `about:profile` 并在编辑/清空简介后排除关联历史与同源重叠依据，三开关边界与工具/指令口径完全一致；另先复现后修复「简介超预算截断仍被 `memory.update_about` 覆盖丢字」缺陷，完整验证 5 项场景（① 空简介正常创建；② 完整简介正常更新；③ 2,687 字 AI 简介仅 2,076 字进入当次请求时拒写、返回明确失败反馈、关闭重开 SQLite 后 2,687 字全文完整保留且设置页手动编辑与清空不受影响；④ 总预算极紧导致已有简介完全未进入请求时拒写；⑤ 同轮第 1 次请求完整见于 `usedNotes`、后续步骤因工具回执挤出 `about:profile` 后保护仍生效）。
   - [discovery.test.ts](../apps/chat/test/discovery.test.ts)、[tools.test.ts](../apps/chat/test/tools.test.ts)、[running-revisions.test.ts](../apps/chat/test/running-revisions.test.ts)（`CHAT-014` 适配 `chat-6.0.0` 新增 `memory.update_about` 后的临界基线 `16200` / `15700`）与全部其余包回归均通过。
 - **双模型离线行为评估（`node apps/chat/test/behavior.mjs --offline --model=all`）**：
   - 升级至 `chat-6.0.0` / `memory-v4.0`（共 **36 场景**，在 `memory-v3.1` 基础上迁移「关于你」场景至 `memory.update_about`，新增 `bio-consolidate-dedupe`、`bio-career-update`、`bio-edit-then-supplement`、`bio-remove-part` 四个简介维护场景，并在 [behavior.test.mjs](../apps/chat/test/behavior.test.mjs) 补充覆盖手改/他人/临时/反转否定/短禁记反例）。
   - `deepseek-flash`：**36/36**（`requests: 65`，`tools: 26`，`attempts: 0`，`unauthorized: 0`，`unexpectedWrites: 0`，`liveRequests: 0`）。
   - `deepseek-v4-pro`：**36/36**（`requests: 65`，`tools: 26`，`attempts: 0`，`unauthorized: 0`，`unexpectedWrites: 0`，`liveRequests: 0`）。
-- **Electron 桌面全量与专项回归（`desktop.mjs` `55s` 全绿，`Clipboard bridge OK. Native clipboard: false`）**：
+- **Electron 桌面全量与专项回归（`desktop.mjs` `1m17s` 全绿，`Clipboard bridge OK. Native clipboard: false`）**：
   - [memory-desktop.mjs](../apps/chat/test/memory-desktop.mjs) 与 [desktop.mjs](../apps/chat/test/desktop.mjs) 核验「设置 → 个性化」仅保留「关于你」与「自定义指令」两块（零条数/分类/来源/依据/容量参数与开发者预览）、空状态/有内容状态/全文编辑状态/清空影响范围确认、编辑简介后继续聊天补充新信息同时保留用户纠正、实际模型请求单份自然背景、并发冲突刷新保稿、长简介滚动展示、三开关独立请求边界、深色模式与 `600×480` 窄窗零横向溢出及重启持久化，并逐一人工查验空状态、有内容状态、编辑状态、深色模式及窄窗截图（位于 `Haharness/build/mem2-about-*.png`）。
 - **未验证边界**：真实 DeepSeek（Flash / Pro）主动归纳、去重、重组用户简介的语义质量留至后续 v0.1.0 对话体验优化专项实测（获授权后运行 `node apps/chat/test/behavior.mjs --live --model=all`）；真机 150% 高缩放与原生中文输入法留至前端体验专项复核。
 

@@ -405,6 +405,8 @@ export interface MemoryTask {
   refs: ReadonlyMap<string, string>;
   onChange?: (change: MemoryChange) => void;
   confirm?: (note: Note, signal: AbortSignal) => Promise<boolean>;
+  /** 本次实际模型请求是否完整包含了当前已有「关于你」简介（空简介可正常创建）。 */
+  aboutComplete?: () => boolean;
 }
 
 export function memoryTools(book: Notebook, task: MemoryTask) {
@@ -515,6 +517,9 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
   function updateAboutBio(nextTextRaw: string, quoteRaw: string) {
     const state = enabled();
     if (privateTurn) throw new ToolError('本轮用户要求不保存记忆');
+    if (state.about.trim() && task.aboutComplete && !task.aboutComplete()) {
+      throw new ToolError('未更新，当前「关于你」简介未完整进入本次对话上下文，为避免丢失未展示的原内容，禁止覆盖简介。请提示用户在「设置 → 个性化」中直接编辑完整简介。');
+    }
     const nextBio = nextTextRaw.replace(/\r\n?/g, '\n').trim();
     const quote = quoteRaw.trim();
     const ctx = verifyAboutEvidence(question, state.about, nextBio, quote);

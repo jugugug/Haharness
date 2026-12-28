@@ -4,6 +4,14 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## MEM-002 「关于你」用户简介重构
+
+**已完成 · 2026-12-28 · 未发布（`dev/memory-3`）**　在 [MEM-001](#mem-001-memory-30) 基础上按[决定 0023](../Haharness/docs/decisions/0023-about-profile.md)将「关于你」从结构化分条资料重构为由 AI 持续维护、用户可直接全文编辑的单份精简自然用户简介，保持自定义指令仅用户维护、记忆全部按需检索与三开关授权边界不变：
+
+- **单一简介架构、迁移与界面收敛**（`9b16f42`）：[Notebook](../Haharness/packages/memory/src/notebook.ts) 将 `personal` 空间原子幂等升级至 `schemaVersion = 4`，在单一 `profile` 文档保存完整「关于你」简介并在内部元数据维护来源追踪（`provenance`）、用户手改锚点（`manualSegments`）与用户移除项（`removedByUser`）；旧版 v1 / v2 / v3 的 `about` 条目按称呼 > 身份 > 偏好 > 其他无损合并进简介（不静默截断、不调用模型），原按需记录严格留在 `notes`。新增 `memory.update_about` 由主模型在对话内按需整合、去重、更新或重组简介（不增设后台模型或额外推理请求），尊重用户手动编辑与移除且不永久锁定整份简介；开启个人记忆时仅在非信任背景区注入单份纯文本「关于用户」材料（无 JSON 元数据与旧版重复条目）；[设置界面](../Haharness/apps/chat/ui/memory.tsx)「个性化」页极简化为「关于你」全文展示/编辑/清空确认与「自定义指令」两块。
+- **简介完整可见性写保护**（本结项提交）：复用 [recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 既有截断判断与当次实际请求的 `ContextReport.included` 结果（在 `chatBackground.report` 中按每次实际模型请求覆盖更新，与修订预检隔离，避免依赖字数阈值或累计 `usedNotes`），在 [memory-tools.ts](../Haharness/packages/memory/src/memory-tools.ts) 与 [instructions.ts](../Haharness/packages/memory/src/instructions.ts) 实施简单确定性保护——仅当现有非空简介完整进入本次实际模型请求时允许 `memory.update_about` 覆盖，被截断或未进入请求时明确拒写并保留原文（空简介仍允许正常创建，设置页手动编辑与清空不受影响）。
+- **验收与已知边界**：详见[评估记录](../Haharness/docs/evaluation.md#mem-002-关于你用户简介重构验收离线与模拟)、[运行架构](../Haharness/docs/architecture.md#桌面记忆与身份)、[使用说明](../Haharness/docs/usage.md#个性化记忆与模型设置)及[包文档](../Haharness/packages/memory/README.md#个人记忆)。离线 `npm run check` **309/309** 与本地示例通过（覆盖全部 12 项固定验收场景及 5 项简介完整可见性保护场景）；[双模型行为评估](../Haharness/apps/chat/test/behavior.mjs)（`chat-6.0.0` / `memory-v4.0`，36 场景）在 `deepseek-flash` 与 `deepseek-v4-pro` 上均 **36/36** 通过（零越权、零意外写入）；全量 Electron 桌面回归 `desktop.mjs`（`1m17s`）及 `--memory` 专项与四态/深色/窄窗截图核验通过。真实 DeepSeek Flash / Pro 的简介维护质量留至后续 v0.1.0 对话体验优化专项评估，真机 150% 高缩放与原生中文输入法留至前端体验专项复核。
+
 ## MEM-001 Memory 3.0
 
 **已完成 · 2026-12-28 · 未发布（`dev/memory-3`）**　v0.0.8 中设置页按录入入口展示「关于你」，请求却按用途选取基础资料，导致两处不一致。按[决定 0022](../Haharness/docs/decisions/0022-personalization.md)（部分替代 [0007](../Haharness/docs/decisions/0007-memory-usage.md)）分三阶段并经复审与架构收敛交付：

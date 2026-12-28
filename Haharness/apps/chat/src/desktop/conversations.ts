@@ -831,7 +831,8 @@ export class Conversations {
         : tools.catalog.list();
       const ids = new Set(visible.map(t => t.id));
       const bg = chatBackground(tools.snapshot(), previewAnswer, ids, simOnline, sources,
-        (source) => this.extracts.read(source), factor, eligible, unfinished, requestedModel, nativeVision);
+        (source) => this.extracts.read(source), factor, eligible, unfinished, requestedModel, nativeVision,
+        preview ? undefined : tools.setAboutComplete);
       const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet) : tools.access.context();
       if (abilityInfo) bg.system += '\n' + abilityInfo;
       if (modules.planner && tools.task && core.has(runLoop) && ids.has(tools.task.tool.id)) bg.system += '\n' + modules.planner.instructions;

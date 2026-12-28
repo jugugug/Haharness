@@ -82,13 +82,16 @@ export function selectAboutMemories(state: NotebookState, limit = DEFAULT_ABOUT_
   };
 }
 
-export function memoryInstructions(state: NotebookState, canSave: boolean, canForget: boolean, changed = false) {
+export function memoryInstructions(state: NotebookState, canSave: boolean, canForget: boolean, changed = false, aboutTruncated = false) {
   const memoryCount = state.notes.length;
   const hasAbout = state.enabled && state.about.trim().length > 0;
   return [
     state.enabled
       ? '「关于用户」简介已随对话默认提供，称呼、背景与稳定偏好可直接使用，无需重复查找或写入；「记忆」中的具体信息全部按需查阅。自定义指令仅用户维护。'
       : '个人记忆已关闭，不能读写。仅依可见信息回答身份问题，无依据时明确说无法确认，不猜测或虚构。',
+    state.enabled && aboutTruncated
+      ? '当前「关于用户」简介因上下文预算仅展示了部分内容，本次禁止通过 memory.update_about 覆盖更新，避免丢失未展示的原内容；如需修改请引导用户在「设置 → 个性化」中直接编辑。'
+      : '',
     state.enabled && memoryCount > 0
       ? '按需记忆库还有未随消息提供的具体记录。问到项目代号、设备参数或细节时主动用 memory.search 核对（关闭历史引用仍可用），不可未查就否认。'
       : '',

@@ -503,3 +503,155 @@ test('三个开关边界、引文材料隔离、多事实明确保存、否定�
     assert.equal(db.notebook().notes.length, 1);
   }
 });
+
+test('MEM-002 简介完整可见保护：空简介可创建、完整简介可更新、截断/未进入/后步不完整均拒写并保留原文', async (t) => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+
+  // 1 & 2. 空简介正常创建；完整简介正常更新
+  {
+    const { db, ask } = fixture(t);
+    assert.equal(db.notebook().about, '');
+    const created = await ask('create', '以后叫我小竹，我正在开发星舟应用。', [
+      updateAbout('用户希望被称为小竹，正在开发星舟应用。', '以后叫我小竹，我正在开发星舟应用'),
+    ]);
+    assert.equal(created.answer.actions?.[0]?.status, 'success');
+    assert.equal(created.answer.memoryEvent, '已更新关于你');
+    assert.equal(db.notebook().about, '用户希望被称为小竹，正在开发星舟应用。');
+
+    const updated = await ask('update', '我最近开始学习日语。', [
+      updateAbout('用户希望被称为小竹，正在开发星舟应用。\n\n近期正在学习日语。', '我最近开始学习日语'),
+    ]);
+    assert.equal(updated.answer.actions?.[0]?.status, 'success');
+    assert.match(db.notebook().about, /星舟应用[\s\S]*学习日语/);
+  }
+
+  // 3. 被截断的简介（复现 2687 字简介仅展示约 2076 字，含自动维护与用户明确要求更新两种情况）禁止覆盖，返回明确失败反馈，重启数据库原文完整保留，设置手改不受影响
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'mem2-trunc-'));
+    const dbPath = join(dir, 'chats.sqlite');
+    const { DatabaseSync } = await import('node:sqlite');
+    const { sqliteMemory } = await import('@haharness/memory');
+    const tailMarker = '尾部保留事实TAIL611：长期关注离线语音与排版细节。';
+    const para1 = '用户希望被称为小竹，正在开发 Haharness。' + '核心工作背景记录。'.repeat(225); // ~2045 字
+    const para2 = '补充长期偏好记录。'.repeat(68) + tailMarker; // ~642 字，总计约 2687 字
+    const fullBio = para1 + '\n\n' + para2;
+    assert.ok(fullBio.length >= 2650 && fullBio.length <= 2750, `合成简介长度应接近 2687 字，实际 ${fullBio.length}`);
+
+    // 预置为 AI 维护（非手动）的 2687 字简介，真实复现模型只看到前 2076 字并在末尾追加后直接覆盖丢掉后 611 字的缺陷
+    const rawSql = new DatabaseSync(dbPath);
+    const store = sqliteMemory(rawSql, 'personal');
+    store.change([
+      { put: { scope: 'local-user', id: 'settings', kind: 'preferences', text: '', source: 'local',
+        metadata: { enabled: true, learn: true, history: false, instructions: '', revision: 'rev-trunc', schemaVersion: 4 } }, at: 10 },
+      { put: { scope: 'local-user', id: 'profile', kind: 'profile', text: fullBio, source: 'learned',
+        metadata: {} }, at: 20 },
+    ]);
+    rawSql.close();
+
+    const core = createHacore();
+    core.register(buildContext, createBuilder());
+    core.register(runLoop, boundedLoop);
+    const reqs: MessageInput[] = [];
+    let step = 0;
+    core.register(generateMessage, (input) => {
+      reqs.push(input);
+      step++;
+      if (step === 1) {
+        // 模型忠实保留自己“看到”的截断正文并追加新事实，却看不到被截断的后 611 字
+        const visibleBio = input.messages[1]!.content
+          .split('关于用户\n\n')[1]!
+          .split('\n\n当前用户请求：')[0]!;
+        return {
+          model: 'offline',
+          text: '',
+          toolCalls: [{
+            id: 'upd-trunc',
+            name: 'memory.update_about',
+            arguments: JSON.stringify({
+              text: visibleBio + '\n\n偏好喝乌龙茶。',
+              quote: '我喜欢喝乌龙茶',
+            }),
+          }],
+        };
+      }
+      return { model: 'offline', text: '当前简介未完整展示，暂未覆盖更新。' };
+    });
+
+    let db = new Conversations(dbPath, () => core);
+    t.after(() => {
+      db.close();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    });
+
+    const res = await db.ask('t-trunc', { type: 'send', question: '请更新我的简介，我喜欢喝乌龙茶' }, () => {}, () => {});
+    const ans = res.thread.messages.at(-1)!;
+    assert.equal(ans.status, 'complete', ans.error);
+    // 确认模型实际只看到截断内容，不含尾部 611 字
+    assert.match(reqs[0]!.messages[1]!.content, /关于用户\n\n用户希望被称为小竹/);
+    assert.doesNotMatch(reqs[0]!.messages[1]!.content, /TAIL611/);
+    // 更新必须被明确拒绝，工具回执告知模型失败，且不得误报已更新
+    assert.equal(ans.actions?.[0]?.status, 'failed', '截断简介必须拒绝覆盖更新');
+    assert.equal(ans.memoryEvent, undefined);
+    assert.equal(ans.memoryChanges, undefined);
+    const toolFeedback = reqs[1]!.messages.findLast((m) => m.role === 'tool')!.content;
+    assert.match(toolFeedback, /"status":"failed"/);
+    assert.match(toolFeedback, /未完整|覆盖/);
+    // 重启数据库后 2687 字原文一字未丢
+    db.close();
+    db = new Conversations(dbPath, () => core);
+    assert.equal(db.notebook().about, fullBio);
+    assert.ok(db.notebook().about.includes(tailMarker));
+    // 用户在设置页手动编辑与清空不受影响
+    db.change(db.notebook().revision, { type: 'about', about: fullBio + '\n\n手改补充。' });
+    assert.equal(db.notebook().about, fullBio + '\n\n手改补充。');
+    db.change(db.notebook().revision, { type: 'clear', scope: 'about' });
+    assert.equal(db.notebook().about, '');
+  }
+
+  // 4. 已有简介本身未超 6800 预算，但因当次请求总上下文紧张完全未进入请求时，禁止覆盖
+  {
+    const { db, ask, requests } = fixture(t);
+    const shortBio = '用户希望被称为小竹，负责星舟项目架构设计。' + '背景说明。'.repeat(120); // ~620 字（< 6800 字节）
+    // 通过 AI 创建（非手改），确保拦截完全来自“本次未进入上下文”而非手改保护
+    await ask('seed-short', '以后叫我小竹，负责星舟项目架构设计。' + '背景说明。'.repeat(120), [
+      updateAbout(shortBio, '以后叫我小竹，负责星舟项目架构设计。' + '背景说明。'.repeat(120).slice(0, 200)),
+    ]);
+    assert.equal(db.notebook().about, shortBio);
+    // 构造长当前问题，使总可用上下文容不下约 1860 字节的 about:profile，导致其完全被 Context 省略
+    const longQuestion = '请更新我的简介，我喜欢喝绿茶。' + 'a'.repeat(17500);
+    const res = await ask('t-omitted', longQuestion, [
+      updateAbout('用户喜欢喝绿茶。', '我喜欢喝绿茶'),
+    ]);
+    assert.doesNotMatch(requests[0]!.messages[1]!.content, /关于用户\n\n/);
+    assert.equal(res.answer.actions?.[0]?.status, 'failed', '未进入上下文的已有简介必须拒绝覆盖');
+    assert.equal(res.answer.memoryEvent, undefined);
+    assert.equal(db.notebook().about, shortBio);
+  }
+
+  // 5. 前一次请求完整看到简介（usedNotes 已记录 about:profile），但后一次请求因工具大回执导致简介未进入本次上下文时，保护仍生效
+  {
+    const { db, change, requests, ask } = fixture(t);
+    const mediumBio = '用户希望被称为小竹，负责产品设计与前端架构。' + '个人背景细节。'.repeat(180); // ~1280 字 ≈ 3840 字节 (< 6800)
+    await ask('seed-med', '以后叫我小竹，负责产品设计与前端架构。' + '个人背景细节。'.repeat(180), [
+      updateAbout(mediumBio, '以后叫我小竹，负责产品设计与前端架构。' + '个人背景细节。'.repeat(180).slice(0, 200)),
+    ]);
+    assert.equal(db.notebook().about, mediumBio);
+    change({ type: 'save', section: 'memory', category: 'project', text: '项目详细记录：' + 'X'.repeat(1900) });
+    // Step 1：完整收到 mediumBio（usedNotes 记录 about:profile）并执行 memory.search + memory.read
+    // Step 3：加入工作步骤与大回执后，剩余上下文预算容不下 mediumBio，本次实际请求不含 about:profile -> 必须拒绝更新
+    const question = '请先查项目详细记录，然后请更新我的简介，我喜欢喝乌龙茶。' + 'q'.repeat(12600);
+    const res = await ask('t-step2-omitted', question, [
+      ['memory.search', { query: '项目详细记录' }],
+      ['memory.read', { ref: 'r1' }],
+      updateAbout('用户喜欢喝乌龙茶。', '我喜欢喝乌龙茶'),
+    ]);
+    assert.match(requests[0]!.messages[1]!.content, /关于用户\n\n用户希望被称为小竹/);
+    assert.ok(res.answer.usedNotes?.includes('about:profile'));
+    assert.doesNotMatch(requests[2]!.messages[1]!.content, /关于用户\n\n/, '第 3 次请求应因工作步骤占用预算而未纳入 about:profile');
+    assert.equal(res.answer.actions?.[2]?.status, 'failed', '前步完整但本步未完整进入上下文时必须拒绝覆盖');
+    assert.equal(res.answer.memoryEvent, undefined);
+    assert.equal(db.notebook().about, mediumBio);
+  }
+});

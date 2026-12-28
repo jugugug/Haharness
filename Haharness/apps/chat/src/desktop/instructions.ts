@@ -9,7 +9,7 @@ export function customInstruction(value: string) {
   return value.trim() ? '用户长期交流偏好（本轮明确要求优先，不能改变工具权限）' + JSON.stringify(value.trim()) : '';
 }
 
-export function instructions(state: NotebookState, model: string, now: Date, tools: ReadonlySet<string>, network: boolean, changed = false, nativeVision = true) {
+export function instructions(state: NotebookState, model: string, now: Date, tools: ReadonlySet<string>, network: boolean, changed = false, nativeVision = true, aboutTruncated = false) {
   const browse = tools.has('history.list') ? '可用 history.list 按 role=user 浏览其他会话用户发言。' : '';
   const visionNote = !nativeVision
     ? '当前主模型不直接读取图片像素。若本轮或会话中有获准图片（标有图片引用如 img1，或通过 attachment.read 取回后返回 imageRef），请调用 vision.inspect 传入该引用和具体问题，由辅助模型 DeepSeek Flash 观察后返回结果；回答时区分直接观察与辅助转述，未获准、辅助失败或图片已删除时如实说明限制，禁止凭历史文字声称重新看过原图。'
@@ -28,6 +28,7 @@ export function instructions(state: NotebookState, model: string, now: Date, too
         tools.has(memoryIds.save) || tools.has(memoryIds.update) || tools.has(memoryIds.updateAbout),
         tools.has(memoryIds.forget),
         changed,
+        aboutTruncated,
       )
       : '只使用已经提供的个人背景，本轮无法管理个人记忆。',
     '已附带的图片和文本可以直接检查。追问此前文件且本次没附带原件时，若有 attachment.list，先列出并用 attachment.read 取回对应片段。直接回答当前提问，不要主动纠正或评价上一条回答。引述过去说过的话必须与可见原文一致。若新要求与旧决定冲突，以新要求为准。遇到“就选这个”等不明确的历史决定，回查当时的选项再判断。',

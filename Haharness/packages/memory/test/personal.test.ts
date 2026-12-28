@@ -481,3 +481,45 @@ test('memory.update_about 工具依据校验、去重、授权边界与引文隔
     assert.equal(turn.kit.available('memory.update', true), false);
   }
 });
+
+test('memory.update_about 按本次请求完整可见性决定是否允许覆盖：空简介可创建，已有简介不完整时拒写', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const book = new Notebook(sqliteMemory(db, 'user'));
+  const context = { core: createHacore(), signal: new AbortController().signal };
+  let visible = false;
+
+  const exec = (question: string, args: Record<string, unknown>) => {
+    const refs = new Map<string, string>();
+    const kit = memoryTools(book, {
+      question,
+      source: { thread: 't', message: 'm-' + Math.random() },
+      refs,
+      issue: () => 'r1',
+      aboutComplete: () => visible,
+    });
+    return createCatalog(kit.tools, () => true).execute('memory.update_about', args, context);
+  };
+
+  // 1. 空简介时即使回调为 false 也允许正常创建
+  assert.equal((await exec('以后叫我小竹。', { text: '用户希望被称为小竹。', quote: '以后叫我小竹' })).status, 'success');
+  assert.equal(book.read().about, '用户希望被称为小竹。');
+
+  // 2. 已有简介且本次未完整进入上下文（visible=false）-> 拒绝覆盖，原文保留
+  visible = false;
+  const blocked = await exec('我喜欢喝乌龙茶。', { text: '用户希望被称为小竹，喜欢喝乌龙茶。', quote: '我喜欢喝乌龙茶' });
+  assert.equal(blocked.status, 'failed');
+  assert.match(blocked.summary, /未完整/);
+  assert.equal(book.read().about, '用户希望被称为小竹。');
+
+  // 3. 完整进入上下文（visible=true）-> 正常更新
+  visible = true;
+  assert.equal((await exec('我喜欢喝乌龙茶。', { text: '用户希望被称为小竹，喜欢喝乌龙茶。', quote: '我喜欢喝乌龙茶' })).status, 'success');
+  assert.equal(book.read().about, '用户希望被称为小竹，喜欢喝乌龙茶。');
+
+  // 4. 下一次请求变为不完整（visible=false）-> 立即重新拦截
+  visible = false;
+  const blockedAgain = await exec('我最近在学习日语。', { text: '用户希望被称为小竹，喜欢喝乌龙茶，最近在学习日语。', quote: '我最近在学习日语' });
+  assert.equal(blockedAgain.status, 'failed');
+  assert.equal(book.read().about, '用户希望被称为小竹，喜欢喝乌龙茶。');
+});

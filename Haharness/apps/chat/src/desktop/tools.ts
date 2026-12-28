@@ -96,8 +96,10 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     if (!refs.has(key)) refs.set(key, existing?.ref ?? 'r' + (offsetRef + refs.size + 1));
     return refs.get(key)!;
   }
+  let aboutComplete = false;
   const memory = memoryTools(db.notebook, {
     question, source: { thread, message: user.id, updated: user.updated }, issue, refs,
+    aboutComplete: () => aboutComplete,
     confirm: (note, signal) => execution ? execution.confirm(note, signal) : Promise.resolve(false),
     onChange({ label, added, section, forgotten }) {
       if (forgotten) answer.privateTurn = true;
@@ -615,6 +617,9 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   function enableNetwork() {
     networkEnabled = true;
   }
+  function setAboutComplete(complete: boolean) {
+    aboutComplete = complete;
+  }
   return { access, research, task, online, hasTaskFiles, enableNetwork, excludeSessionFiles, approveAssistVision, allowUrls, previewTools,
-    select: agent.select, previewTask, revise, restore, catalog, report, snapshot, projectSteps };
+    setAboutComplete, select: agent.select, previewTask, revise, restore, catalog, report, snapshot, projectSteps };
 }
