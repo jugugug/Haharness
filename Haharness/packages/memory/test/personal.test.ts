@@ -520,3 +520,93 @@ test('复审机制单测：重叠依据清理、双向分句作用域、跨目�
   assert.equal(shortNoSave.kit.available('memory.save', true), false);
   assert.equal((await shortNoSave.exec('save', { text: '我是设计师', category: 'identity', section: 'about' })).status, 'failed');
 });
+
+test('复审二轮机制单测：同类目标对象匹配与平局拒绝、跨句/嵌套/未闭合引文隔离与引号标名区分', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const book = new Notebook(sqliteMemory(db, 'user'));
+  const context = { core: createHacore(), signal: new AbortController().signal };
+
+  function runTurn(question: string) {
+    const refs = new Map<string, string>();
+    let seq = 0;
+    const kit = memoryTools(book, {
+      question,
+      source: { thread: 't', message: 'm-' + Math.random() },
+      refs,
+      issue(key) {
+        if (!refs.has(key)) refs.set(key, 'r' + (++seq));
+        return refs.get(key)!;
+      },
+    });
+    const catalog = createCatalog(kit.tools, () => true);
+    return {
+      kit,
+      exec: (op: string, args: Record<string, unknown> = {}) => catalog.execute('memory.' + op, args, context),
+    };
+  }
+
+  // 1. 即使同类别只有 1 条记录，用户明确指明另一对象（星舟 vs 月桥）时仍必须拒绝覆盖
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: '月桥项目代号是白鹭' });
+  const wrongSingle = runTurn('请把星舟项目的代号改成云帆');
+  await wrongSingle.exec('search', { query: '月桥' });
+  assert.equal((await wrongSingle.exec('update', { ref: 'r1', text: '星舟项目代号：云帆', quote: '星舟项目的代号改成云帆', category: 'project' })).status, 'failed');
+  assert.equal(book.read().notes[0]?.text, '月桥项目代号是白鹭');
+
+  // 2. 新值恰巧与另一条原记录名重合（“请把项目代号改成月桥”）不得误判为指明月桥
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: '星舟项目代号是飞鸟' });
+  const newValueCollision = runTurn('请把项目代号改成月桥');
+  const s1 = await newValueCollision.exec('search', { query: '月桥' });
+  assert.equal(s1.status, 'success');
+  const moonRef = ((s1.data as { items: { ref: string; excerpt: string }[] }).items.find(i => i.excerpt.includes('月桥'))!).ref;
+  assert.equal((await newValueCollision.exec('update', { ref: moonRef, text: '项目代号：月桥', quote: '项目代号改成月桥', category: 'project' })).status, 'failed');
+
+  // 3. 同主体多条相近记录（星舟一期 vs 星舟二期）平局无法唯一确定时拒绝覆盖
+  book.change(book.read().revision, { type: 'clear', scope: 'all' });
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: '星舟一期项目代号是飞鸟' });
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: '星舟二期项目代号是海燕' });
+  const tied = runTurn('请把星舟项目的代号改成云帆');
+  await tied.exec('search', { query: '星舟' });
+  assert.equal((await tied.exec('update', { ref: 'r1', text: '星舟项目代号：云帆', quote: '星舟项目的代号改成云帆', category: 'project' })).status, 'failed');
+  assert.equal((await tied.exec('update', { ref: 'r2', text: '星舟项目代号：云帆', quote: '星舟项目的代号改成云帆', category: 'project' })).status, 'failed');
+
+  // 4. 引号标出对象与新值（“请把“星舟”项目的代号改成“云帆”，我是设计师”）在 learn=false 时只允许更新星舟，不允许顺带保存右侧逗号分句
+  book.change(book.read().revision, { type: 'clear', scope: 'all' });
+  book.change(book.read().revision, { type: 'options', key: 'learn', value: false });
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: '月桥项目代号是白鹭' });
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: '星舟项目代号是飞鸟' });
+  const quotedUpdate = runTurn('请把“星舟”项目的代号改成“云帆”，我是设计师');
+  assert.equal(quotedUpdate.kit.available('memory.update', true), true);
+  const s2 = await quotedUpdate.exec('search', { query: '项目' });
+  assert.equal(s2.status, 'success');
+  const items2 = (s2.data as { items: { ref: string; excerpt: string }[] }).items;
+  const starRef2 = items2.find(i => i.excerpt.includes('星舟'))!.ref;
+  const moonRef2 = items2.find(i => i.excerpt.includes('月桥'))!.ref;
+  assert.equal((await quotedUpdate.exec('update', { ref: moonRef2, text: '星舟项目代号：云帆', quote: '把“星舟”项目的代号改成“云帆”', category: 'project' })).status, 'failed');
+  assert.equal((await quotedUpdate.exec('save', { text: '我是设计师', category: 'identity', section: 'about' })).status, 'failed');
+  assert.equal((await quotedUpdate.exec('update', { ref: starRef2, text: '星舟项目代号：云帆', quote: '把“星舟”项目的代号改成“云帆”', category: 'project' })).status, 'success');
+
+  // 5. 英文多句引文、嵌套引文、未闭合中文方向引号及英寸符号 15" 边界
+  const enQuote = runTurn('Please translate: "Hello. Please remember, my name is Alice."');
+  assert.equal(enQuote.kit.available('memory.save', true), false);
+  assert.equal((await enQuote.exec('save', { text: 'Alice', quote: 'my name is Alice', category: 'nickname', section: 'about' })).status, 'failed');
+
+  const nestedQuote = runTurn('请把这段台词翻译成英文：「他说：“你好！请记住，我叫小雨。”」');
+  assert.equal(nestedQuote.kit.available('memory.save', true), false);
+  assert.equal((await nestedQuote.exec('save', { text: '小雨', quote: '我叫小雨', category: 'nickname', section: 'about' })).status, 'failed');
+
+  const unclosedQuote = runTurn('帮我翻译这段话：“你好。请记住，我叫小雨。');
+  assert.equal(unclosedQuote.kit.available('memory.save', true), false);
+  assert.equal((await unclosedQuote.exec('save', { text: '小雨', quote: '我叫小雨', category: 'nickname', section: 'about' })).status, 'failed');
+
+  // 混合句：引号外真实请求可写，引号内翻译台词仍被拒
+  const mixed = runTurn('请记住，我叫小竹。顺便翻译：“你好。请记住，我叫小雨。”');
+  assert.equal(mixed.kit.available('memory.save', true), true);
+  assert.equal((await mixed.exec('save', { text: '小雨', quote: '我叫小雨', category: 'nickname', section: 'about' })).status, 'failed');
+  assert.equal((await mixed.exec('save', { text: '小竹', quote: '我叫小竹', category: 'nickname', section: 'about' })).status, 'success');
+
+  // 单次英寸符号 15" 不误判为引文
+  const inch = runTurn('请记住，我的设备是 15" 笔记本');
+  assert.equal(inch.kit.available('memory.save', true), true);
+  assert.equal((await inch.exec('save', { text: '设备：15" 笔记本', quote: '我的设备是 15" 笔记本', category: 'other', section: 'memory' })).status, 'success');
+});

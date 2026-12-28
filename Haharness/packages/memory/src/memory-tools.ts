@@ -13,14 +13,79 @@ function outsideCodeBlocks(text: string): string[] {
   return text.split(/`{3}/).filter((_, i) => i % 2 === 0);
 }
 
-function stripQuotedText(text: string): string {
-  return text.replace(/[“"「『][^”"」』]*[”"」』]/g, '');
+interface QuotedRange {
+  start: number;
+  end: number;
+  innerStart: number;
+  innerEnd: number;
+  inner: string;
 }
 
-// 按子句识别拒绝记忆结构，覆盖“别把这件事记住”“这条别记”等常规表达而不误伤“不要忘记蓝色”。
+const directionalQuoteClosers: Record<string, string> = { '“': '”', '「': '」', '『': '』', '‘': '’' };
+
+/**
+ * 在完整非代码块原文中解析配对引文区间（保留跨句、跨行与嵌套引文的完整边界，避免先切句导致后半句丢失左引号）。
+ */
+function findQuotedRanges(text: string): QuotedRange[] {
+  const ranges: QuotedRange[] = [];
+  const stack: { closer: string; start: number }[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    const top = stack.at(-1);
+    if (top && ch === top.closer) {
+      stack.pop();
+      if (!stack.length) {
+        ranges.push({
+          start: top.start,
+          end: i + 1,
+          innerStart: top.start + 1,
+          innerEnd: i,
+          inner: text.slice(top.start + 1, i),
+        });
+      }
+      continue;
+    }
+    const closer = directionalQuoteClosers[ch];
+    if (closer) {
+      stack.push({ closer, start: i });
+      continue;
+    }
+    if (ch === '"' && !/\d/.test(text[i - 1] ?? '') && text.indexOf('"', i + 1) >= 0) {
+      stack.push({ closer: '"', start: i });
+    }
+  }
+  // 容错未闭合的中文方向引号（如漏写右引号的翻译引文），不吞并单次 ASCII 双引号
+  if (stack.length && stack[0]!.closer !== '"') {
+    const start = stack[0]!.start;
+    ranges.push({
+      start,
+      end: text.length,
+      innerStart: start + 1,
+      innerEnd: text.length,
+      inner: text.slice(start + 1),
+    });
+  }
+  return ranges;
+}
+
+function maskRanges(text: string, ranges: readonly { start: number; end: number }[]): string {
+  if (!ranges.length) return text;
+  // 按 UTF-16 索引构造等长掩码串，保证正则匹配偏移与原文严格一致
+  let out = '';
+  let cursor = 0;
+  for (const r of ranges) {
+    if (r.start > cursor) out += text.slice(cursor, r.start);
+    out += ' '.repeat(Math.max(0, r.end - Math.max(cursor, r.start)));
+    cursor = Math.max(cursor, r.end);
+  }
+  if (cursor < text.length) out += text.slice(cursor);
+  return out;
+}
+
+// 按子句识别拒绝记忆结构，先在完整原文上屏蔽引文区间再切分，覆盖“别把这件事记住”“这条别存”而不误伤引文或“不要忘记蓝色”。
 export function noRetention(text: string) {
   for (const block of outsideCodeBlocks(text)) {
-    const plain = stripQuotedText(block);
+    const plain = maskRanges(block, findQuotedRanges(block));
     for (const seg of plain.split(/[，,。！？；;\n]+/)) {
       const s = seg.trim();
       if (!s) continue;
@@ -60,11 +125,68 @@ const addressesUser = /(?:叫我|喊我|称呼我|管我叫)/;
 const nonNegatingIdioms = /(?:非常|特别|别人|别的|别克|别墅|区别|分别|告别|非洲|是非|不同|不错|不仅|不但|不过|不止|不得不|无所谓|不要紧|没关系|不用客气|不必客气|不要客气|沉没|淹没|沉浸|沉默)/g;
 const negationWords = /(?:不|(?<![沉淹隐埋吞出覆])没|没有|并非|不是|不再|讨厌|拒绝|反感|避免|勿|(?<![特区分告性类级识鉴派个])别(?![人克墅的])|never\b|not\b|don't\b|doesn't\b|do not\b|dislike\b|hate\b|no\s+)/i;
 
-function sentencesOf(question: string): string[] {
-  return outsideCodeBlocks(question)
-    .flatMap((part) => part.split(/[。！？；;\n]+/))
-    .map((s) => s.trim())
-    .filter(Boolean);
+const quotedUtterancePattern = /(?:^|[\s，,。！？；;])(?:我(?:叫|是|负责|喜欢|讨厌|习惯|住在|来自|平时|觉得|想|要)|叫我|喊我|称呼我|请记住|记住|你好|大家好|i\s+am\b|i'm\b|my\s+name\b|call\s+me\b|remember\b)/i;
+const quotedMaterialFrame = /(?:翻译|译成|译为|润色|改写|重写|校对|纠错|缩写|扩写|总结|概括|分析|点评|评价|朗读|有几个字|几个字|台词|引文|原文|例句|示例|样句|文案|剧本|小说|段落|他说|她说|有人说|别人说|主角说|角色说|写道|写着|translate\b|translation\b|proofread\b|rewrite\b|paraphrase\b|summarize\b|dialogue\b|script\b|quote\b|he\s+said\b|she\s+said\b)/i;
+
+const genericTermsForTokens = /(?:关于你|关于我|个人资料|个人背景|长期偏好|项目资料|首选称呼|手改身份|用户最新手改|旧手填背景|项目|代号|工程|课题|仓库|称呼|昵称|名字|姓名|身份|职业|角色|岗位|工作|背景|简介|偏好|喜好|爱好|习惯|口味|风格|记忆|记录|资料|关于|手改|首选|用户|最新|原来|原本|原先|以前|之前|当前|现有|目前|现在|以后|今后|平时|经常|一直|我是|我的|负责|喜欢|讨厌|叫我|喊我|改叫我|改喊我|改称呼我|改为|改成|换成|换为|替换成|替换为|更新为|更新成|修改为|修改成|更正为|更正成|变为|成为|更新|修改|更正|纠正|记住|记下|保存|存入|请帮我|麻烦|帮我|请你|请把|请将|以及|并且|或者|还有|另外|顺便|一下|这条|那条|这个|那个|\b(?:project|codename|nickname|identity|profile|role|preference|memory|record|update|change|correct|replace|instead|please|remember|save|my|the|to|into|as|is|are|for|of)\b)/gi;
+const commandNoiseForSecondary = /(?:请帮我|麻烦|帮我|请你|请把|请将|更新|修改|更正|纠正|改为|改成|换成|换为|替换成|替换为|更新为|更新成|修改为|修改成|更正为|更正成|记忆|记录|资料|关于|我的|我是|这条|那条|这个|那个)/g;
+const replaceConnector = /(?:改成|改为|换成|换为|替换成|替换为|更新成|更新为|修改成|修改为|更正成|更正为|变成|变为|\bto\b|\binto\b)/i;
+
+interface ParsedSentence {
+  text: string;
+  start: number;
+  end: number;
+  quotes: QuotedRange[];
+  masked: string;
+}
+
+/**
+ * 仅在引文区间之外按句末标点与换行切分完整句子，保持跨句引文为一个整体。
+ */
+function splitQuoteAwareSentences(block: string): { sentences: ParsedSentence[]; blockQuotes: QuotedRange[] } {
+  const blockQuotes = findQuotedRanges(block);
+  const sentences: ParsedSentence[] = [];
+  const inAnyQuote = (pos: number) => blockQuotes.some((q) => pos >= q.start && pos < q.end);
+  let segStart = 0;
+  for (let i = 0; i <= block.length; i++) {
+    const isBreak = i === block.length || (!inAnyQuote(i) && /[\n。！？；;]/.test(block[i]!));
+    if (!isBreak) continue;
+    const raw = block.slice(segStart, i);
+    const lead = raw.length - raw.trimStart().length;
+    const text = raw.trim();
+    if (text) {
+      const start = segStart + lead;
+      const end = start + text.length;
+      const quotes = blockQuotes
+        .filter((q) => q.start >= start && q.end <= end)
+        .map((q) => ({
+          start: q.start - start,
+          end: q.end - start,
+          innerStart: q.innerStart - start,
+          innerEnd: q.innerEnd - start,
+          inner: q.inner,
+        }));
+      sentences.push({ text, start, end, quotes, masked: maskRanges(text, quotes) });
+    }
+    segStart = i + 1;
+  }
+  return { sentences, blockQuotes };
+}
+
+/**
+ * 区分“被引用的语句/翻译/台词材料”与“用户自己陈述中用引号标出的短名称或代号”（如“请记住，以后叫我‘小竹’”）。
+ */
+function isQuotedUtteranceOrMaterial(sent: ParsedSentence, q: QuotedRange): boolean {
+  const outer = sent.masked.trim();
+  // 1. 整句只有引文、没有用户在引号外的陈述框架
+  if (!outer) return true;
+  // 2. 引文内部包含句末标点或换行（完整句子/多句引文）
+  if (/[。！？；;\n]|[.!?](?:\s|$)/.test(q.inner)) return true;
+  // 3. 引文内部包含第一人称陈述、称呼或记忆指令（如“叫我小竹”“我叫小雨”“请记住”）
+  if (quotedUtterancePattern.test(q.inner)) return true;
+  // 4. 引号外存在翻译、润色、台词、转述、字数统计等元语言/文本处理语境
+  if (quotedMaterialFrame.test(outer)) return true;
+  return false;
 }
 
 function hasNegation(text: string): boolean {
@@ -74,87 +196,116 @@ function hasNegation(text: string): boolean {
 
 interface QuoteContext {
   sentence: string;
+  parsedSentence?: ParsedSentence;
+  crossedSentences?: ParsedSentence[];
   segment: string;
   cleanSegment: string;
   quoteStartInSentence: number;
   quoteEndInSentence: number;
   crossesSentence: boolean;
+  inQuotedMaterial: boolean;
 }
 
 /**
- * 将模型传入的 quote 还原到用户原话的完整句子和分句语境中，防止通过截断子串洗白否定词、他人主语或借用其他分句授权。
+ * 将模型传入的 quote 还原到完整原文的引文感知句子与分句语境中，防止跨句引文失配、截断洗白否定词或他人主语、借用无关分句授权。
  */
 function locateQuoteContext(question: string, quote: string): QuoteContext {
+  let fallback: QuoteContext | undefined;
   for (const part of outsideCodeBlocks(question)) {
-    const idx = part.indexOf(quote);
-    if (idx < 0) continue;
-    const before = part.slice(0, idx);
-    const after = part.slice(idx + quote.length);
-    const sentBreak = /[\n。！？；;]/g;
-    let sentStart = 0;
-    for (const m of before.matchAll(sentBreak)) sentStart = m.index! + 1;
-    const endRel = after.search(/[\n。！？；;]/);
-    const sentEnd = endRel < 0 ? part.length : idx + quote.length + endRel;
-    const rawSentence = part.slice(sentStart, sentEnd);
-    const leadTrim = rawSentence.length - rawSentence.trimStart().length;
-    const sentence = rawSentence.trim();
-    const quoteStartInSentence = idx - sentStart - leadTrim;
-    const quoteEndInSentence = quoteStartInSentence + quote.length;
-    const crossesSentence = /[\n。！？；;]/.test(quote);
-
-    // 定位包含 quote 的最小逗号分句（如 quote 自身含逗号则合并对应分句）
-    const beforeInSent = sentence.slice(0, Math.max(0, quoteStartInSentence));
-    const afterInSent = sentence.slice(Math.min(sentence.length, quoteEndInSentence));
-    const segStart = Math.max(beforeInSent.lastIndexOf('，'), beforeInSent.lastIndexOf(',')) + 1;
-    const segEndRel = afterInSent.search(/[，,]/);
-    const segEnd = segEndRel < 0 ? sentence.length : quoteEndInSentence + segEndRel;
-    const segment = sentence.slice(segStart, segEnd).trim();
-    const cleanSegment = segment.replace(leadingDirectiveStrip, '').trim() || segment;
-
-    return { sentence, segment, cleanSegment, quoteStartInSentence, quoteEndInSentence, crossesSentence };
+    const { sentences, blockQuotes } = splitQuoteAwareSentences(part);
+    let idx = part.indexOf(quote);
+    while (idx >= 0) {
+      const endIdx = idx + quote.length;
+      const single = sentences.find((s) => idx >= s.start && endIdx <= s.end);
+      let ctx: QuoteContext;
+      if (single) {
+        const quoteStartInSentence = idx - single.start;
+        const quoteEndInSentence = endIdx - single.start;
+        const inQuotedMaterial = single.quotes.some((q) =>
+          quoteStartInSentence < q.end && quoteEndInSentence > q.start && isQuotedUtteranceOrMaterial(single, q));
+        const beforeMasked = single.masked.slice(0, Math.max(0, quoteStartInSentence));
+        const afterMasked = single.masked.slice(Math.min(single.masked.length, quoteEndInSentence));
+        const segStart = Math.max(beforeMasked.lastIndexOf('，'), beforeMasked.lastIndexOf(',')) + 1;
+        const segEndRel = afterMasked.search(/[，,]/);
+        const segEnd = segEndRel < 0 ? single.text.length : quoteEndInSentence + segEndRel;
+        const segment = single.text.slice(segStart, segEnd).trim();
+        const cleanSegment = segment.replace(leadingDirectiveStrip, '').trim() || segment;
+        ctx = {
+          sentence: single.text,
+          parsedSentence: single,
+          segment,
+          cleanSegment,
+          quoteStartInSentence,
+          quoteEndInSentence,
+          crossesSentence: false,
+          inQuotedMaterial,
+        };
+      } else {
+        const crossed = sentences.filter((s) => s.end > idx && s.start < endIdx);
+        const firstStart = crossed[0]?.start ?? idx;
+        const lastEnd = crossed.at(-1)?.end ?? endIdx;
+        const sentence = part.slice(firstStart, lastEnd).trim();
+        const inQuotedMaterial = blockQuotes.some((q) => {
+          if (!(idx < q.end && endIdx > q.start)) return false;
+          const owner = sentences.find((s) => q.start >= s.start && q.end <= s.end);
+          if (!owner) return true;
+          const rel: QuotedRange = {
+            start: q.start - owner.start,
+            end: q.end - owner.start,
+            innerStart: q.innerStart - owner.start,
+            innerEnd: q.innerEnd - owner.start,
+            inner: q.inner,
+          };
+          return isQuotedUtteranceOrMaterial(owner, rel);
+        });
+        const segment = quote.trim();
+        const cleanSegment = segment.replace(leadingDirectiveStrip, '').trim() || segment;
+        ctx = {
+          sentence,
+          crossedSentences: crossed,
+          segment,
+          cleanSegment,
+          quoteStartInSentence: idx - firstStart,
+          quoteEndInSentence: endIdx - firstStart,
+          crossesSentence: true,
+          inQuotedMaterial,
+        };
+      }
+      if (!ctx.inQuotedMaterial) return ctx;
+      if (!fallback) fallback = ctx;
+      idx = part.indexOf(quote, idx + 1);
+    }
   }
+  if (fallback) return fallback;
   throw new ToolError('未写入，原话依据与本轮用户原文不符。请在 quote 中逐字复制连续原文，勿改写。');
 }
 
-function quoteInsideQuotes(question: string, quote: string): boolean {
-  for (const part of outsideCodeBlocks(question)) {
-    for (const match of part.matchAll(/[“"「『]([^”"」』]+)[”"」』]/g)) {
-      if (match[1]?.includes(quote)) return true;
-    }
-  }
-  return false;
-}
-
 /**
- * 在单个句子内找出所有明确写入/更正指令的定向分句区间 [start, end]：
+ * 在单个引文感知句子内找出所有位于引号之外的明确写入/更正指令定向分句区间 [start, end]：
+ * - 所有触发器只在屏蔽引文区间后的掩码串上匹配，确保跨句/单句引文内的指令绝不产生授权；
  * - 若触发器自身已携带内容（如“请记住项目代号是云帆，我是设计师”），只支配到当前逗号分句末尾；
- * - 若触发器后紧接标点（如“请记住，项目代号是云帆，我是设计师”），仅向后支配紧邻的一个分句；
- * - 绝不逆向授权触发器前的逗号分句，也不向后越界扩散到范围不清的后续分句。
+ * - 若触发器后紧接标点（如“请记住，项目代号是云帆，我是设计师”），仅向后支配紧邻的一个分句。
  */
-function explicitSpansInSentence(sentence: string, includeCorrection: boolean): [number, number][] {
-  const plain = stripQuotedText(sentence).trim();
-  if (!plain || hypotheticalPrefix.test(plain) || hypotheticalPhrase.test(sentence)) return [];
+function explicitSpansInSentence(sent: ParsedSentence, includeCorrection: boolean): [number, number][] {
+  const plain = sent.masked.trim();
+  if (!plain || hypotheticalPrefix.test(plain) || hypotheticalPhrase.test(sent.masked)) return [];
   const spans: [number, number][] = [];
   const nextComma = (from: number) => {
-    const rel = sentence.slice(from).search(/[，,]/);
-    return rel < 0 ? sentence.length : from + rel;
+    const rel = sent.masked.slice(from).search(/[，,]/);
+    return rel < 0 ? sent.text.length : from + rel;
   };
   const scan = (pattern: RegExp) => {
     pattern.lastIndex = 0;
-    for (const m of sentence.matchAll(pattern)) {
+    for (const m of sent.masked.matchAll(pattern)) {
       const full = m[0]!;
       const body = m[1]!;
       const offset = m.index! + full.indexOf(body);
       const bodyEnd = offset + body.length;
-      // 忽略落入引号引文内部的假指令
-      const before = sentence.slice(0, offset);
-      const openQuotes = (before.match(/[“「『]/g)?.length ?? 0) - (before.match(/[”」』]/g)?.length ?? 0);
-      if (openQuotes > 0) continue;
       const firstComma = nextComma(bodyEnd);
-      const tailBeforeComma = sentence.slice(bodyEnd, firstComma).replace(/[：:\s]+/g, '');
+      const tailBeforeComma = sent.text.slice(bodyEnd, firstComma).replace(/[：:\s]+/g, '');
       const spanEnd = tailBeforeComma.length > 0
         ? firstComma
-        : (firstComma < sentence.length ? nextComma(firstComma + 1) : sentence.length);
+        : (firstComma < sent.text.length ? nextComma(firstComma + 1) : sent.text.length);
       spans.push([offset, spanEnd]);
     }
   };
@@ -165,16 +316,17 @@ function explicitSpansInSentence(sentence: string, includeCorrection: boolean): 
 }
 
 function findAuthorizedSpan(ctx: QuoteContext, includeCorrection: boolean): string | null {
+  if (ctx.inQuotedMaterial) return null;
   if (ctx.crossesSentence) {
-    // 跨句 quote 仅当每一句都在明确授权作用域内才视为明确授权，防止前句非请求陈述搭便车
-    const parts = ctx.sentence.split(/[。！？；;\n]+/).map((s) => s.trim()).filter(Boolean);
+    const parts = ctx.crossedSentences ?? [];
     const allCovered = parts.length > 0 && parts.every((s) =>
-      explicitSpansInSentence(s, includeCorrection).some(([start, end]) => start === 0 && end >= s.length));
+      explicitSpansInSentence(s, includeCorrection).some(([start, end]) => start === 0 && end >= s.text.length));
     return allCovered ? ctx.sentence : null;
   }
-  const spans = explicitSpansInSentence(ctx.sentence, includeCorrection);
+  if (!ctx.parsedSentence) return null;
+  const spans = explicitSpansInSentence(ctx.parsedSentence, includeCorrection);
   const hit = spans.find(([start, end]) => ctx.quoteStartInSentence >= start && ctx.quoteEndInSentence <= end);
-  return hit ? ctx.sentence.slice(hit[0], hit[1]).trim() : null;
+  return hit ? ctx.parsedSentence.text.slice(hit[0], hit[1]).trim() : null;
 }
 
 function detectDomains(text: string): Set<Exclude<Category, 'other'>> {
@@ -185,28 +337,92 @@ function detectDomains(text: string): Set<Exclude<Category, 'other'>> {
   return found;
 }
 
-function sharesContentAnchor(spanText: string, oldText: string): boolean {
-  const cleaned = oldText
-    .replace(/^(?:首选称呼|称呼|身份|职业|偏好|项目|手改身份|用户最新手改)[：:\s]*/g, '')
-    .replace(/(?:我是|我的|负责|喜欢|平时|项目|代号|关于|以及|的|是|在|叫我)/g, '')
-    .replace(/[\s。，,、.!?！？:：;；"'“”‘’「」『』（）()\[\]【】\-—_]+/g, '')
-    .toLowerCase();
-  if (cleaned.length < 2) return false;
-  const hay = spanText.toLowerCase();
-  const chars = [...cleaned];
-  for (let i = 0; i < chars.length - 1; i++) {
-    if (hay.includes(chars[i]! + chars[i + 1]!)) return true;
+function extractTokens(text: string, stripPattern: RegExp): Set<string> {
+  const tokens = new Set<string>();
+  const spaced = text.toLowerCase().replace(stripPattern, ' ');
+  for (const chunk of spaced.split(/[\s。，,、.!?！？:：;；"'“”‘’「」『』（）()\[\]【】\-—_的把将是了请我你与跟]+/)) {
+    if (!chunk) continue;
+    for (const ascii of chunk.match(/[a-z0-9][a-z0-9_-]+/g) ?? []) {
+      tokens.add(ascii);
+    }
+    for (const han of chunk.match(/[\p{Script=Han}]{2,}/gu) ?? []) {
+      const chars = [...han];
+      for (let i = 0; i < chars.length - 1; i++) tokens.add(chars[i]! + chars[i + 1]!);
+    }
   }
-  return false;
+  return tokens;
+}
+
+function extractDistinctiveTokens(text: string): Set<string> {
+  return extractTokens(text, genericTermsForTokens);
+}
+
+function extractSecondaryTokens(text: string): Set<string> {
+  return extractTokens(text, commandNoiseForSecondary);
+}
+
+function extractUpdateTargetSubject(spanText: string): string | null {
+  const m = replaceConnector.exec(spanText);
+  if (!m || m.index === undefined) return null;
+  return spanText.slice(0, m.index).trim() || null;
+}
+
+function tokenOverlapCount(noteText: string, tokens: ReadonlySet<string>): number {
+  if (!tokens.size) return 0;
+  const hay = noteText.toLowerCase();
+  let count = 0;
+  for (const tok of tokens) if (hay.includes(tok)) count++;
+  return count;
+}
+
+function sharesContentAnchor(spanText: string, oldText: string): boolean {
+  const oldTokens = extractDistinctiveTokens(oldText);
+  return tokenOverlapCount(spanText, oldTokens) > 0;
+}
+
+/**
+ * 核验待更新记录 old 是否为用户本次更正语句唯一且明确指向的对象：
+ * 1. 若用户更新语句在“改成/改为/更新为…”左侧给出了具体对象词（如“星舟”），old 必须命中该对象词，否则直接拒绝；
+ * 2. 若同类别存在多条记录，仅凭类别相同、泛用词重合或模型传入的 ref 不能授权覆盖，old 必须具有非零且严格高于其他同类记录的特征词命中，无法唯一确认时保守拒绝让模型澄清。
+ */
+function verifyUpdateTarget(basisText: string, old: Note, allNotes: readonly Note[]): string | null {
+  const targetSubject = extractUpdateTargetSubject(basisText);
+  const targetTokens = targetSubject ? extractDistinctiveTokens(targetSubject) : new Set<string>();
+  if (targetTokens.size > 0 && tokenOverlapCount(old.text, targetTokens) === 0) {
+    return '未更新，目标记忆与用户指明的对象不符，请核对目标记录或向用户确认';
+  }
+  const peers = old.category === 'nickname' && old.section === 'about'
+    ? allNotes.filter((n) => n.section === 'about' && n.category === 'nickname')
+    : allNotes.filter((n) => n.category === old.category);
+  if (peers.length > 1) {
+    // 若语句含“把 X 改成 Y”结构，只按左侧目标 X 识别对象，绝不借用右侧新值 Y 误命中同类记录
+    const primaryTokens = targetSubject !== null ? targetTokens : extractDistinctiveTokens(basisText);
+    const secondaryTokens = extractSecondaryTokens(targetSubject ?? basisText);
+    const oldPrimary = tokenOverlapCount(old.text, primaryTokens);
+    if (oldPrimary === 0) {
+      return '未更新，同类别存在多条记录且本次表述未唯一指明目标，请先向用户澄清要修改哪一条';
+    }
+    const oldSecondary = tokenOverlapCount(old.text, secondaryTokens);
+    for (const peer of peers) {
+      if (peer.id === old.id) continue;
+      const peerPrimary = tokenOverlapCount(peer.text, primaryTokens);
+      const peerSecondary = peerPrimary > 0 ? tokenOverlapCount(peer.text, secondaryTokens) : 0;
+      if (peerPrimary > oldPrimary || (peerPrimary === oldPrimary && peerSecondary >= oldSecondary)) {
+        return '未更新，同类别存在多条相近记录，无法唯一确认待修改的目标，请先向用户澄清';
+      }
+    }
+  }
+  return null;
 }
 
 /**
  * 判断授权分句是否明确指向待更新的旧记录 old，防止拿一项保存/更正请求去覆盖无关旧记录（尤其手改记录）。
  */
-function isUpdateAuthorizedForOld(spanText: string, old: Note, targetCategory: Category): boolean {
+function isUpdateAuthorizedForOld(spanText: string, old: Note, targetCategory: Category, allNotes: readonly Note[]): boolean {
   if (old.category !== 'other' && targetCategory !== 'other' && targetCategory !== old.category) {
     return false;
   }
+  if (verifyUpdateTarget(spanText, old, allNotes)) return false;
   const domains = detectDomains(spanText);
   const anchor = sharesContentAnchor(spanText, old.text);
   const domainMatches = domains.has(old.category as Exclude<Category, 'other'>) ||
@@ -227,7 +443,11 @@ function isUpdateAuthorizedForOld(spanText: string, old: Note, targetCategory: C
 
 function hasAnyExplicitWrite(question: string): boolean {
   if (noRetention(question)) return false;
-  return sentencesOf(question).some((s) => explicitSpansInSentence(s, true).length > 0);
+  for (const block of outsideCodeBlocks(question)) {
+    const { sentences } = splitQuoteAwareSentences(block);
+    if (sentences.some((s) => explicitSpansInSentence(s, true).length > 0)) return true;
+  }
+  return false;
 }
 
 function checkThirdParty(ctx: QuoteContext, quote: string): string | null {
@@ -431,10 +651,13 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
       throw new ToolError('无效分区，仅支持 about 或 memory');
     }
 
+    // 拦截翻译、台词、转述等被引用的语句材料（区分用户陈述中仅用引号标出的短名称或代号）
+    if (ctx.inQuotedMaterial) {
+      throw new ToolError('未写入，引文、翻译或台词材料中的内容不能保存为用户的长期背景或记忆');
+    }
     // 拦截假设、举例与引号内测试句
     if (hypotheticalPrefix.test(ctx.sentence) || hypotheticalPhrase.test(ctx.sentence) ||
-        hypotheticalPrefix.test(ctx.cleanSegment) ||
-        (hypotheticalPhrase.test(question) && quoteInsideQuotes(question, quote))) {
+        hypotheticalPrefix.test(ctx.cleanSegment)) {
       throw new ToolError('未写入，假设、举例或引文内容不能保存为长期背景或记忆');
     }
     // 拦截临时或角色扮演要求
@@ -446,7 +669,13 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     const targetSection: Section = old ? old.section : ((sectionValue as Section | undefined) ?? suggestedSection(targetCategory));
 
     const authorizedSpan = findAuthorizedSpan(ctx, Boolean(old));
-    const isExplicit = Boolean(authorizedSpan) && (!old || isUpdateAuthorizedForOld(authorizedSpan!, old, targetCategory));
+    // 无论自动了解开关状态，更新已有记录前先核验目标对象匹配与同类多条唯一性，严禁仅凭模型 ref 或泛用词重合覆盖他人/他项记录
+    if (old) {
+      const targetErr = verifyUpdateTarget(authorizedSpan ?? ctx.cleanSegment, old, state.notes);
+      if (targetErr) throw new ToolError(targetErr);
+    }
+
+    const isExplicit = Boolean(authorizedSpan) && (!old || isUpdateAuthorizedForOld(authorizedSpan!, old, targetCategory, state.notes));
     if (!state.learn && !isExplicit) {
       throw new ToolError('自动了解已关闭，仅接受明确指向该事实或目标记录的保存与更正请求');
     }
