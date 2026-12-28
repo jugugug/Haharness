@@ -4,6 +4,14 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## MEM-001 Memory 3.0
+
+**已完成 · 2026-12-28 · 未发布（`dev/memory-3`）**　v0.0.8 中设置页按录入入口展示「关于你」，请求却按用途选取基础资料，导致两处不一致。按[决定 0022](../Haharness/docs/decisions/0022-personalization.md)（部分替代 [0007](../Haharness/docs/decisions/0007-memory-usage.md)）分三阶段并经复审与架构收敛交付：
+
+- **资料模型与旧库兼容**（`ce6c040`）：[Notebook](../Haharness/packages/memory/src/notebook.ts) 与[资料契约](../Haharness/packages/memory/src/personal.ts)统一划分为 `about`（「关于你」，随对话默认提供精简背景）与 `memory`（「记忆」，全部按需查阅），分开保存精简正文 `text` 与仅作本地溯源的原话依据 `evidence`。旧库通过单次 `SAVEPOINT` 原子幂等升级至 `schemaVersion = 3`，不丢失、不重复、不扩大按需资料外发范围，超 2,000 字旧资料不静默截断，默认 6,800 估算单位容量内优先保留首选称呼与手改身份。
+- **对话读写、设置重构与职责收敛**（`124abbc`、`61b2f71`、`3f880d6`、`548f1df`、`de40329` 及本结项提交）：确立“模型负责语义理解与决策，Harness 负责权限、数据管理和执行保障”边界。[memory-tools.ts](../Haharness/packages/memory/src/memory-tools.ts) 与 [instructions.ts](../Haharness/apps/chat/src/desktop/instructions.ts)（`chat-5.1.0`）统一工具可见性、执行权限与运行时指令口径；保留三开关隔离、自定义指令仅用户可改、明确拒记、代码块与引文段落/命令隔离（不依赖职业或“翻译”词表误伤引号名称）、向右覆盖至句末的多事实明确保存、敏感/附件/工具返回隔离、客观原话依据核验、引用版本/并发/防重/首选称呼唯一、手改防自动推断覆盖、`project`/`other` 绑定按需 `memory`、删除确认、`evidence` 仅本地溯源不外发且仅同源失效清理。[设置界面](../Haharness/apps/chat/ui/memory.tsx)重构为「个性化（关于你 + 自定义指令 + 默认估算预览）」与「记忆（纯按需记忆 + 三开关）」，支持来源跳转、超长 3 行展开、并发冲突一键刷新与分范围清空。
+- **验收与已知边界**：详见[评估记录](../Haharness/docs/evaluation.md#mem-001-memory-30-阶段验收离线与模拟)、[运行架构](../Haharness/docs/architecture.md#桌面记忆与身份)、[使用说明](../Haharness/docs/usage.md#个性化记忆与模型设置)及[包文档](../Haharness/packages/memory/README.md#个人记忆)。离线 `npm run check` **312/312** 与本地示例通过，[双模型行为评估](../Haharness/apps/chat/test/behavior.mjs)（`chat-5.1.0` / `memory-v3.1`）在 `deepseek-flash` 与 `deepseek-v4-pro` 上分别 **32/32** 通过，Electron 全量桌面回归（含 [memory-desktop.mjs](../Haharness/apps/chat/test/memory-desktop.mjs)）通过。真实 DeepSeek Flash / Pro 主动记忆质量、检索召回率与概括合理性留至后续 v0.1.0 对话体验优化专项评估；真机 150% 高缩放与原生中文输入法留至前端体验专项复核。
+
 ## MODEL-001 DeepSeek API 接入与能力完善
 
 **已完成 · 2026-12-28 · [v0.0.8](../CHANGELOG.md#v008)**　原有单模型与环境变量配置无法满足桌面选模和独立服务需求。按[决定 0021](../Haharness/docs/decisions/0021-deepseek.md)交付[账户和凭据](../Haharness/apps/chat/src/desktop/account.ts)（7fe7ccd）、双模型与思考档位（dae1266）、辅助识图（ba827c1）、搜索与 OCR（5ec794b）、语音及其他[模型能力](../Haharness/packages/model/src/deepseek/)（bc6b12e）。后续修复至 4c6ca9a，实测脚本复审修复 ee0616a。

@@ -242,20 +242,16 @@ export class Notebook {
     const changes: Change[] = this.exclusions(removed, writes);
     const removedIds = new Set([...removed.map((n) => n.id), ...replace.map((n) => n.id)]);
     const writeIds = new Set(writes.map((n) => n.id));
-    // 删除或改写某条记录时，同步清除其他保留记录中重叠包含旧内容的原话依据，防止交叉依据残留旧信息。
+    // 删除或改写某条记录时，仅对共享同一失效来源消息的其他保留记录清理重叠原话依据；
+    // 不同来源的独立记录即使包含相同短词也不清除其本地溯源依据，模型外发隔离由检索与阅读链路统一保证。
     if (removed.length) {
       const protectedSources = new Set(writes.map((n) => n.source?.message).filter((id): id is string => !!id));
       const removedSources = new Set(removed.map((n) => n.source?.message).filter((id): id is string => !!id && !protectedSources.has(id)));
-      const removedTexts = removed
-        .flatMap((n) => [n.text, n.evidence ?? ''])
-        .map(normalizeNote)
-        .filter((s) => s.length >= 2);
-      for (const other of notes) {
-        if (removedIds.has(other.id) || writeIds.has(other.id) || !other.evidence) continue;
-        const normEv = normalizeNote(other.evidence);
-        const overlapsText = removedTexts.some((t) => normEv.includes(t));
-        const overlapsSource = !!other.source && removedSources.has(other.source.message) && normEv !== normalizeNote(other.text);
-        if (overlapsText || overlapsSource) {
+      if (removedSources.size) {
+        for (const other of notes) {
+          if (removedIds.has(other.id) || writeIds.has(other.id) || !other.evidence || !other.source) continue;
+          if (!removedSources.has(other.source.message)) continue;
+          if (normalizeNote(other.evidence) === normalizeNote(other.text)) continue;
           const cleaned: Note = { ...other };
           delete cleaned.evidence;
           changes.push({

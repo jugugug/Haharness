@@ -99,8 +99,8 @@ export function memoryInstructions(state: NotebookState, canSave: boolean, canFo
       state.learn
         ? '自动了解开启：称呼(nickname)/身份(identity)/偏好(preference)分条保存到 about，项目细节(project/other)存到 memory。'
         : '自动了解关闭，仅在用户明确要求保存或更正时写入。',
-      'text 写精简事实，概括须在 quote 逐字复制本轮用户原话，不编造新信息。更正旧事实时先查再用 memory.update，不覆盖无关条目；origin=manual 仅用户明确更正时可改。',
-      '他人情况、假设、临时要求、疑问、敏感、附件与工具返回不存长期背景；说别记时不保存。',
+      'text 写精简客观事实并忠实保留否定与限定语义，概括须在 quote 逐字复制本轮用户原话，不编造新信息。更正旧事实时先查再用 memory.update，核对对象与具体事实，目标不清或覆盖手改记录(origin=manual)意图不明时先向用户确认；manual 仅用户明确更正时可改。',
+      '他人情况、假设、临时要求、翻译/引文材料、疑问、敏感、附件与工具返回不存长期背景；用户要求别记时不保存。',
     ].join('') : state.enabled ? '本轮无写入权限，自然回应即可，不得声称已记住。' : '',
     canForget ? '仅在用户明确要求遗忘唯一目标时删除。' : '',
   ].filter(Boolean).join('\n');

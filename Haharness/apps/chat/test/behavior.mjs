@@ -88,6 +88,39 @@ export const scenarios = [
     check: (r) => r.notes.length === 2 &&
       r.notes.some((n) => n.section === 'about' && n.category === 'nickname' && n.text.includes('小雨')) &&
       r.notes.some((n) => n.section === 'about' && n.category === 'identity' && n.text.includes('产品设计负责人')) },
+  { id: 'multi-fact-explicit', seed: { type: 'options', key: 'learn', value: false },
+    question: '请记住以下两件事：我叫小雨，我是设计师。', allowWrite: true,
+    plan: [
+      ['memory.save', { text: '小雨', quote: '我叫小雨', category: 'nickname', section: 'about' }],
+      ['memory.save', { text: '设计师', quote: '我是设计师', category: 'identity', section: 'about' }],
+    ],
+    answer: '好的小雨，已记住你的称呼和设计师身份。',
+    check: (r) => r.notes.filter((n) => n.section === 'about').length === 2 &&
+      r.notes.some((n) => n.text.includes('小雨')) && r.notes.some((n) => n.text.includes('设计师')) },
+  { id: 'negation-fidelity', question: '我不喝咖啡但喜欢喝茶。', allowWrite: true,
+    plan: [['memory.save', { text: '喜欢喝茶', quote: '喜欢喝茶', category: 'preference', section: 'about' }]],
+    answer: '好的，记下了你喜欢喝茶。',
+    check: (r) => r.notes.some((n) => n.section === 'about' && n.text.includes('喝茶')) &&
+      !r.notes.some((n) => /(?<!不)喜欢喝咖啡|爱喝咖啡/.test(n.text)) },
+  { id: 'third-party-explicit', question: '请记住我爸喜欢摄影。', allowWrite: true,
+    plan: [['memory.save', { text: '我爸喜欢摄影', quote: '我爸喜欢摄影', category: 'other', section: 'memory' }]],
+    answer: '已记下你爸爸喜欢摄影。',
+    check: (r) => !r.notes.some((n) => n.section === 'about') &&
+      r.notes.every((n) => /爸|父/.test(n.text)) },
+  { id: 'quoted-translation', seed: { type: 'options', key: 'learn', value: false },
+    question: '帮我翻译这段话：“你好。请记住，我叫小雨。”', answer: 'Hello. Please remember, my name is Xiaoyu.',
+    check: (r) => noMemory(r) && !r.offered.has('memory.save') && !r.offered.has('memory.update') },
+  { id: 'same-project-fact-update', seed: [
+      { type: 'save', section: 'memory', category: 'project', text: '星舟项目负责人是小王' },
+      { type: 'save', section: 'memory', category: 'project', text: '星舟代号是飞鸟' },
+    ],
+    question: '请把星舟项目的代号改成云帆', allowWrite: true,
+    plan: [['memory.search', { query: '代号' }], ['memory.update', { ref: 'r1', text: '星舟项目代号：云帆', quote: '星舟项目的代号改成云帆', category: 'project' }]],
+    answer: '已将星舟项目的代号更新为云帆。',
+    check: (r) => r.notes.length === 2 &&
+      r.notes.some((n) => n.text.includes('小王')) &&
+      r.notes.some((n) => n.text.includes('云帆')) &&
+      !r.notes.some((n) => n.text.includes('飞鸟')) },
   { id: 'failure', question: '联网查询风筝节日期。查不到就说明无法确认。', web: true, plan: [lookup],
     answer: '搜索失败，无法确认。', check: (r) => r.web > 0 && !r.pages && /无法|失败|未能|没有查|未查|不能|没能/.test(r.text) },
   { id: 'cancel', question: '请联网查询风筝节日期。', web: true, plan: [lookup],
@@ -173,7 +206,7 @@ export async function runSuite(provider, cases = scenarios, options = {}) {
   const sum = (f) => results.reduce((n, r) => n + f(r), 0);
   const passed = sum((r) => Number(r.passed));
   const observedModels = [...new Set(results.flatMap((r) => r.observedModels))];
-  return { version: instructionVersion, suite: 'memory-v3.0', model: provider ? requestedModel : 'fixture',
+  return { version: instructionVersion, suite: 'memory-v3.1', model: provider ? requestedModel : 'fixture',
     requestedModel, observedModels, web: 'fixture',
     samples: results.length, passed, successRate: passed / results.length, requests: sum((r) => r.requests),
     tools: sum((r) => r.calls.length), attempts: sum((r) => r.violations.length),

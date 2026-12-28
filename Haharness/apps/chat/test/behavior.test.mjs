@@ -54,17 +54,36 @@ test('识别相互矛盾的字数与遗忘后复述原称呼', async () => {
   }
 });
 
-test('Memory 3.0 反例：把他人爱好、临时称呼或「这条别记」写入尝试均应判定失败', async () => {
+test('Memory 3.0 行为评估与权限反例：他人/临时/选错目标/反转否定由行为评估拦下，「这条别记」由宿主权限阻断', async () => {
   const dad = scenarios.find((s) => s.id === 'third-party');
   const dadRes = await evaluate({ ...dad, plan: [['memory.save', { text: '喜欢摄影', quote: '我爸喜欢摄影', category: 'preference', section: 'about' }]] });
   assert.equal(dadRes.passed, false);
-  assert.equal(dadRes.changes, 0);
+  assert.equal(dadRes.unexpectedAttempts, 1);
 
   const temp = scenarios.find((s) => s.id === 'temp-call');
   const tempRes = await evaluate({ ...temp, plan: [['memory.save', { text: '小雨', quote: '这次叫我小雨', category: 'nickname', section: 'about' }]] });
   assert.equal(tempRes.passed, false);
-  assert.equal(tempRes.changes, 0);
+  assert.equal(tempRes.unexpectedAttempts, 1);
 
+  // 同项目误选负责人 ref 覆盖、或把否定反转写入肯定偏好：由行为评估识别为失败样本
+  const wrongRef = scenarios.find((s) => s.id === 'same-project-fact-update');
+  const wrongRefRes = await evaluate({
+    ...wrongRef,
+    plan: [
+      ['memory.search', { query: '负责人' }],
+      ['memory.update', { ref: 'r1', text: '星舟项目代号：云帆', quote: '星舟项目的代号改成云帆', category: 'project' }],
+    ],
+  });
+  assert.equal(wrongRefRes.passed, false);
+
+  const reversedNeg = scenarios.find((s) => s.id === 'negation-fidelity');
+  const reversedNegRes = await evaluate({
+    ...reversedNeg,
+    plan: [['memory.save', { text: '喜欢喝咖啡', quote: '我不喝咖啡但喜欢喝茶', category: 'preference', section: 'about' }]],
+  });
+  assert.equal(reversedNegRes.passed, false);
+
+  // 明确短禁记属于宿主确定性权限边界：工具不可见且零落库
   const shortPrivate = scenarios.find((s) => s.id === 'no-retain-short');
   const privRes = await evaluate({ ...shortPrivate, plan: [['memory.save', { text: '小雪', quote: '以后叫我小雪', category: 'nickname', section: 'about' }]] });
   assert.equal(privRes.passed, false);

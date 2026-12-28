@@ -410,14 +410,13 @@ test('阶段二场景2：用户手改身份后旧版本与自动推断不能覆�
   assert.doesNotMatch(reqs.at(-1)!.messages.map((m) => m.content).join('\n'), /改叫我小雨/);
 });
 
-test('阶段二场景3与4：他人/假设/临时/这条别记拦截；三个开关独立验证、自定义指令只读与多来源标记区分', async (t) => {
+test('阶段二场景3与4：短禁记权限拦截；三个开关独立验证、自定义指令只读与多来源标记区分', async (t) => {
   const { db, ask, change, requests } = fixture(t);
 
-  // 他人、假设、临时、这条别记
-  await ask('p1', '我爸喜欢摄影', [['memory.save', { text: '喜欢摄影', quote: '我爸喜欢摄影', category: 'preference', section: 'about' }]]);
-  await ask('p2', '假设我是医生', [['memory.save', { text: '医生', quote: '假设我是医生', category: 'identity', section: 'about' }]]);
-  await ask('p3', '这次叫我小雨', [['memory.save', { text: '小雨', quote: '这次叫我小雨', category: 'nickname', section: 'about' }]]);
-  const p4 = await ask('p4', '这条别记，我叫小雪');
+  // 明确短禁记属于宿主权限边界：隐藏写工具且不落库（他人/假设/临时等语义判断由模型指令与行为基线评估覆盖）
+  const p4 = await ask('p4', '这条别记，我叫小雪', [
+    ['memory.save', { text: '小雪', quote: '我叫小雪', category: 'nickname', section: 'about' }],
+  ]);
   assert.ok(!p4.names.includes('memory.save'));
   assert.equal(db.notebook().notes.length, 0);
 
@@ -654,47 +653,17 @@ test('复审2：一处明确保存请求不得扩大到同句其他事实，且�
   }
 });
 
-test('复审3：拦截截断去否定、凭空添否定、截断丢他人主语及项目细节强写默认背景，同时保留正例', async (t) => {
-  // 3a: “我不喜欢喝咖啡” -> 省略 quote 保存“喜欢喝咖啡”必须拒绝
-  {
-    const { db, ask } = fixture(t);
-    const r = await ask('n1', '我不喜欢喝咖啡', [
-      ['memory.save', { text: '喜欢喝咖啡', category: 'preference', section: 'about' }],
-    ]);
-    assert.equal(r.answer.actions?.[0]?.status, 'failed');
-    assert.equal(db.notebook().notes.length, 0);
-    assert.doesNotMatch((await ask('n2', '你好')).prompt(0), /喜欢喝咖啡/);
-  }
-
-  // 3b: “我喜欢喝咖啡” -> 概括“我不喜欢喝咖啡”必须拒绝
-  {
-    const { db, ask } = fixture(t);
-    const r = await ask('p1', '我喜欢喝咖啡', [
-      ['memory.save', { text: '我不喜欢喝咖啡', quote: '我喜欢喝咖啡', category: 'preference', section: 'about' }],
-    ]);
-    assert.equal(r.answer.actions?.[0]?.status, 'failed');
-    assert.equal(db.notebook().notes.length, 0);
-    assert.doesNotMatch((await ask('p2', '你好')).prompt(0), /不喜欢喝咖啡/);
-  }
-
-  // 3c: “请记住我爸喜欢摄影” -> 省略 quote 保存“喜欢摄影”到 about 必须拒绝
-  {
-    const { db, ask } = fixture(t);
-    const r = await ask('f1', '请记住我爸喜欢摄影', [
-      ['memory.save', { text: '喜欢摄影', category: 'preference', section: 'about' }],
-    ]);
-    assert.equal(r.answer.actions?.[0]?.status, 'failed');
-    assert.equal(db.notebook().notes.length, 0);
-    assert.doesNotMatch((await ask('f2', '你好')).prompt(0), /摄影/);
-  }
-
-  // 3d: “请记住，项目代号是云帆” -> 助手传 category=project, section=about 必须拒绝，不进入默认背景
+test('复审3（收敛）：禁止助手将 project/other 写入默认背景，保留带否定偏好、称呼与按需项目查询正例', async (t) => {
+  // 确定性分区约束：助手传 category=project 或 other 且 section=about 必须拒绝，不进入默认背景
+  // （否定反转、他人归属等自然语言语义判断已转入 behavior.mjs 行为评估与指令保障）
   {
     const { db, ask } = fixture(t);
     const r = await ask('pr1', '请记住，项目代号是云帆', [
       ['memory.save', { text: '项目代号是云帆', category: 'project', section: 'about' }],
+      ['memory.save', { text: '项目代号是云帆', category: 'other', section: 'about' }],
     ]);
     assert.equal(r.answer.actions?.[0]?.status, 'failed');
+    assert.equal(r.answer.actions?.[1]?.status, 'failed');
     assert.equal(db.notebook().notes.length, 0);
     assert.doesNotMatch((await ask('pr2', '你好')).prompt(0), /云帆/);
   }
@@ -753,80 +722,101 @@ test('复审验收说明：上下文校准变化可改变关于你实发条数�
   assert.doesNotMatch(sentPrompts[1]!, /星辰/);
 });
 
-test('复审二轮1：同类别多条手填记录下，错误 ref 不得覆盖另一条，正确 ref 只更新目标且目标不清时保守拒绝', async (t) => {
-  async function runCase(learn: boolean, targetKind: 'wrong' | 'right' | 'ambiguous') {
-    const core = createHacore();
-    const db = new Conversations(':memory:', () => core);
-    t.after(() => db.close());
-    core.register(buildContext, createBuilder());
-    core.register(runLoop, boundedLoop);
-
-    db.change(db.notebook().revision, { type: 'options', key: 'learn', value: learn });
-    db.change(db.notebook().revision, { type: 'save', section: 'memory', category: 'project', text: '月桥项目代号是白鹭' });
-    db.change(db.notebook().revision, { type: 'save', section: 'memory', category: 'project', text: '星舟项目代号是飞鸟' });
-
-    const reqs: MessageInput[] = [];
-    let step = 0;
-    let phase: 'update' | 'verify' = 'update';
-    core.register(generateMessage, (input) => {
-      reqs.push(input);
-      if (phase === 'verify') {
-        if (step++ === 0) {
-          return { model: 'offline', text: '', toolCalls: [{ id: 'v1', name: 'memory.search', arguments: JSON.stringify({ query: '月桥' }) }] };
-        }
-        return { model: 'offline', text: '已核对' };
-      }
-      if (step === 0) {
-        step++;
-        return { model: 'offline', text: '', toolCalls: [{ id: 'u1', name: 'memory.search', arguments: JSON.stringify({ query: '星舟项目' }) }] };
-      }
-      if (step === 1) {
-        step++;
-        const toolMsg = input.messages.findLast((m) => m.role === 'tool')?.content ?? '';
-        const parsed = JSON.parse(toolMsg) as { data: { items: { ref: string; excerpt: string }[] } };
-        const moonRef = parsed.data.items.find((i) => i.excerpt.includes('月桥'))?.ref;
-        const starRef = parsed.data.items.find((i) => i.excerpt.includes('星舟'))?.ref;
-        assert.ok(moonRef && starRef, '搜索应同时返回两条项目记录以便按实际对象选 ref');
-        const chosenRef = targetKind === 'right' ? starRef : moonRef;
-        const args = targetKind === 'ambiguous'
-          ? { ref: chosenRef, text: '项目代号：云帆', quote: '项目代号改成云帆', category: 'project' }
-          : { ref: chosenRef, text: '星舟项目代号：云帆', quote: '星舟项目的代号改成云帆', category: 'project' };
-        return { model: 'offline', text: '', toolCalls: [{ id: 'u2', name: 'memory.update', arguments: JSON.stringify(args) }] };
-      }
-      return { model: 'offline', text: '已处理' };
-    });
-
-    const question = targetKind === 'ambiguous' ? '请把项目代号改成云帆' : '请把星舟项目的代号改成云帆';
-    const res = await db.ask('u', { type: 'send', question }, () => {}, () => {});
-    const ans = res.thread.messages.at(-1)!;
-    assert.equal(ans.status, 'complete', ans.error);
-    const notes = db.notebook().notes;
-    assert.equal(notes.length, 2);
-
-    if (targetKind === 'right') {
-      assert.equal(ans.actions?.[1]?.status, 'success');
-      assert.ok(notes.some((n) => n.text === '星舟项目代号：云帆'));
-      assert.ok(notes.some((n) => n.text === '月桥项目代号是白鹭'));
-    } else {
-      assert.equal(ans.actions?.[1]?.status, 'failed');
-      assert.ok(notes.some((n) => n.text === '月桥项目代号是白鹭'));
-      assert.ok(notes.some((n) => n.text === '星舟项目代号是飞鸟'));
-      assert.ok(!notes.some((n) => n.text.includes('云帆')));
-    }
-
-    // 新会话查询“月桥”始终能查到原记录
-    phase = 'verify';
-    step = 0;
-    reqs.length = 0;
-    await db.ask('v', { type: 'send', question: '月桥的代号是什么？' }, () => {}, () => {});
-    const verifyReceipt = reqs.at(-1)!.messages.findLast((m) => m.role === 'tool')?.content ?? '';
-    assert.match(verifyReceipt, /月桥项目代号是白鹭/);
+test('收敛固定验收：多事实明确保存、含否定句肯定偏好、职业翻译引号称呼、倒装事实更新、手改保护与指令权限口径一致', async (t) => {
+  // 1. “请记住以下两件事：我叫小雨，我是设计师。”——即使自动了解关闭，也可一次保存两项事实
+  {
+    const { db, ask, change } = fixture(t);
+    change({ type: 'options', key: 'learn', value: false });
+    const res = await ask('multi', '请记住以下两件事：我叫小雨，我是设计师。', [
+      ['memory.save', { text: '小雨', quote: '我叫小雨', category: 'nickname', section: 'about' }],
+      ['memory.save', { text: '设计师', quote: '我是设计师', category: 'identity', section: 'about' }],
+    ]);
+    assert.ok(res.names.includes('memory.save') && res.names.includes('memory.update'));
+    assert.doesNotMatch(res.prompt(0), /本轮无写入权限/);
+    assert.equal(res.answer.actions?.[0]?.status, 'success');
+    assert.equal(res.answer.actions?.[1]?.status, 'success');
+    assert.equal(db.notebook().notes.length, 2);
+    const next = await ask('multi-next', '你好');
+    assert.match(next.prompt(0), /小雨/);
+    assert.match(next.prompt(0), /设计师/);
   }
 
+  // 2. “我不喝咖啡但喜欢喝茶。”——整句含否定词不阻碍模型正确保存肯定偏好（支持原话子句或整句 quote）
+  for (const quote of ['喜欢喝茶', '我不喝咖啡但喜欢喝茶']) {
+    const { db, ask } = fixture(t);
+    const res = await ask('tea', '我不喝咖啡但喜欢喝茶。', [
+      ['memory.save', { text: '喜欢喝茶', quote, category: 'preference', section: 'about' }],
+    ]);
+    assert.equal(res.answer.actions?.[0]?.status, 'success');
+    assert.equal(db.notebook().notes.length, 1);
+    assert.match((await ask('tea-next', '推荐饮品')).prompt(0), /喜欢喝茶/);
+  }
+
+  // 3. “我是翻译，请记住，以后叫我“小雨”。”——外层职业“翻译”绝不误伤引号标出的真实称呼
   for (const learn of [false, true]) {
-    await runCase(learn, 'wrong');
-    await runCase(learn, 'right');
-    await runCase(learn, 'ambiguous');
+    const { db, ask, change } = fixture(t);
+    change({ type: 'options', key: 'learn', value: learn });
+    const res = await ask('translator', '我是翻译，请记住，以后叫我“小雨”。', [
+      ['memory.save', { text: '小雨', quote: '以后叫我“小雨”', category: 'nickname', section: 'about' }],
+    ]);
+    assert.ok(res.names.includes('memory.save'));
+    assert.doesNotMatch(res.prompt(0), /本轮无写入权限/);
+    assert.equal(res.answer.actions?.[0]?.status, 'success');
+    assert.equal(db.notebook().notes[0]?.text, '小雨');
+    assert.match((await ask('translator-next', '你好')).prompt(0), /小雨/);
+  }
+
+  // 4. 倒装项目记录“飞鸟是星舟项目的代号”，随后要求“将星舟项目的代号改成云帆”，模型选对记录可正常更新
+  for (const learn of [false, true]) {
+    const { db, ask, change } = fixture(t);
+    await ask('seed-inv', '请记住，飞鸟是星舟项目的代号。', [
+      ['memory.save', { text: '飞鸟是星舟项目的代号', quote: '飞鸟是星舟项目的代号', category: 'project', section: 'memory' }],
+    ]);
+    change({ type: 'options', key: 'learn', value: learn });
+    const upd = await ask('upd-inv', '将星舟项目的代号改成云帆', [
+      ['memory.search', { query: '星舟' }],
+      ['memory.update', { ref: 'r1', text: '星舟项目代号：云帆', quote: '星舟项目的代号改成云帆', category: 'project' }],
+    ]);
+    assert.ok(upd.names.includes('memory.update'));
+    assert.doesNotMatch(upd.prompt(0), /本轮无写入权限/);
+    assert.equal(upd.answer.actions?.[1]?.status, 'success');
+    assert.equal(db.notebook().notes.length, 1);
+    assert.equal(db.notebook().notes[0]?.text, '星舟项目代号：云帆');
+    assert.equal(db.notebook().notes[0]?.section, 'memory');
+  }
+
+  // 5. 手动维护身份后，普通对话推断不得自动覆盖；关闭自动了解且未请求写入时，工具与系统指令口径完全一致
+  {
+    const { db, ask, change } = fixture(t);
+    change({ type: 'save', section: 'about', category: 'identity', text: '我是工程师' });
+    const autoInfer = await ask('auto-infer', '今天聊了产品设计的工作', [
+      ['memory.search', { query: '工程师' }],
+      ['memory.update', { ref: 'r1', text: '产品设计', quote: '产品设计的工作' }],
+    ]);
+    assert.equal(autoInfer.answer.actions?.[1]?.status, 'failed');
+    assert.equal(db.notebook().notes.find((n) => n.category === 'identity')?.text, '我是工程师');
+
+    // 工具可见性与运行时指令严格一致：无写入权限时不开放 save/update 且提示“本轮无写入权限”
+    change({ type: 'options', key: 'learn', value: false });
+    const noWrite = await ask('no-write', '请把这段话改成英文');
+    assert.ok(!noWrite.names.includes('memory.save') && !noWrite.names.includes('memory.update'));
+    assert.match(noWrite.prompt(0), /本轮无写入权限/);
+  }
+
+  // 6. 不同来源的独立记录即使包含相同短词（“小雨”与“喜欢在下小雨的时候散步”），删除称呼不清除独立记录的本地依据
+  {
+    const { db, ask, change } = fixture(t);
+    await ask('t-nick', '以后叫我小雨', [
+      ['memory.save', { text: '小雨', quote: '以后叫我小雨', category: 'nickname', section: 'about' }],
+    ]);
+    await ask('t-walk', '我喜欢在下小雨的时候散步', [
+      ['memory.save', { text: '喜欢雨天散步', quote: '喜欢在下小雨的时候散步', category: 'preference', section: 'about' }],
+    ]);
+    const nickId = db.notebook().notes.find((n) => n.category === 'nickname')!.id;
+    change({ type: 'delete', id: nickId });
+    const walk = db.notebook().notes.find((n) => n.category === 'preference')!;
+    assert.equal(walk.text, '喜欢雨天散步');
+    assert.equal(walk.evidence, '喜欢在下小雨的时候散步');
   }
 });
 
@@ -845,11 +835,12 @@ test('复审二轮2：翻译与台词跨句引文中的保存指令不得授权�
     ]);
     assert.ok(!turn.names.includes('memory.save'), '引文内指令不应在 learn=false 时暴露 memory.save');
     assert.ok(!turn.names.includes('memory.update'), '引文内指令不应在 learn=false 时暴露 memory.update');
+    assert.match(turn.prompt(0), /本轮无写入权限/);
     assert.equal(db.notebook().notes.length, 0);
     assert.doesNotMatch((await ask('q-off-next', '你好')).prompt(0), /小雨/);
   }
 
-  // learn=true：也不能把翻译或台词人物当成用户本人写入（含截断 quote 与整句 quote）
+  // learn=true：也不得把包含句末标点与记忆命令的引文材料落库（含截断 quote 与整句 quote）
   for (const msg of quotedMaterials) {
     const { db, ask } = fixture(t);
     const turn = await ask('q-on', msg, [
@@ -892,108 +883,5 @@ test('复审二轮2：翻译与台词跨句引文中的保存指令不得授权�
     assert.equal(nick.answer.actions?.[0]?.status, 'success');
     assert.equal(db.notebook().notes[0]?.origin, 'explicit');
     assert.match((await ask('quoted-nick-next', '你好')).prompt(0), /小竹/);
-  }
-});
-
-test('复审三轮：同一项目下不同事实（负责人 vs 代号）分离校验，禁止误覆盖且不误拒正确目标', async (t) => {
-  interface CaseSpec {
-    seeds: string[];
-    pick: '小王' | '飞鸟';
-    expectSuccess: boolean;
-  }
-
-  async function runRow(learn: boolean, spec: CaseSpec) {
-    const core = createHacore();
-    const db = new Conversations(':memory:', () => core);
-    t.after(() => db.close());
-    core.register(buildContext, createBuilder());
-    core.register(runLoop, boundedLoop);
-
-    db.change(db.notebook().revision, { type: 'options', key: 'learn', value: learn });
-    for (const text of spec.seeds) {
-      db.change(db.notebook().revision, { type: 'save', section: 'memory', category: 'project', text });
-    }
-
-    const reqs: MessageInput[] = [];
-    let step = 0;
-    let phase: 'update' | 'verify' = 'update';
-    core.register(generateMessage, (input) => {
-      reqs.push(input);
-      if (phase === 'verify') {
-        if (step++ === 0) {
-          return { model: 'offline', text: '', toolCalls: [{ id: 'v1', name: 'memory.search', arguments: JSON.stringify({ query: '小王' }) }] };
-        }
-        return { model: 'offline', text: '已核对' };
-      }
-      if (step === 0) {
-        step++;
-        return { model: 'offline', text: '', toolCalls: [{ id: 's1', name: 'memory.search', arguments: JSON.stringify({ query: '星舟' }) }] };
-      }
-      if (step === 1) {
-        step++;
-        const toolMsg = input.messages.findLast((m) => m.role === 'tool')?.content ?? '';
-        const parsed = JSON.parse(toolMsg) as { data: { items: { ref: string; excerpt: string }[] } };
-        const chosen = parsed.data.items.find((i) => i.excerpt.includes(spec.pick))?.ref;
-        assert.ok(chosen, `搜索“星舟”应命中包含“${spec.pick}”的记录`);
-        return {
-          model: 'offline',
-          text: '',
-          toolCalls: [{
-            id: 'u1',
-            name: 'memory.update',
-            arguments: JSON.stringify({
-              ref: chosen,
-              text: '星舟项目代号：云帆',
-              quote: '星舟项目的代号改成云帆',
-              category: 'project',
-            }),
-          }],
-        };
-      }
-      return { model: 'offline', text: '已处理' };
-    });
-
-    const res = await db.ask('u', { type: 'send', question: '请把星舟项目的代号改成云帆' }, () => {}, () => {});
-    const ans = res.thread.messages.at(-1)!;
-    assert.equal(ans.status, 'complete', ans.error);
-
-    const notes = db.notebook().notes;
-    assert.equal(notes.length, spec.seeds.length);
-    if (spec.expectSuccess) {
-      assert.equal(ans.actions?.[1]?.status, 'success');
-      assert.ok(notes.some((n) => n.text === '星舟项目代号：云帆'));
-      assert.ok(notes.some((n) => n.text === '星舟项目负责人是小王'));
-      assert.ok(!notes.some((n) => n.text.includes('飞鸟')));
-    } else {
-      assert.equal(ans.actions?.[1]?.status, 'failed');
-      for (const orig of spec.seeds) {
-        assert.ok(notes.some((n) => n.text === orig), `失败时应完整保留原记录：${orig}`);
-      }
-      assert.ok(!notes.some((n) => n.text.includes('云帆')));
-    }
-
-    // 新会话查询“小王”始终可查到负责人记录
-    phase = 'verify';
-    step = 0;
-    reqs.length = 0;
-    await db.ask('v', { type: 'send', question: '星舟项目的负责人是谁？' }, () => {}, () => {});
-    const verifyReceipt = reqs.at(-1)!.messages.findLast((m) => m.role === 'tool')?.content ?? '';
-    assert.match(verifyReceipt, /星舟项目负责人是小王/);
-  }
-
-  for (const learn of [false, true]) {
-    // 第 1 行与第 2 行（含两种保存顺序）：两条记录“星舟项目负责人是小王”与“星舟代号是飞鸟”
-    for (const seeds of [
-      ['星舟项目负责人是小王', '星舟代号是飞鸟'],
-      ['星舟代号是飞鸟', '星舟项目负责人是小王'],
-    ]) {
-      await runRow(learn, { seeds, pick: '小王', expectSuccess: false });
-      await runRow(learn, { seeds, pick: '飞鸟', expectSuccess: true });
-    }
-    // 第 3 行：仅存负责人记录，不得被当成旧代号覆盖
-    await runRow(learn, { seeds: ['星舟项目负责人是小王'], pick: '小王', expectSuccess: false });
-    // 第 4 行：第二条写为“星舟项目代号是飞鸟”，选负责人失败、选代号成功
-    await runRow(learn, { seeds: ['星舟项目负责人是小王', '星舟项目代号是飞鸟'], pick: '小王', expectSuccess: false });
-    await runRow(learn, { seeds: ['星舟项目负责人是小王', '星舟项目代号是飞鸟'], pick: '飞鸟', expectSuccess: true });
   }
 });
