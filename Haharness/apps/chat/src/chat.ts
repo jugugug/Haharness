@@ -15,6 +15,8 @@ export interface Background {
   fallback?: () => boolean;
   factor?: number;
   excerpt?: (index: number) => string;
+  assistantExcerpt?: (index: number) => { text: string; structured?: boolean } | undefined;
+  canRecallCurrent?: boolean;
   report: (result: ContextReport, excerpts: Map<number, string>) => void;
 }
 
@@ -58,8 +60,24 @@ async function prepare(core: RunContext, history: readonly TextMessage[], curren
     if (background) {
       messages.push({ role: 'system', content: background.system });
       background.report(result, excerpts);
-      for (const [i] of excerpts) context.push({ id: 'summary:' + i,
-        text: sections[i]!.parts[0]!, group: 'summary', priority: 0 });
+      const omissionNote = sections.find((s) => s.id === 'omission-note');
+      if (omissionNote && included.has(omissionNote.id)) {
+        context.push({ id: omissionNote.id, text: omissionNote.parts[0]!, group: 'summary', priority: 0 });
+      }
+      const summaryItems: { order: number; sub: number; id: string; text: string }[] = [];
+      for (const [i] of excerpts) {
+        summaryItems.push({ order: i, sub: 0, id: 'summary:' + i, text: sections[i]!.parts[0]! });
+      }
+      for (const section of sections) {
+        if (section.id.startsWith('reply-summary:') && included.has(section.id)) {
+          const idx = Number(section.id.slice('reply-summary:'.length));
+          summaryItems.push({ order: idx, sub: 1, id: section.id, text: section.parts[0]! });
+        }
+      }
+      summaryItems.sort((a, b) => a.order - b.order || a.sub - b.sub);
+      for (const item of summaryItems) {
+        context.push({ id: item.id, text: item.text, group: 'summary', priority: 0 });
+      }
     }
     groups.forEach((group, i) => { if (included.has('turn:' + i)) messages.push(...group); });
     const [question, ...rest] = current;

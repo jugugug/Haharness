@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | [一 请求检查与评估基线](plans/CHAT-017-conversation.md#一-请求检查与评估基线) | 已完成 | [conversation-baseline.mjs](../Haharness/apps/chat/test/conversation-baseline.mjs) 覆盖三组场景与 Flash/Pro 基线，已记录于[评估基线](../Haharness/docs/evaluation.md#chat-017-通用对话体验优化阶段一请求检查与基线离线对照) |
 | [二 对话行为与系统指令](plans/CHAT-017-conversation.md#二-对话行为与系统指令) | 已完成 | 升级至 `chat-7.0.0`，[conversation.test.ts](../Haharness/apps/chat/test/conversation.test.ts) 与 `npm run check`（313/313）、`behavior.mjs --offline --model=all`（Flash/Pro 各 36/36）通过 |
-| [三 多轮上下文](plans/CHAT-017-conversation.md#三-多轮上下文) | 待开发 | 完整及受限上下文中的指代、约束和回查 |
+| [三 多轮上下文](plans/CHAT-017-conversation.md#三-多轮上下文) | 已完成 | 长历史按轮次有序保留用户约束、非权威助手方案要点与 `recall.search(scope="current")` 回查路径，不扩大窗口；`npm run check`（315/315）通过 |
 | [四 工具与执行反馈](plans/CHAT-017-conversation.md#四-工具与执行反馈) | 待开发 | 当步工具、指令、回执和权限相符 |
 | [五 综合评估与收尾](plans/CHAT-017-conversation.md#五-综合评估与收尾) | 待开发 | 离线回归、授权后的真实对照及人工评阅分开记录 |
 

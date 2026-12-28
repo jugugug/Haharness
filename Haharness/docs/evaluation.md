@@ -29,6 +29,14 @@
   - 重构 [instructions.ts](../apps/chat/src/desktop/instructions.ts)、[packages/memory/src/instructions.ts](../packages/memory/src/instructions.ts)、[recall.ts](../apps/chat/src/desktop/recall.ts) 与 [conversations.ts](../apps/chat/src/desktop/conversations.ts)：用精简的通用原则补齐自然交流、随场景调整篇幅与深度、独立判断、尊重讨论范围（不擅自执行或建清单）、受质疑时复核依据并坚持正确立场或坦诚纠错、连续对话保留有效约束并放下作废决定；消除过宽旧禁令「不要主动纠正或评价上一条回答」（改以精确条件保护按要求省略细节时的直接补充）和遗留孤句「只写公开行动，不写推理、个人信息或参数」；消除联网与修订两处重复说明；将附件、Pro 辅助识图、记忆增删改与历史概览说明全部条件化。
   - **前后对照（`conversation-baseline.mjs --model=all`）**：空白新会话「你好」的 `system` 由 **4,068→3,387** 字节（Flash，-16.7%）与 **4,511→3,388** 字节（Pro，-24.9%）；有简介无按需笔记情绪表达由 **4,317→3,768**（Flash）与 **4,760→3,769**（Pro）；委托修订步 3 由 **4,758→4,539**（Flash）与 **5,201→4,540**（Pro）；所有非收尾步的 `badToolRefs`（未提供工具引用）均降至 **0**（收尾步 `tools=[]` 与工具对齐留待阶段四统一解决）。
   - **离线验证**：新增 [conversation.test.ts](../apps/chat/test/conversation.test.ts)（4 组，覆盖普通问答、仅讨论、质疑复核、直接交付、长期偏好与当轮冲突、附件/Pro 识图/修订条件化与零重复），`CHAT-014` 适配 `chat-7.0.0` 临界输入（`17400`）；`npm run check` **313/313** 与本地示例通过，`node apps/chat/test/behavior.mjs --offline --model=all` 在 Flash 与 Pro 上分别 **36/36** 通过（零越权、零意外写入）。
+- **阶段三（多轮上下文组织优化，离线与模拟）**：
+  - 改进 [summary.ts](../apps/chat/src/desktop/summary.ts)、[budget.ts](../apps/chat/src/budget.ts)、[chat.ts](../apps/chat/src/chat.ts)、[recall.ts](../apps/chat/src/desktop/recall.ts) 与 [tools.ts](../apps/chat/src/desktop/tools.ts)，**不扩大窗口预算、不引入模型摘要**：
+    1. 早期被省略轮次的摘录增加明确轮次序号（`第 N 轮`）并按时间顺序排列；90 字以内短用户句完整保留（不再把「你确定吗？方案二会不会太赶？」或「其他条件不变」切丢）。
+    2. 在既有 `summary` 分组预算（Flash 2,400 / Pro 3,200）的剩余空间内，以低于用户首轮约束（89）和用户决定句（88）的优先级（86/83/81）补充非权威的 `助手当时回复要点（仅供参考，非用户决定）`，严格跳过含附件/本地派生、私密、已撤回或记忆事件轮次；`answer.context.excerpts` 仍严格仅保存用户原话（不改前端跳转与展示契约）。
+    3. 出现轮次省略时，在预算内注入 `omission-note` 说明省略轮数、后轮优先于早轮，以及 `recall.search(scope="current")` + `recall.read` 回查路径（仅在回查工具可用时提及），`recall.search` 的当前会话条目同步标注 `本会话 · 第 N 轮`。
+    4. 本轮已创建 `task.manage` 清单时不再重复注入上轮 `上轮任务清单仅供衔接`。
+  - **前后对照与保留现状**：`discuss-long-budget` 在 Flash 与 Pro 下均从 `turn1AssistantOption2Visible: false, turn2DoubtVisible: false` 改善为 **双项均为 `true`**；预算上限（Flash 32,768/2,400、Pro 65,536/3,200）、近两轮完整保护（priority 90）、`about` 保护与 `TD-004` 预检口径经核验合理，直接保留现状。
+  - **离线验证**：在 [conversation.test.ts](../apps/chat/test/conversation.test.ts) 新增 2 组阶段三回归（受限长历史指代/回查/不挤掉用户摘录、改主意顺序/隐私与附件隔离/任务清单去重）；`npm run check` **315/315** 与本地示例通过。
 
 ## MEM-002 「关于你」用户简介重构验收（离线与模拟）
 

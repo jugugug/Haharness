@@ -93,14 +93,34 @@ export function planRequest(
         const omitted = new Set(result.omitted);
         // 小轮次可能恰好填入第一遍的空隙，但第二遍会被摘录挤掉。一起整理整个早期区间。
         const end = groups.findLastIndex((_, i) => omitted.has('turn:' + i));
+        let collapsedTurns = 0;
         for (let i = 0; i <= end; i++) {
           if (sections[i]!.required || i >= groups.length - 2 && !omitted.has('turn:' + i)) continue;
           const text = background.excerpt(i);
           if (!text) continue;
+          collapsedTurns++;
           const priority = i === 0 ? 89 : /决定|只做|确认|就按|按第|选择|作废|最终|改用|改成|改为|必须|待办|因为|下一步|todo|must/i.test(text) ? 88 : 85;
           sections[i] = { id: 'summary:' + i, group: 'summary', priority,
-            parts: [JSON.stringify({ 早期用户原话摘录: text })] };
+            parts: [JSON.stringify({ 轮次: '第 ' + (i + 1) + ' 轮', 早期用户原话摘录: text })] };
           excerpts.set(i, text);
+          const reply = background.assistantExcerpt?.(i);
+          if (reply?.text) {
+            const replyPriority = i === 0 || reply.structured ? 86 : priority >= 88 ? 83 : 81;
+            sections.push({
+              id: 'reply-summary:' + i,
+              group: 'summary',
+              priority: replyPriority,
+              parts: [JSON.stringify({ 轮次: '第 ' + (i + 1) + ' 轮', '助手当时回复要点（仅供参考，非用户决定）': reply.text })],
+            });
+          }
+        }
+        if (collapsedTurns > 0) {
+          const note = '【早期对话省略说明】本会话较早的 ' + collapsedTurns +
+            ' 轮完整对话因容量未直接展开，下方按轮次从早到晚展示部分摘录（后轮要求或变更优先于早轮，助手要点仅供参考而非用户决定）；' +
+            (background.canRecallCurrent
+              ? '如需核对完整方案或原文，请用 recall.search（scope="current"）与 recall.read 回查，勿猜测。'
+              : '若缺少关键细节请向用户确认，勿猜测。');
+          sections.push({ id: 'omission-note', group: 'summary', priority: 87, parts: [note] });
         }
       } catch { throw new ModelError('整理早期对话失败，请缩小范围或新建对话。'); }
     }
@@ -112,7 +132,7 @@ export function planRequest(
       for (const i of excerpts.keys()) if (!kept.has('summary:' + i)) excerpts.delete(i);
       if (!excerpts.size) throw new ContextOverflow('摘要超出上下文预算，请缩小材料范围或新建对话。');
       result.omitted = groups.flatMap((_, i) => kept.has('turn:' + i) ? [] : ['turn:' + i])
-        .concat(result.omitted.filter((id) => !/^(turn|summary):/.test(id)));
+        .concat(result.omitted.filter((id) => !/^(turn|summary|reply-summary):|^omission-note$/.test(id)));
     }
     return excerpts;
   }

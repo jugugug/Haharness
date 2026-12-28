@@ -42,6 +42,7 @@ export interface ChatBackgroundOptions {
   hasReusableImages?: boolean;
   hasUnfinishedRecall?: boolean;
   hasTask?: boolean;
+  readAssistant?: (reply: Message) => { text: string; structured: boolean };
 }
 
 export function chatBackground(state: NotebookState, answer: Message, tools: ReadonlySet<string>, network: boolean,
@@ -58,7 +59,7 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
     text: JSON.stringify({ 用户固定的本会话决定: decision.decision, 摘自: decision.role }) });
   const previous = eligible.at(-1)?.[1];
   const previousTask = normalizeTasks(previous?.run?.tasks, previous?.run?.plans, previous?.run?.planRevision ?? 0).at(-1);
-  if (previousTask && previousTask.revision === (previous?.run?.applied ?? 0) && previousTask.status !== 'cancelled') {
+  if (!options.hasTask && previousTask && previousTask.revision === (previous?.run?.applied ?? 0) && previousTask.status !== 'cancelled') {
     materials.push({ id: 'plan', group: 'work', priority: 89,
       text: JSON.stringify({ 上轮任务清单仅供衔接: compactTask(previousTask), 注意: '进度由模型更新，未完成项不会自动执行。' }) });
   }
@@ -96,10 +97,20 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
     revisionNote +
     (refs.length ? '\n引用本轮检索到的资料时，仅在所依据的结论后标注对应的 ref（可用编号：' +
       refs.join('、') + '）；未引用的候选不要标注，个人称呼问答无需编号。' : '');
-  return { system, materials, budget, factor, excerpt(index) {
-    const source = sources[index];
-    return source && !source.materials?.length ? read(source) : '';
-  }, report(result, excerpts) {
+  return { system, materials, budget, factor,
+    canRecallCurrent: tools.has('recall.search') && tools.has('recall.read'),
+    excerpt(index) {
+      const source = sources[index];
+      return source && !source.materials?.length ? read(source) : '';
+    },
+    assistantExcerpt(index) {
+      const pair = eligible[index];
+      if (!pair || !options.readAssistant) return undefined;
+      const [q, a] = pair;
+      if (q.materials?.length || hasLocalFileDerivation(q, a) || a.detached || a.privateTurn || a.memoryEvent) return undefined;
+      return options.readAssistant(a);
+    },
+    report(result, excerpts) {
     const omitted = result.omitted.filter((id) => id.startsWith('turn:')).map((id) => sources[Number(id.slice(5))]!.id);
     answer.context = { ...(decision && result.included.includes('decision') && { decision: decision.id }),
       ...(result.included.includes('plan') && { plan: true }), used: result.used, available: result.available, reserve: budget.reserve, factor, omitted,

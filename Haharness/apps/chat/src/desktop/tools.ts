@@ -218,9 +218,10 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     current() {
       const entries: RecallEntry[] = [];
       const blocked = db.notebook.excluded();
-      for (const [q, a] of earlier) {
+      for (let i = 0; i < earlier.length; i++) {
+        const [q, a] = earlier[i]!;
         if (blocked.has(q.id) || blocked.has(a.id) || a.privateTurn || a.memoryEvent || a.detached) continue;
-        entries.push({ kind: 'history', scope: thread, id: q.id, title: '本会话', updated: q.updated,
+        entries.push({ kind: 'history', scope: thread, id: q.id, title: '本会话 · 第 ' + (i + 1) + ' 轮', updated: q.updated,
           text: '用户：' + q.content + '\n助手：' + a.content,
           ...(hasLocalFileDerivation(q, a) && { localOnly: true }) });
       }

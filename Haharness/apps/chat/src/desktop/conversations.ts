@@ -849,6 +849,7 @@ export class Conversations {
           hasReusableImages: simHasReusableImages,
           hasUnfinishedRecall: unfinishedTurns.length > 0,
           hasTask: !!currentTask,
+          readAssistant: (reply) => this.extracts.readAssistant(reply),
         });
       const abilityInfo = preview ? tools.access.previewContext(preview.extraMentions, simBlockNet) : tools.access.context();
       if (abilityInfo) bg.system += '\n' + abilityInfo;

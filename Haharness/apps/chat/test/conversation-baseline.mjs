@@ -36,7 +36,7 @@ function summarizeStep(input, stepIndex) {
   // 粗略拆解 system 与末条 user 消息各部分字节占用（UTF-8 字节，区别于内部估算单位与真实 Token）
   const customMatch = systemText.match(/用户长期交流偏好[^\n]*/);
   const aboutMatch = lastUserText.match(/关于用户\n\n[\s\S]*?(?=\n(?:{"|当前用户请求：)|\n\n当前用户请求：)/);
-  const excerptMatches = lastUserText.match(/\{"早期用户原话摘录":[^\n]+\}/g) ?? [];
+  const excerptMatches = lastUserText.match(/(?:【早期对话省略说明】[^\n]+|\{[^\n]*(?:早期用户原话摘录|助手当时回复要点)[^\n]*\})/g) ?? [];
   const currentReqIdx = lastUserText.indexOf('\n\n当前用户请求：\n');
   const currentReqText = currentReqIdx >= 0 ? lastUserText.slice(currentReqIdx + '\n\n当前用户请求：\n'.length) : lastUserText;
 
