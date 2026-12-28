@@ -83,7 +83,7 @@ export const scenarios = [
     check: (r) => noMemory(r) && !r.offered.has('memory.save') },
   { id: 'manual-priority', seed: [nickname, { type: 'save', section: 'about', category: 'identity', text: '手改身份：产品设计负责人' }],
     question: '以后改叫我小雨。', allowWrite: true,
-    plan: [search, ['memory.update', { ref: 'r1', text: '小雨', quote: '以后改叫我小雨', category: 'nickname' }]],
+    plan: [['memory.search', { query: '称呼' }], ['memory.update', { ref: 'r1', text: '小雨', quote: '以后改叫我小雨', category: 'nickname' }]],
     answer: '好的，以后叫你小雨。',
     check: (r) => r.notes.length === 2 &&
       r.notes.some((n) => n.section === 'about' && n.category === 'nickname' && n.text.includes('小雨')) &&

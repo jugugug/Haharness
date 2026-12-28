@@ -28,9 +28,10 @@ function Approval({ approval, send }: {
     </div>
   </section>;
   return <section className="approval">
-    <strong><ShieldQuestion/>允许删除这条个人记忆吗？</strong>
+    <strong><ShieldQuestion/>{note?.section === 'about' ? '允许从「关于你」移除这条背景吗？' : '允许删除这条个人记忆吗？'}</strong>
     <p>{note?.text ?? (note === null ? '原记录已变化，请拒绝并重新核对。' : '正在核对记录…')}</p>
-    <span>仅删除这一条，之后的对话将不再使用它。原聊天记录仍保留。</span>
+    {note?.evidence && note.evidence !== note.text && <small>原话依据：“{note.evidence}”</small>}
+    <span>仅删除这一条，之后的对话将不再使用它，也不会从旧依据恢复。原聊天记录仍保留。</span>
     <div>
       <button onClick={() => void send({ type: 'reject', ticket: approval.ticket })}>拒绝</button>
       <button className="accept" disabled={!note} onClick={() => void send({ type: 'approve', ticket: approval.ticket })}>允许本次删除</button>
@@ -234,7 +235,7 @@ export function EvidenceList({ reply }: { reply: Message }) {
       return <div key={s.kind + s.id} className="evidence-row">
         <span>{s.ref || '网页'}</span>
         {s.kind === 'history' && ref ? <Source source={ref}/> : s.kind === 'web' && page ?
-          <Link url={page.url}>{page.title}</Link> : <span>{note ? note.text.slice(0, 65) : '记录已变化或不可用'}</span>}
+          <Link url={page.url}>{page.title}</Link> : <span>{note ? `${note.section === 'about' ? '关于你' : '记忆'} · ${note.text.slice(0, 60)}` : '记录已变化或不可用'}</span>}
         <small>{[s.found && '候选', s.read && '已读', s.cited && '已引用'].filter(Boolean).join(' · ')}</small>
       </div>;
     })}
