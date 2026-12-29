@@ -165,19 +165,20 @@
 .reading :is(button,summary):hover { background:none; color:var(--text); text-decoration:underline; text-underline-offset:3px; }
 .reading[open] summary { margin-bottom:4px; }
 .code-block .lucide,.safe-link .lucide { width:14px; height:14px; }
-.markdown .code-block { overflow:hidden; border:1px solid var(--rule); border-radius:12px; margin:12px 0; background:var(--side); }
-.code-block > div { justify-content:space-between; padding:5px 10px; border-bottom:1px solid var(--rule); font-size:12px; color:var(--secondary); }
+.markdown .code-block { overflow:hidden; border:1px solid var(--rule); border-radius:12px; margin:14px 0; background:var(--side); }
+.code-block > div { justify-content:space-between; padding:6px 11px; border-bottom:1px solid var(--rule); font-size:12px; color:var(--secondary); }
 .code-block button { padding:3px 6px; }
 .markdown .code-block pre { margin:0; background:none; padding:14px 16px; }
-.markdown .code-block code { white-space:pre; background:none; padding:0; line-height:1.6; }
+.markdown .code-block code { white-space:pre; background:none; padding:0; line-height:1.65; }
 .hljs-keyword,.hljs-literal,.hljs-tag,.hljs-selector-tag { color:var(--accent); font-weight:700; }
 .hljs-title,.hljs-number,.hljs-built_in,.hljs-name { color:var(--secondary); font-weight:600; }
 .hljs-string,.hljs-attr,.hljs-attribute { color:var(--secondary); }
 .hljs-comment { color:var(--secondary); font-style:italic; }
 .markdown .table-scroll,.katex-display { overflow:auto; max-width:100%; }
-.markdown .table-scroll { margin-block:12px; border:1px solid var(--rule); border-radius:11px; }
+.markdown .table-scroll { margin-block:14px; border:1px solid var(--rule); border-radius:11px; }
 .markdown .table-scroll table { min-width:100%; }
-.markdown .katex { font-size:1.1em; }
+.markdown .katex { font-size:1.08em; }
+.markdown .katex-display { margin:14px 0; }
 .safe-link { display:inline; color:var(--accent); text-decoration:underline; text-underline-offset:3px; text-align:left; overflow-wrap:anywhere; }
 .safe-link .lucide { margin-left:3px; vertical-align:middle; }
 @container (max-width:540px) {
@@ -238,7 +239,7 @@
 .reuse-control input { accent-color:var(--accent); margin:0; }
 
 .prompt-host { min-height:0; overflow:auto; }
-.prompt { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; font-size:13px; line-height:20px; min-height:40px; padding:0 4px; outline:none; cursor:text; }
+.prompt { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; font-size:13.5px; line-height:20px; min-height:40px; padding:0 4px; outline:none; cursor:text; }
 .prompt::before { content:attr(data-placeholder); float:left; height:0; color:var(--muted); pointer-events:none; }
 .mention { white-space:nowrap; font-weight:600; margin-inline:2px; color:#126c97; }
 .dark .mention { color:#77c9fb; }

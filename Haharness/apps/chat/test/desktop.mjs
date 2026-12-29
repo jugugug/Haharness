@@ -203,8 +203,8 @@ try {
     const { fontSize, lineHeight, fontFamily } = getComputedStyle(el);
     return { fontSize, lineHeight, fontFamily };
   });
-  assert.equal(body.fontSize, '13px');
-  assert.equal(body.lineHeight, '20px');
+  assert.equal(body.fontSize, '14px');
+  assert.equal(body.lineHeight, '24px');
   assert.match(body.fontFamily, /Noto Sans SC/);
   assert.equal(await page.locator('.row.selected .thread').evaluate((el) => getComputedStyle(el).fontWeight), '500');
   await page.screenshot({ path: 'build/desktop-thread.png', scale: 'css' });

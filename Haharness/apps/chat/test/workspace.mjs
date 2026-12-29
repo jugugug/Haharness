@@ -40,6 +40,7 @@ export async function checkWorkspace(page, app, profile) {
     '## 计算示例', '数学表达式 $a^2+b^2=c^2$。', '',
     '```js', 'function double(x) {', '  return x * 2;', '}', '```', '',
     '## 验证清单', '| 参数 | 结果 |', '| --- | --- |', '| 输入 | 12 |', '',
+    '## 参考链接',
     '[示例链接](https://example.org/read) [不可信](javascript:alert) [本地](file:///C:/secret)',
   ].join('\n');
   await app.evaluate((_, value) => { globalThis.rich = value; }, rich);
@@ -141,11 +142,14 @@ export async function checkWorkspace(page, app, profile) {
   await input.press('ArrowUp');
   assert.equal(await input.textContent(), '给我一份阅读示例');
   await input.fill('解释一下');
+  await app.evaluate(() => { globalThis.rich = '## 简短一\n结论一。\n\n## 简短二\n**结论二**。'; });
   await input.press('Enter');
   await page.locator('article').nth(1).locator('.markdown strong').waitFor();
   assert.equal(await app.evaluate(() => globalThis.thinking), 'disabled');
   await app.evaluate(() => globalThis.finish());
   await page.locator('article').nth(1).getByTitle('复制回复').waitFor();
+  // CHAT-018: 简短双标题回答不应出现无导航价值的目录与折叠按钮
+  assert.equal(await page.locator('article').nth(1).locator('.reading, .fold-reply').count(), 0);
   await input.fill('保留的草稿');
   assert.equal(await input.textContent(), '保留的草稿');
   await page.getByTitle('对话选项').click();

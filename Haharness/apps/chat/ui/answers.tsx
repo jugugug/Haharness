@@ -163,14 +163,18 @@ export function useAnswer(text: string, live: boolean, locate: Locate, citations
   const container = useRef<HTMLDivElement>(null);
   const [collapsed, fold] = useState(false);
   const [sections, setSections] = useState<string[]>([]);
+  const [tall, setTall] = useState(false);
   useEffect(() => {
     if (live) { fold(false); return; }
-    const nodes = container.current?.querySelectorAll(headings) ?? [];
+    const el = container.current;
+    const nodes = el?.querySelectorAll(headings) ?? [];
     setSections(Array.from(nodes, (node) => node.textContent ?? ''));
+    setTall(!!el && el.scrollHeight >= 520);
   }, [live, text]);
 
+  const showToc = !live && (sections.length >= 3 || (sections.length >= 2 && (text.length >= 420 || tall)));
   const label = collapsed ? '展开回答' : '收起回答';
-  const toggle = !live && (sections.length > 1 || text.length > 1000) &&
+  const toggle = !live && (showToc || text.length > 1000) &&
     <button className="icon fold-reply" title={label} aria-label={label} aria-expanded={!collapsed}
       onClick={() => {
         fold(!collapsed);
@@ -179,7 +183,7 @@ export function useAnswer(text: string, live: boolean, locate: Locate, citations
       {collapsed ? <ChevronsUpDown/> : <ChevronsDownUp/>}
     </button>;
   const content = <>
-    {!live && sections.length > 1 && <details className="reading">
+    {showToc && <details className="reading">
       <summary>目录</summary>
       {sections.map((title, i) => <button key={i} onClick={(e) => {
         e.currentTarget.closest('details')!.open = false;
