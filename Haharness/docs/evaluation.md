@@ -2,6 +2,12 @@
 
 [开发计划](roadmap.md) · [指令版本](../apps/chat/src/desktop/instructions.ts) · [场景与评分](../apps/chat/test/behavior.mjs) · [反例](../apps/chat/test/behavior.test.mjs)
 
+## CHAT-018 桌面对话体验与前端精简
+
+2026-12-29 在 `dev/chat-018` 的 `fa9683c` 完成[桌面验收](../../agent/completed.md#chat-018-桌面对话体验与前端精简)。在内层 `Haharness/` 运行 `npm.cmd run check`，323/323 项测试及本地报告示例通过。`npm.cmd run test:desktop` 全量通过，复审重跑[桌面回归](../apps/chat/test/desktop.mjs)通过。使用临时用户目录、合成资料和模拟网络。
+
+对照执行结果与界面，检查来源、必要确认和失败处理、直接追加、草稿、附件、语音、模型滑杆、会话管理及设置。明暗主题和 600×480 窄窗已检查。本地前后截图位于工程目录下 `build/chat-018-screenshots/before/` 与 `after/`，不随源码提交。系统缩放为 100%，输入法测试使用合成事件。未实测 125% / 150% 系统缩放、原生中文输入法或真实付费服务。
+
 ## MEM-003 记忆写入与模型职责验收（离线与模拟）
 
 2026-12-29 · [MEM-003](../../agent/backlog.md#mem-003-记忆写入与模型职责) · [决定 0024](decisions/0024-model-judgment.md) · `chat-7.2.0` / `memory-v5.1`（全程离线与临时 SQLite / 模拟模型验证，零真实付费请求、未访问日常会话库；两轮合计生产代码 12 文件，最终简化轮 7 文件 `+30 / -112` 净减 82 行，累计 `d8bfc9a..HEAD` 净减 105 行）。

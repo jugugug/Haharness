@@ -63,7 +63,7 @@
 
 主模型在 Loop 中按需检索资料、判断记忆价值和选择行动。宿主提供工具、上下文预算、权限和数据一致性保障。桌面端不通过自我介绍等语言线索触发独立记忆推理，不预先召回其他会话。记忆变更不得连带禁用已获授权的无关工具。回归测试应覆盖同轮写入记忆与联网、明确遗忘和禁止重复写入。
 
-改动桌面输入或消息前查[会话与执行边界](../Haharness/docs/decisions/0008-chat-turns.md)、[研究授权](../Haharness/docs/decisions/0015-research.md)和[Ability 发现](../Haharness/docs/decisions/0016-ability.md)。切勿由文本、历史消息或模型输出推导授权。区分当前草稿、已确认的排队发送和运行中请求。工具协议数据不得写入用户历史。新增加载资源需同步检查桌面内容安全策略和本地离线构建。
+改动桌面输入或消息前查[会话与执行边界](../Haharness/docs/decisions/0008-chat-turns.md)、[研究授权](../Haharness/docs/decisions/0015-research.md)和[Ability 发现](../Haharness/docs/decisions/0016-ability.md)。切勿由文本、历史消息或模型输出推导授权。区分尚未发送的草稿和已送达的运行中追加，见[决定 0025](../Haharness/docs/decisions/0025-chat-focus.md)。工具协议数据不得写入用户历史。新增加载资源需同步检查桌面内容安全策略和本地离线构建。
 
 仓库开发规范只供协作者使用。Chat 的运行时指令由产品代码管理，不能把仓库说明当作用户指令发送给模型。
 
