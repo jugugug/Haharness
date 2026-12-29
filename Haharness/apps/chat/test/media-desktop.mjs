@@ -120,61 +120,32 @@ export async function checkMediaDesktop(page, app) {
     await page.locator('.sources-panel summary', { hasText: /来源 · 1/ }).click();
     await page.locator('.sources-panel').getByText('独立搜索结果页').waitFor();
 
-    // 2. 以图搜图：显式确认（先取消确认无外发 -> 再确认搜图 -> 零第三方 <img> -> 添为文字引用）
+    // 2. CHAT-018: Chat 附件移除以图搜图 / OCR 工作台按钮，仅显示自然图片缩略图与预览，绝不自动外发
     await app.evaluate(() => { globalThis.s4Calls = []; });
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
     await page.locator('input[type=file]').setInputFiles({ name: 'kite.png', mimeType: 'image/png', buffer: card });
-    await page.getByText(/1 张图/).waitFor();
-    await page.locator('.material summary').click();
-    await page.getByRole('button', { name: '以图搜图' }).click();
-    await page.getByText(/不自动加载外部图片/).waitFor();
-    await page.locator('.media-panel').getByRole('button', { name: '取消', exact: true }).click();
+    await page.locator('.material.image-thumb img').waitFor();
+    assert.equal(await page.locator('.media-tools').count(), 0);
+    assert.equal(await page.getByRole('button', { name: '以图搜图' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'OCR 识别文字' }).count(), 0);
+    await page.locator('.material.image-thumb .thumb-open').click();
+    await page.locator('.attachment-preview-dialog img').waitFor();
+    assert.equal(await page.locator('.attachment-preview-dialog').getByRole('button', { name: /以图搜图|OCR/ }).count(), 0);
+    await page.getByTitle('关闭预览').click();
+    await page.locator('.attachment-preview-dialog').waitFor({ state: 'detached' });
     assert.equal((await app.evaluate(() => globalThis.s4Calls)).length, 0);
 
-    await page.getByRole('button', { name: '以图搜图' }).click();
-    await page.getByLabel('搜图补充词').fill('蓝底卡片');
-    await page.getByRole('button', { name: '确认搜图', exact: true }).click();
-    await page.getByText('蓝底卡片原图出处').waitFor();
-    // 严格核验未自动加载任何外部 http(s) 图片
-    const externalImgs = await page.locator('img[src^="http"]').count();
-    assert.equal(externalImgs, 0, '禁止自动加载第三方外部图片资源');
-    const imgSearchCalls = await app.evaluate(() => globalThis.s4Calls);
-    assert.equal(imgSearchCalls.length, 1);
-    assert.equal(imgSearchCalls[0].kind, 'search:image_to_image');
-    assert.equal(imgSearchCalls[0].hasBase64, true);
+    // 3. 底层以图搜图与 OCR IPC 边界仍受保护（不自动加载外链图片、OCR 按页返回 finish_reason）
+    const cardDataUrl = 'data:image/png;base64,' + card.toString('base64');
+    const searchRes = await page.evaluate(
+      (img) => window.chat.imageSearchByImage(crypto.randomUUID(), { confirmed: true, imageDataUrl: img, query: '蓝底卡片' }),
+      cardDataUrl,
+    );
+    assert.equal(searchRes.results.length, 1);
+    assert.equal(searchRes.results[0].title, '蓝底卡片原图出处');
+    assert.equal(await page.locator('img[src^="http"]').count(), 0, '禁止自动加载第三方外部图片资源');
 
-    await page.getByRole('button', { name: '添为文字引用', exact: true }).click();
-    await page.getByText(/以图搜图来源 · kite\.png/).waitFor();
-
-    // 3. OCR 文字识别：先测试拒绝取消（零外发）-> 失败保留原图 -> 成功替换文字并保留来源
-    await app.evaluate(() => { globalThis.s4Calls = []; globalThis.s4FailOcrOnce = true; });
-    await page.getByRole('button', { name: 'OCR 识别文字' }).click();
-    await page.getByText(/未选页面绝不外发/).waitFor();
-    await page.locator('.media-panel').getByRole('button', { name: '取消', exact: true }).click();
-    assert.equal((await app.evaluate(() => globalThis.s4Calls)).length, 0);
-
-    // 失败时原图片保留
-    await page.getByRole('button', { name: 'OCR 识别文字' }).click();
-    await page.getByLabel('OCR 识别模式').selectOption('rich_layout_recognition');
-    await page.getByRole('button', { name: '确认识别', exact: true }).click();
-    await page.locator('.media-feedback.error').waitFor();
-    assert.equal(await page.locator('.material > img').count(), 1, 'OCR 失败时应保留原本地图片');
-
-    // 重试成功：图片片段替换为文字，附带页码/来源，图片计数降为 0
-    await page.getByRole('button', { name: '确认识别', exact: true }).click();
-    await page.getByText(/已完成 1 页 OCR 文字识别/).waitFor();
-    await page.getByText('扫描卡片文字：KITE 839 编号确认').waitFor();
-    assert.equal(await page.locator('.material > img').count(), 0);
-    const ocrCalls = await app.evaluate(() => globalThis.s4Calls);
-    assert.equal(ocrCalls.length, 2);
-    assert.deepEqual(ocrCalls[1].keys, ['file', 'purpose']);
-    assert.equal(ocrCalls[1].purpose, 'rich_layout_recognition');
-
-    // 4. Issue #5: 两页扫描 PDF 中第 1 页完整成功、第 2 页 finish_reason=length 截断
-    // 仅替换第 1 页，严格保留第 2 页原图并明确提示截断与可查看截断片段
-    await page.keyboard.press('Control+n');
-    await page.locator('.intro').waitFor();
     await app.evaluate(() => {
       globalThis.s4Calls = [];
       globalThis.s4OcrResponses = [
@@ -182,24 +153,37 @@ export async function checkMediaDesktop(page, app) {
         { id: 'ocr-p2', purpose: 'text_recognition', page_count: 1, pages: [{ index: 0, text: '第二页半截文本...', finish_reason: 'length' }] },
       ];
     });
+    const ocrRes = await page.evaluate((img) => window.chat.recognizeOcr(crypto.randomUUID(), {
+      confirmed: true,
+      title: 'two-page-scan.pdf',
+      purpose: 'text_recognition',
+      pages: [
+        { location: '第 1 页', imageUrl: img },
+        { location: '第 2 页', imageUrl: img },
+      ],
+    }), cardDataUrl);
+    assert.equal(ocrRes.pages[0].status, 'ok');
+    assert.equal(ocrRes.pages[0].finishReason, 'stop');
+    assert.equal(ocrRes.pages[1].status, 'truncated');
+    assert.equal(ocrRes.pages[1].finishReason, 'length');
+
+    // 4. 多页扫描 PDF 呈现轻量文件卡片与按需预览，无工作台噪音与自动外发
+    await page.keyboard.press('Control+n');
+    await page.locator('.intro').waitFor();
+    await app.evaluate(() => { globalThis.s4Calls = []; });
     await page.locator('input[type=file]').setInputFiles({
       name: 'two-page-scan.pdf',
       mimeType: 'application/pdf',
       buffer: twoPageScan(),
     });
-    await page.getByText(/2 张图/).waitFor({ timeout: 15000 });
-    const pdfCard = page.locator('.material').filter({ hasText: 'two-page-scan.pdf' });
-    await pdfCard.locator('summary').click();
-    await pdfCard.getByRole('button', { name: 'OCR 识别文字' }).click();
-    await pdfCard.getByRole('button', { name: '确认识别', exact: true }).click();
-    await pdfCard.getByText(/已完成 1 页 OCR 替换，另有 1 页未完整识别并已保留原图/).waitFor();
-    await pdfCard.locator('.media-feedback.error').filter({ hasText: /截断|length/ }).waitFor();
-    await pdfCard.getByText('第一页完整扫描正文').waitFor();
-    // 第 2 页原图必须保留（仍剩 1 张图，绝不替换为截断正文）
-    await page.getByText(/1 张图/).waitFor();
-    assert.equal(await pdfCard.locator('.segments img').count(), 1, '截断页必须保留原始图片');
-    await pdfCard.locator('.ocr-partial summary').click();
-    await pdfCard.locator('.ocr-partial').getByText('第二页半截文本...').waitFor();
+    const pdfCard = page.locator('.material.file-card').filter({ hasText: 'two-page-scan.pdf' });
+    await pdfCard.getByText('2 部分', { exact: true }).waitFor({ timeout: 15000 });
+    assert.equal(await page.locator('.media-tools').count(), 0);
+    await pdfCard.locator('.file-card-open').click();
+    assert.equal(await page.locator('.attachment-preview-dialog .preview-segment img').count(), 2);
+    await page.getByTitle('关闭预览').click();
+    await page.locator('.attachment-preview-dialog').waitFor({ state: 'detached' });
+    assert.equal((await app.evaluate(() => globalThis.s4Calls)).length, 0);
   } finally {
     await app.evaluate(() => {
       if (globalThis.s4OriginalFetch) {

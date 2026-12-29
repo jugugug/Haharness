@@ -382,17 +382,6 @@ function App() {
             clearSubmitError(id);
             patch(id, (d) => ({ ...d, parts: d.parts.filter((p) => p.key !== key) }));
           }}
-          applyOcr={(key, segments) => {
-            clearSubmitError(id);
-            patch(id, (d) => ({ ...d, parts: d.parts.map((p) => p.key === key ? { ...p, segments } : p) }));
-          }}
-          addQuote={(material) => {
-            if (draft.parts.length >= 6 || material.text.length > 12000)
-              return chat.setNotice('请检查引用长度和附件数量。');
-            const part = { ...material, key: crypto.randomUUID() };
-            clearSubmitError(id);
-            patch(id, (d) => ({ ...d, parts: [...d.parts, part] }));
-          }}
           web={web} toggleWeb={() => { clearSubmitError(id); enableWeb(web ? undefined : id); }}
           generating={busy} runningModel={runningModel} runningThinking={busy ? !!lastReply?.thinking : undefined}
           runningEffort={runningEffort}

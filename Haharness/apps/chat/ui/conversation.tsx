@@ -6,7 +6,7 @@ import { defaultModelId, draftEffort, draftModel, Materials, payload, type Selec
 import { ModelEffortPicker } from './model-picker.js';
 import { SpeakControls, VoiceInputPanel } from './voice.js';
 import { ArrowDown, ArrowUp, Check, Copy, FileText, Globe,
-  Mic, Pencil, Play, Plus, RotateCcw, Square } from 'lucide-react';
+  Mic, Paperclip, Pencil, Play, Plus, RotateCcw, Square } from 'lucide-react';
 import {
   publicUrl,
   revisionsOf,
@@ -19,7 +19,6 @@ import {
   type ModelOption,
   type ReasoningEffort,
   type Reference,
-  type Segment,
 } from '../src/desktop/protocol.js';
 
 const effortLabels: Record<ReasoningEffort, string> = {
@@ -257,24 +256,36 @@ function MaterialList({ materials, idPrefix, target, revision, detached, busy, a
 }) {
   const [deleting, setDeleting] = useState(-1);
   if (!materials?.length) return null;
-  return <>{materials.map((part, i) => <details key={i} id={idPrefix + '-' + i} className="reference">
-    <summary>{part.title} · {part.location ?? part.text.length + ' 字'}</summary>
-    {part.message && <button onClick={(e) => {
-      const source = document.getElementById(part.message!);
-      if (source) source.scrollIntoView({ block: 'center' });
-      else e.currentTarget.textContent = '原消息已移除';
-    }}>回到原消息</button>}
-    {!part.message && !detached && <label className="reuse-control">
-      <input type="checkbox" checked={!!part.reusable} disabled={busy} onChange={(e) =>
-        annotate(target, { type: 'reuse', index: i, enabled: e.target.checked, ...(revision && { revision }) })}/>
-      允许后续在本会话重新发送此片段至 DeepSeek
-    </label>}
-    {part.imageUrl ? <img alt={part.title} src={part.imageUrl}/> : <pre>{part.text}</pre>}
-    {deleting === i ? <div>删除此片段的本地副本？本轮及已有后续回复仍可查看，将不再作为上下文。
-      <button onClick={() => setDeleting(-1)}>取消</button>
-      <button disabled={busy} onClick={() => { setDeleting(-1); detach(target, i, revision); }}>确认删除</button></div>
-      : <button disabled={busy} onClick={() => setDeleting(i)}>删除本地副本</button>}
-  </details>)}</>;
+  return <div className="sent-materials">{materials.map((part, i) => <details key={i} id={idPrefix + '-' + i}
+    className={'reference' + (part.imageUrl ? ' has-image' : '')}>
+    <summary title={part.title}>
+      {part.imageUrl ? <img className="sent-thumb" alt={part.title} src={part.imageUrl}/> : <FileText/>}
+      <span className="sent-meta">
+        <span className="sent-title">{part.title}</span>
+        {part.location && !part.imageUrl && <small>{part.location}</small>}
+      </span>
+    </summary>
+    <div className="sent-body">
+      {part.message && <button type="button" onClick={(e) => {
+        const source = document.getElementById(part.message!);
+        if (source) source.scrollIntoView({ block: 'center' });
+        else e.currentTarget.textContent = '原消息已移除';
+      }}>回到原消息</button>}
+      {part.imageUrl ? <img className="sent-full" alt={part.title} src={part.imageUrl}/> : <pre>{part.text}</pre>}
+      <div className="sent-controls">
+        {!part.message && !detached && <label className="reuse-control">
+          <input type="checkbox" checked={!!part.reusable} disabled={busy} onChange={(e) =>
+            annotate(target, { type: 'reuse', index: i, enabled: e.target.checked, ...(revision && { revision }) })}/>
+          允许本会话后续复用
+        </label>}
+        {deleting === i ? <div className="sent-confirm">
+          <span>删除本地副本？本轮及后续将不再作为上下文。</span>
+          <button type="button" onClick={() => setDeleting(-1)}>取消</button>
+          <button type="button" className="danger" disabled={busy} onClick={() => { setDeleting(-1); detach(target, i, revision); }}>确认删除</button>
+        </div> : <button type="button" className="sent-delete" disabled={busy} onClick={() => setDeleting(i)}>删除本地副本</button>}
+      </div>
+    </div>
+  </details>)}</div>;
 }
 
 const Exchange = memo(function Exchange({ user, reply, busy, request, editor, confirm, detach, annotate, locate }: {
@@ -465,7 +476,7 @@ export function Transcript({ thread, run, detach, annotate }: {
 }
 
 export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscript, options, draft, change, submit, stop, generating, runningModel, runningThinking, runningEffort, runningSkipFiles, ready, input, empty, web, toggleWeb,
-  add, remove, select, applyOcr, addQuote, modelOptions, changeModel, changeEffort, last, submitError, submitting }: {
+  add, remove, select, modelOptions, changeModel, changeEffort, last, submitError, submitting }: {
   shared: number; sharedImages?: number | undefined; sendSeq?: number | undefined;
   appendTranscript?: ((spoken: string) => void) | undefined;
   options: (values: Pick<Draft, 'once' | 'skipFiles' | 'assistVision'>) => void;
@@ -475,8 +486,6 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
   generating: boolean; runningModel?: DeepSeekModelId | undefined; runningThinking?: boolean | undefined; runningEffort?: ReasoningEffort | undefined; runningSkipFiles?: boolean | undefined; ready: boolean; empty: boolean;
   input: React.RefObject<HTMLDivElement | null>;
   select: SelectParts; add: (files: File[]) => void; remove: (key: string) => void;
-  applyOcr?: ((key: string, segments: Segment[]) => void) | undefined;
-  addQuote?: ((material: Material) => void) | undefined;
   modelOptions: readonly ModelOption[];
   changeModel: (model: DeepSeekModelId) => void;
   changeEffort: (effort: ReasoningEffort) => void;
@@ -486,7 +495,7 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
   const { text: value, parts } = draft;
   const currentEffort = draftEffort(draft);
   const currentModel = draftModel(draft);
-  const { selected, issue, size, images } = payload(draft);
+  const { selected, issue, images } = payload(draft);
   const files = parts.some((p) => !p.message);
   const open = useRef<(() => void) | null>(null);
   const linked = !!draft.mentions?.some(m => m.choice.network);
@@ -516,13 +525,15 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
     : `选择模型与思考强度（当前：${modelShortLabel(displayModel)} · 思考${effortLabels[displayEffort]}）`;
   const [dragging, drag] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
+  const hasDraftPanel = parts.length > 0 || voiceOpen || showAssistVision;
+  const includeOldFiles = !skipSessionFiles && !web;
 
   return <div className="column write-area">
     <div className={'composer' + (dragging ? ' dragging' : '')}
       onDragOver={(e) => { e.preventDefault(); drag(true); }}
       onDragLeave={(e) => { if (!(e.relatedTarget instanceof Node) || !e.currentTarget.contains(e.relatedTarget)) drag(false); }}
       onDrop={(e) => { e.preventDefault(); drag(false); add(Array.from(e.dataTransfer.files)); }}>
-      {(parts.length > 0 || shared > 0 || voiceOpen) && <div className="draft-info">
+      {hasDraftPanel && <div className="draft-info">
         {voiceOpen && <VoiceInputPanel
           disabled={!!submitting}
           sendSeq={sendSeq}
@@ -537,29 +548,23 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
             requestAnimationFrame(() => input.current?.focus());
           }}
         />}
-        {!!parts.length && <Materials parts={parts} selected={selected} select={select} remove={remove} disabled={!!submitting}
-          onOcrApply={applyOcr} onAddQuote={addQuote}/>}
-        {!!parts.length && <small className={issue ? 'error' : 'file-hint'}>
-          {issue || (parts.some((p) => p.issue) ? '本地预览，未发送。' :
-            '将发送 ' + size.toLocaleString() + ' 字' + (images ? '及 ' + images + ' 张图' : '') +
-            ' 至 DeepSeek。选中内容保存在本对话，可逐项删除。' + (files ? '本轮关闭联网与记忆写入。' : ''))}
-        </small>}
-        {(files || shared > 0) && <div className="file-policy">
-          {files && <label>新文件<select aria-label="新文件使用范围" disabled={!!submitting} value={draft.once ? 'once' : 'thread'}
-            onChange={(e) => options({ once: e.target.value === 'once' })}>
-            <option value="thread">本会话可复用</option><option value="once">仅本轮</option>
-          </select></label>}
-          {shared > 0 && <label><input type="checkbox" checked={!skipSessionFiles && !web} disabled={!!submitting || web}
-            onChange={(e) => options({ skipFiles: !e.target.checked })}/>可用会话资料 · {shared} 段</label>}
-          {showAssistVision && <label className="vision-policy">
+        {!!parts.length && <Materials parts={parts} selected={selected} select={select} remove={remove} disabled={!!submitting}/>}
+        {!!parts.length && <div className="attachment-bar">
+          {issue ? <small className="error">{issue}</small> :
+            !parts.some((p) => p.issue) && <small className="file-hint">将发送至 DeepSeek，本轮关闭联网与记忆写入</small>}
+          {files && <label className="once-toggle">
+            <input type="checkbox" aria-label="仅本轮使用" checked={!!draft.once} disabled={!!submitting}
+              onChange={(e) => options({ once: e.target.checked })}/>
+            仅本轮
+          </label>}
+        </div>}
+        {showAssistVision && <div className="attachment-bar vision-bar">
+          <label className="vision-policy">
             <input type="checkbox" aria-label="允许 Flash 辅助识图" checked={!!draft.assistVision} disabled={!!submitting}
               onChange={(e) => options({ assistVision: e.target.checked })}/>
             允许 DeepSeek Flash 辅助识图（可能产生额外用量）
-          </label>}
-          <small>{showAssistVision && !draft.assistVision
-            ? '当前模型不支持直接读图；可勾选 Flash 辅助识图（或发送后在确认卡授权）、切回 DeepSeek Flash 或移除图片'
-            : web ? '联网时不附带旧文件' : (files && !draft.once || shared && !skipSessionFiles) ?
-            '追问时可能重发至 DeepSeek，附带文件时关闭联网和记忆写入' : '仅保留原问答文字供后续参考'}</small>
+          </label>
+          {!draft.assistVision && <small className="file-hint">当前模型不支持直接读图，可勾选辅助识图或发送后确认</small>}
         </div>}
       </div>}
       <Prompt draft={draft} input={input} open={open} disabled={!!submitting} files={files} add={add} update={change}
@@ -573,6 +578,12 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
           onMouseDown={e => e.preventDefault()} onClick={() => open.current?.()}><Plus/></button>
         <button type="button" className="icon voice-btn" disabled={!!submitting} title="语音输入"
           aria-pressed={voiceOpen} onClick={() => setVoiceOpen((v) => !v)}><Mic/></button>
+        {shared > 0 && <button type="button" className="session-files-toggle"
+          aria-label="包含会话文件" aria-pressed={includeOldFiles} disabled={!!submitting || web}
+          title={web ? '联网时不附带会话文件' : includeOldFiles ? '本轮包含先前会话文件（点击可排除）' : '本轮已排除先前会话文件（点击恢复）'}
+          onClick={() => options({ skipFiles: includeOldFiles })}>
+          <Paperclip/><span>会话文件</span>
+        </button>}
         <button className="web-option" aria-pressed={web && !files} disabled={!!submitting || linked || files}
           title={files ? '带文件时关闭联网' : linked ? '已由联网提及启用，仅本次发送可搜索和阅读网页，可能额外计费' : '仅本次发送可搜索和阅读网页，可能额外计费'}
           onClick={toggleWeb}><Globe/>联网</button>

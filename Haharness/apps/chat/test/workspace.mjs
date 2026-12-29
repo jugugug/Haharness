@@ -25,7 +25,9 @@ export async function checkWorkspace(page, app, profile) {
   assert.ok(await page.getByTitle('发送消息 (Enter)').isDisabled());
   await page.getByTitle('移除 pasted.png').click();
   await page.getByTitle('brief.md', { exact: true }).click();
-  await page.getByText('展示测试资料', { exact: true }).waitFor();
+  await page.locator('.attachment-preview-dialog').getByText('展示测试资料', { exact: true }).waitFor();
+  await page.getByTitle('关闭预览').click();
+  await page.locator('.attachment-preview-dialog').waitFor({ state: 'detached' });
   await page.locator('.composer .model-picker-trigger').click();
   await page.locator('.model-popover').getByRole('radio', { name: '高', exact: true }).click();
   await page.keyboard.press('Escape');
@@ -191,10 +193,13 @@ export async function checkDocuments(page, app) {
   await input.fill('南区的数值是多少？最后一页画了什么？');
   await page.locator('input[type=file]').setInputFiles({ name: '区域简报.pdf',
     mimeType: 'application/pdf', buffer: report() });
-  await page.getByText(/自动选取 3/).waitFor({ timeout: 15000 });
+  await page.getByText('3 部分', { exact: true }).waitFor({ timeout: 15000 });
   await page.getByTitle('区域简报.pdf', { exact: true }).click();
-  await page.locator('.segments input').first().uncheck();
-  await page.getByText(/手动选取 2/).waitFor();
+  await page.locator('.preview-segment input').first().uncheck();
+  await page.getByText('当前仅发送 2 / 3 部分').waitFor();
+  await page.getByTitle('关闭预览').click();
+  await page.locator('.attachment-preview-dialog').waitFor({ state: 'detached' });
+  await page.getByText('发送 2 / 3 部分', { exact: true }).waitFor();
   assert.ok(await page.getByRole('button', { name: '联网', exact: true }).isDisabled());
   await page.screenshot({ path: 'build/desktop-documents.png', scale: 'css' });
   await app.evaluate(() => { globalThis.rich = '南区为 **716**（第 2 页【资料1】）。第 3 页是绿色长方形【资料2】。'; });
@@ -216,11 +221,11 @@ export async function checkDocuments(page, app) {
   assert.match((await app.evaluate(() => globalThis.questions.at(-1)))[1].image_url.url, /^data:image\/jpeg/);
   await app.evaluate(() => globalThis.finish());
   await page.locator('article').last().getByTitle('复制回复').waitFor();
-  assert.equal(await page.locator('.source-links, .context-info').count(), 0);
+  assert.equal(await page.locator('.source-links, .context-info, .file-policy').count(), 0);
   await page.screenshot({ path: 'build/desktop-reuse.png', scale: 'css' });
   await page.locator('article').first().locator('.sources-panel summary', { hasText: /来源 · 2/ }).click();
   await page.locator('article').first().locator('.sources-panel .source-jump').last().click();
-  await page.locator('.reference[open] img').waitFor();
+  await page.locator('.reference[open] .sent-full').waitFor();
   await page.locator('.reference[open]').evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
   await page.screenshot({ path: 'build/desktop-sources.png', scale: 'css' });
   await page.getByText('删除本地副本', { exact: true }).last().click();

@@ -78,7 +78,7 @@ export async function checkVisionDesktop(page, app) {
     await selectModel(picker, /DeepSeek Flash/);
     const card = blueCard();
     await page.locator('input[type=file]').setInputFiles({ name: 'kite.png', mimeType: 'image/png', buffer: card });
-    await page.getByText(/1 张图/).waitFor();
+    await page.locator('.material.image-thumb img').waitFor();
     assert.equal(await page.getByLabel('允许 Flash 辅助识图').count(), 0);
     await input.fill('识别这张卡片');
     await input.press('Enter');

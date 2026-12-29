@@ -321,10 +321,7 @@ export function VoiceInputPanel({ disabled, sendSeq = 0, onTranscript, onClose }
   const ss = String(seconds % 60).padStart(2, '0');
 
   return <div className="voice-panel" role="region" aria-label="语音输入">
-    <p>
-      语音识别会将所选音频或本次录音发送至 DeepSeek（支持 16-bit PCM WAV / Ogg Opus，≤ 8 MB、≤ 120 秒）。
-      转写结果只填入下方草稿供核对，不会自动发送，也不授予任何提及权限，可能产生额外费用。
-    </p>
+    <p>音频将发送至 DeepSeek 转写并填入草稿（不会自动发送），可能产生额外费用。</p>
     <input ref={fileRef} type="file" hidden accept=".wav,.ogg,.opus,audio/wav,audio/ogg,audio/opus"
       aria-label="选择音频文件"
       onChange={(e) => {
@@ -471,7 +468,7 @@ export function SpeakControls({ text, disabled }: { text: string; disabled?: boo
       {phase === 'playing' || phase === 'loading' ? <Square/> : <Volume2/>}
     </button>
     {open && <div className="tts-panel" role="region" aria-label="朗读回答确认">
-      <span>仅提取并发送本条回答的可见正文至 DeepSeek 语音合成（不含 HTML 注释、隐藏链接目标、内部思考与工具记录），可能产生额外费用。</span>
+      <span>将发送本条回答正文至 DeepSeek 语音合成，可能产生额外费用。</span>
       <div className="tts-controls">
         <label>音色
           <select aria-label="朗读音色" value={voiceId} disabled={phase !== 'idle'}

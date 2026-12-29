@@ -119,7 +119,7 @@ export async function checkWhileWriting(page, app) {
   await page.locator('input[type=file]').setInputFiles([
     { name: '下一轮的资料.txt', mimeType: 'text/plain', buffer: Buffer.from('请在下一轮使用') },
   ]);
-  await page.getByLabel('新文件使用范围').waitFor();
+  await page.getByLabel('仅本轮使用').waitFor();
   const draft = '下一轮的长草稿。'.repeat(60);
   await input.fill(draft);
   await page.getByTitle('追加到当前任务 (Enter)').waitFor();
@@ -149,7 +149,7 @@ export async function checkWhileWriting(page, app) {
   await page.evaluate((tid) => window.chat.stop(tid), runningTid);
   await page.getByText('已停止生成').waitFor();
   assert.equal(await input.textContent(), draft);
-  await page.getByLabel('新文件使用范围').waitFor();
+  await page.getByLabel('仅本轮使用').waitFor();
   const firstHeadingVisible = () => page.waitForFunction(() => {
     const heading = document.querySelector('.markdown h2').getBoundingClientRect();
     const viewport = document.querySelector('.viewport').getBoundingClientRect();
@@ -183,8 +183,7 @@ const composerMetrics = (page) => page.evaluate(() => {
     writeArea: rect('.write-area'),
     draftInfo: rect('.draft-info'),
     materials: rect('.materials'),
-    pickRow: rect('.pick-row'),
-    filePolicy: rect('.file-policy'),
+    attachmentBar: rect('.attachment-bar'),
     viewport: rect('.viewport'),
     footer: rect('footer'),
     materialBoxes: Array.from(document.querySelectorAll('.material')).map((el) => {
@@ -220,9 +219,8 @@ export async function checkComposerStability(page, app) {
     assert.deepEqual(after.writeArea, before.writeArea, label + ' write-area 尺寸变化');
     assert.deepEqual(after.draftInfo, before.draftInfo, label + ' draft-info 尺寸变化');
     assert.deepEqual(after.materials, before.materials, label + ' materials 容器尺寸变化');
-    assert.deepEqual(after.pickRow, before.pickRow, label + ' pick-row 尺寸变化');
-    assert.deepEqual(after.materialBoxes, before.materialBoxes, label + ' 附件/引用卡片位置或尺寸变化');
-    assert.deepEqual(after.filePolicy, before.filePolicy, label + ' file-policy 高度变化');
+    assert.deepEqual(after.attachmentBar, before.attachmentBar, label + ' attachment-bar 尺寸变化');
+    assert.deepEqual(after.materialBoxes, before.materialBoxes, label + ' 附件卡片位置或尺寸变化');
     assert.deepEqual(after.viewport, before.viewport, label + ' 消息可视区变化');
     assert.deepEqual(after.footer, before.footer, label + ' 上下文用量位置变化');
     assert.equal(after.scrollTop, before.scrollTop, label + ' 滚动位置变化');
@@ -371,18 +369,20 @@ export async function checkComposerStability(page, app) {
   for (const size of [{ width: 1220, height: 810 }, { width: 761, height: 480 }, { width: 600, height: 480 }]) {
     const tag = `可复用资料 ${size.width}x${size.height}`;
     await page.setViewportSize(size);
-    const reuseBox = page.locator('.file-policy input[type=checkbox]');
-    assert.ok(await reuseBox.isChecked());
-    assert.ok(!await reuseBox.isDisabled());
+    // CHAT-018: 追问轮不再在输入区常驻展示旧文件或独立复用条，仅保留工具栏轻量开关
+    assert.equal(await page.locator('.file-policy, .draft-info').count(), 0);
+    const reuseBtn = page.getByRole('button', { name: '包含会话文件', exact: true });
+    assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(!await reuseBtn.isDisabled());
     const base = await composerMetrics(page);
     await web.click();
-    assert.ok(!await reuseBox.isChecked());
-    assert.ok(await reuseBox.isDisabled());
-    assert.match(await page.locator('.file-policy small').innerText(), /联网时不附带旧文件/);
+    assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'false');
+    assert.ok(await reuseBtn.isDisabled());
+    assert.match(await reuseBtn.getAttribute('title') ?? '', /联网时不附带会话文件/);
     assertStable(base, await composerMetrics(page), tag + ' 开启联网');
     await web.click();
-    assert.ok(await reuseBox.isChecked());
-    assert.ok(!await reuseBox.isDisabled());
+    assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(!await reuseBtn.isDisabled());
     assertStable(base, await composerMetrics(page), tag + ' 关闭联网');
   }
 

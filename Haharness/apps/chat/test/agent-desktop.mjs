@@ -463,11 +463,12 @@ export async function checkSecondRoundDesktop(page, app) {
   assert.match(reqBeforeSkip.userText, /FIXTUREFILE-DESKTOP-11/);
   assert.ok(reqBeforeSkip.toolNames.includes('attachment_list'));
 
-  // 取消勾选「可用会话资料」，输入文字追加
-  const reuseCheckbox = page.locator('.file-policy input[type=checkbox]');
-  assert.ok(await reuseCheckbox.isChecked());
-  await reuseCheckbox.uncheck();
-  assert.ok(!await reuseCheckbox.isChecked());
+  // 排除先前会话文件，输入文字追加
+  assert.equal(await page.locator('.file-policy').count(), 0);
+  const reuseBtn = page.getByRole('button', { name: '包含会话文件', exact: true });
+  assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true');
+  await reuseBtn.click();
+  assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'false');
   await app.evaluate(() => { globalThis.r2Hold = false; globalThis.r2StreamText = '已按纯文字重新回答。'; });
   await input.fill('不看旧文件直接答');
   await input.press('Enter');
@@ -696,17 +697,18 @@ export async function checkThirdRoundDesktop(page, app) {
   await input.fill('第二轮追问R3');
   await input.press('Enter');
   await page.locator('article').nth(1).getByText('hello').waitFor();
-  const reuseBox = page.locator('.file-policy input[type=checkbox]');
-  assert.ok(await reuseBox.isChecked());
+  assert.equal(await page.locator('.file-policy').count(), 0);
+  const reuseBtn = page.getByRole('button', { name: '包含会话文件', exact: true });
+  assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true');
 
-  // 取消勾选并发送第一次追加 -> 成功后复选框必须保持取消状态！
-  await reuseBox.uncheck();
-  assert.ok(!await reuseBox.isChecked());
+  // 排除先前会话文件并发送第一次追加 -> 成功后保持排除状态！
+  await reuseBtn.click();
+  assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'false');
   await app.evaluate(() => { globalThis.r3StreamText = '第一次取消后回复'; });
   await input.fill('第一次取消追加');
   await input.press('Enter');
   await page.locator('article').nth(1).getByText('第一次取消后回复').waitFor();
-  assert.ok(!await reuseBox.isChecked(), 'CHAT-011: 同任务内取消后首次追加成功，复选框不得自动恢复勾选');
+  assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'false', 'CHAT-011: 同任务内取消后首次追加成功，不得自动恢复包含会话文件');
 
   // 未再操作开关，直接发送第二次追加 -> 依然不含旧文件与 attachment 工具
   await app.evaluate(() => { globalThis.r3StreamText = '第二次连续追加完成'; });
@@ -716,21 +718,21 @@ export async function checkThirdRoundDesktop(page, app) {
   const req2 = await app.evaluate(() => globalThis.r3Requests.at(-1));
   assert.doesNotMatch(req2.userText, /FIXTUREFILE-R3-ONLY/, 'CHAT-011: 同任务第二次连续追加不得重新带回旧文件');
   assert.ok(!req2.toolNames.includes('attachment_read'), 'CHAT-011: 同任务第二次连续追加不得重新开放 attachment_read');
-  assert.ok(!await reuseBox.isChecked(), 'CHAT-011: 第二次连续追加后复选框仍保持未勾选');
+  assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'false', 'CHAT-011: 第二次连续追加后仍保持排除状态');
 
-  // 用户显式重新勾选「可用会话资料」并第三次追加 -> 恢复开放 attachment_read，且复选框保持勾选
-  await reuseBox.check();
-  assert.ok(await reuseBox.isChecked());
+  // 用户显式重新开启「包含会话文件」并第三次追加 -> 恢复开放 attachment_read，且开关保持开启
+  await reuseBtn.click();
+  assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true');
   await app.evaluate(() => { globalThis.r3StreamText = '第三次重勾后回复'; });
   await input.fill('第三次显式重勾');
   await input.press('Enter');
   await page.locator('article').nth(1).getByText('第三次重勾后回复').waitFor();
   const req3 = await app.evaluate(() => globalThis.r3Requests.at(-1));
-  assert.ok(req3.toolNames.includes('attachment_read'), 'CHAT-011: 显式重新勾选后应重新开放 attachment_read');
-  assert.ok(await reuseBox.isChecked(), 'CHAT-011: 显式重勾后应保持勾选状态');
+  assert.ok(req3.toolNames.includes('attachment_read'), 'CHAT-011: 显式重新开启后应重新开放 attachment_read');
+  assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true', 'CHAT-011: 显式重开后应保持开启状态');
 
-  // 再次取消勾选 -> 第四次追加后停止 -> 点击「继续生成」不得带入旧文件，点击「重新生成」也不得带入旧文件
-  await reuseBox.uncheck();
+  // 再次关闭 -> 第四次追加后停止 -> 点击「继续生成」不得带入旧文件，点击「重新生成」也不得带入旧文件
+  await reuseBtn.click();
   await app.evaluate(() => { globalThis.r3StreamText = '第四次取消后半截'; });
   await input.fill('第四次再次取消');
   await input.press('Enter');
@@ -753,8 +755,8 @@ export async function checkThirdRoundDesktop(page, app) {
   assert.doesNotMatch(regenReq.userText, /FIXTUREFILE-R3-ONLY/, 'CHAT-011: 同一问题重新生成不得重新带入旧文件');
   assert.ok(!regenReq.toolNames.includes('attachment_read'), 'CHAT-011: 同一问题重新生成不得重新开放 attachment_read');
 
-  // 独立的新第三轮：复选框恢复默认勾选（遵循原文件复用许可）
-  assert.ok(await reuseBox.isChecked(), '独立新一轮提问应默认勾选可用会话资料');
+  // 独立的新第三轮：开关恢复默认包含（遵循原文件复用许可）
+  assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true', '独立新一轮提问应默认包含可用会话文件');
   await app.evaluate(() => { globalThis.r3Requests = []; globalThis.r3StreamText = '独立第三轮完成'; });
   await input.fill('独立新第三轮');
   await input.press('Enter');
