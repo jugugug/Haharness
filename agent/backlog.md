@@ -6,13 +6,13 @@
 
 ## CHAT-020 高强度思考在普通对话中提前超时
 
-**待开发 · Chat 桌面 / DeepSeek**　普通联网对话选 Pro 最高思考，核实资料时出现「当前要求执行超时，可继续任务」。目标是让仍在正常推进的长回答有时间完成，同时保留停滞超时、主动停止和任务总上限。自动选择思考强度不在范围内。
+**开发中（待最终复审） · Chat 桌面 / DeepSeek**　分支 `dev/chat-020`（基于 `dev/chat-019` 的 `60d291f`）。普通联网对话选 Pro 最高思考，核实资料时出现「当前要求执行超时，可继续任务」。目标是在保留停滞超时、主动停止和任务总上限的前提下，让仍在正常推进的高/最高思考长回答有时间完成；自动选择思考强度不在范围内。已完成超时策略调整、虚拟时钟复现与回归验证，保留待最终复审。
 
-**已复现**　在 `c4b25c9` 用内存 SQLite、模拟模型和网页、虚拟时钟运行桌面 `Conversations.ask`。Pro、`max`、普通联网，首次推理 100 秒，搜索一次后再推理 79 秒成功，改为 81 秒即返回上述提示。[Loop 的当前要求计时](../Haharness/packages/loop/src/index.ts)覆盖多次推理及工具执行。另有独立的 [DeepSeek 流式请求](../Haharness/packages/model/src/deepseek/chat.ts) 180 秒总时限，不能仅调整其中一处就认定长流已解决。
+**已复现**　在 `c4b25c9`（以及 `60d291f` 基线复现）用内存 SQLite、模拟模型和网页、虚拟时钟运行桌面 `Conversations.ask`。Pro、`max`、普通联网，首次推理 100 秒，搜索一次后再推理 79 秒成功，改为 81 秒即返回上述提示。[Loop 的当前要求计时](../Haharness/packages/loop/src/index.ts)覆盖多次推理及工具执行。另有独立的 [DeepSeek 流式请求](../Haharness/packages/model/src/deepseek/chat.ts) 180 秒总时限，不能仅调整其中一处就认定长流已解决。
 
-**建议方案**　桌面普通对话的高、最高档先试每次要求 10 分钟，沿用[整次任务 15 分钟累计上限](../Haharness/apps/chat/src/budget.ts)。这两个档位的流式请求按连续 180 秒无有效进展判断停滞，推理、正文或工具调用的非空增量可刷新等待，空包和保活不能续期。进展不刷新当前要求和任务总时限。数值为工程建议，尚未实测调优。复用已有计时与取消机制，保留关闭、低档和深度研究的原有预算，不改工具次数、重试策略、权限或界面。
+**已实施改动**　① [budget.ts](../Haharness/apps/chat/src/budget.ts) 与 [chat.ts](../Haharness/apps/chat/src/chat.ts) 将普通对话高、最高思考档（`high` / `max`）单次用户要求执行上限调整为 600 秒（10 分钟），沿用任务累计 900 秒（15 分钟）硬上限，关闭/低档保持 180 秒、深度研究独立预算（1,200 秒 / 2,700 秒）不变；② [sse.ts](../Haharness/packages/model/src/sse.ts)、[functions.ts](../Haharness/packages/model/src/functions.ts)、[transport.ts](../Haharness/packages/model/src/deepseek/transport.ts) 与 [deepseek/chat.ts](../Haharness/packages/model/src/deepseek/chat.ts) 将高/最高思考档的 DeepSeek 流式请求改为连续 180 秒无有效进展（非空白推理、正文或工具调用增量）才判定 `MODEL_TIMEOUT`，空包与保活不续期，进展不刷新当前要求和任务总时限，关闭/低档及非流式保持原固定总超时，用户停止立即生效；同步更新 [model README](../Haharness/packages/model/README.md) 与 [决定 0014](../Haharness/docs/decisions/0014-revision-budget.md) 时限说明。
 
-**验收**　用虚拟时钟验证前述两组均成功，单次持续有有效输出超过 180 秒仍可完成，只有保活或停滞时仍能超时。验证用户停止立即生效，追加只刷新当前要求，自动重试不重置已用预算，等待授权仍按[既有规则](../Haharness/docs/decisions/0015-research.md)处理，持续有输出也不能超过任务总上限。同步实际时限说明并跑离线及桌面回归。只用临时库和模拟网络。
+**验证**　在 [stream.test.ts](../Haharness/packages/model/test/stream.test.ts) 与 [thinking-timeout.test.ts](../Haharness/apps/chat/test/thinking-timeout.test.ts) 使用虚拟时钟、内存 SQLite 与模拟流式响应验证：两次推理合计超过 180 秒（含原 100s+81s 复现）完成；单次持续有效输出超过 180 秒完成且 600 秒单次上限有效；仅保活/停滞满 180 秒超时；用户停止立即生效；运行中追加仅刷新 600 秒要求上限且持续输出受 900 秒任务总上限约束；自动恢复不重置已用预算；等待授权不消耗时钟；关闭/低思考档与深度研究无回归。离线 `npm.cmd run check` **344 / 344** 与本地示例通过，`npm.cmd run test:desktop` 全量 Electron 回归通过（`2m21s`）。全程未调用真实付费模型、未访问日常会话库。
 
 ## MEM-003 记忆写入与模型职责
 

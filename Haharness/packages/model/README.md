@@ -19,7 +19,7 @@ console.log(reply.text);
 - 输入是当前请求的完整 `messages`，支持 `system`、`user` 和 `assistant` 三种文本消息。调用方负责会话历史。
 - 输出包括 `text`、服务端返回的 `model`、可选的 `promptTokens`、`totalTokens` 以及服务端 KV Cache 统计 `cacheHitTokens` / `cacheMissTokens`（从 `usage.prompt_cache_hit_tokens` / `prompt_cache_miss_tokens` 或 `prompt_tokens_details.cached_tokens` 解析，缺失时省略且绝不重复计入 `totalTokens`）。仅接收完整的非空文本。
 - 使用 [DeepSeek Chat Completions](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/) 的 `deepseek-flash`，关闭思考模式。只将角色和文本作为对话数据发送。
-- 每次调用最多发送一次请求。整段回复超时为 60 秒，流式回复总超时为 180 秒。不会跟随重定向或自动重试。失败抛出 `ModelError`，不会把请求头、服务端错误正文或密钥放进错误信息。HTTP 状态的含义见 [官方错误码](https://api-docs.deepseek.com/zh-cn/quick_start/error_codes/)。
+- 每次调用最多发送一次请求。整段回复超时为 60 秒；默认及关闭/低思考档（`off` / `low`）流式回复总超时为 180 秒；高/最高思考档（`high` / `max`）流式回复按连续 180 秒无有效进展（非空白推理、正文或工具调用增量）判定超时，空包与保活不续期。不会跟随重定向或自动重试。失败抛出 `ModelError`，不会把请求头、服务端错误正文或密钥放进错误信息。HTTP 状态的含义见 [官方错误码](https://api-docs.deepseek.com/zh-cn/quick_start/error_codes/)。
 
 ## 结构化消息和联网
 

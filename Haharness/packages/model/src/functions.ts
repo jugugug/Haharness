@@ -61,9 +61,10 @@ export class Calls {
   private readonly items = new Map<number, ToolCall>();
   constructor(private readonly names: Map<string, string>) {}
 
-  add(raw: unknown, stream: boolean) {
-    if (raw == null) return;
+  add(raw: unknown, stream: boolean): boolean {
+    if (raw == null) return false;
     if (!Array.isArray(raw)) invalid();
+    let progressed = false;
     for (const [i, part] of raw.entries()) {
       if (!object(part) || (part.type != null && part.type !== 'function')) invalid();
       const index = stream ? part.index : i;
@@ -73,19 +74,23 @@ export class Calls {
       if (!object(fn)) invalid();
       if (part.id != null) {
         if (typeof part.id !== 'string' || (item.id && item.id !== part.id)) invalid();
+        if (!item.id && part.id.trim()) progressed = true;
         item.id = part.id;
       }
       if (fn.name != null) {
         if (typeof fn.name !== 'string') invalid();
+        if (fn.name.trim()) progressed = true;
         item.name += fn.name;
       }
       if (fn.arguments != null) {
         if (typeof fn.arguments !== 'string') invalid();
+        if (fn.arguments.trim()) progressed = true;
         item.arguments += fn.arguments;
       }
       if (item.arguments.length > 16384 || item.id.length > 256 || item.name.length > 128) invalid();
       this.items.set(index, item);
     }
+    return progressed;
   }
 
   finish(reason: unknown) {

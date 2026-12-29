@@ -3,7 +3,7 @@ import { buildContext, createBuilder, ContextOverflow, type ContextReport } from
 import type { RunContext } from '@haharness/hacore';
 import { generateText, ModelError, type GenerateTextInput, type TextMessage, type ToolDescription } from '@haharness/model';
 
-import { chatTaskLimits, intro, boundary, planRequest, stepHint, type ContextBudgetLimits } from './budget.js';
+import { chatRevisionDuration, chatTaskLimits, intro, boundary, planRequest, stepHint, type ContextBudgetLimits } from './budget.js';
 export { discoveryHint, planRequest } from './budget.js';
 
 type Options = Omit<GenerateTextInput, 'messages'>;
@@ -24,13 +24,16 @@ export interface Background {
 export async function generateReply(core: RunContext, history: readonly TextMessage[],
   current: readonly TextMessage[], options: Options, background?: Background | ((tools?: readonly ToolDescription[]) => Background),
   agent?: Pick<LoopInput, 'model' | 'thinking' | 'reasoningEffort' | 'onThinking' | 'catalog' | 'onEvent' | 'onToolStep' | 'selectTools' | 'projectSteps' | 'onSteps' |
-    'resources' | 'onRevision' | 'onRecovery' | 'onTrace' | 'recover' | 'checkpoint' | 'revisionSignal' | 'revision' | 'onState' | 'onRequest'>) {
+    'resources' | 'maxDuration' | 'onRevision' | 'onRecovery' | 'onTrace' | 'recover' | 'checkpoint' | 'revisionSignal' | 'revision' | 'onState' | 'onRequest'>) {
   const read = (tools?: readonly ToolDescription[]) => typeof background === 'function' ? background(tools) : background;
   if (agent && core.has(runLoop)) {
+    const maxDuration = agent.maxDuration ?? chatRevisionDuration(agent.reasoningEffort);
     return core.run(runLoop, {
       replanExcess: true,
       taskLimits: chatTaskLimits,
-      ...agent, ...options, signal: options.signal ?? new AbortController().signal, messages: [],
+      ...agent, ...options,
+      ...(maxDuration !== undefined && { maxDuration }),
+      signal: options.signal ?? new AbortController().signal, messages: [],
       prepare: (context, tools, steps, budget) => {
         const original = read(tools);
         const last = original && { ...original, system: original.system + stepHint(tools, steps.length, budget) };

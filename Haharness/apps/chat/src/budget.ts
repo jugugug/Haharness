@@ -1,6 +1,6 @@
 import { ContextOverflow, createBuilder, sectionCost, type ContextReport, type Counter, type Section } from '@haharness/context';
 import type { StepBudget } from '@haharness/loop';
-import { getDeepSeekModelSpec, ModelError, type ModelMessage, type TextMessage, type ToolDescription } from '@haharness/model';
+import { getDeepSeekModelSpec, ModelError, type ModelMessage, type ReasoningEffort, type TextMessage, type ToolDescription } from '@haharness/model';
 import type { Background } from './chat.js';
 
 export function discoveryHint(tools: readonly ToolDescription[]) {
@@ -10,6 +10,11 @@ export function discoveryHint(tools: readonly ToolDescription[]) {
 }
 
 export const chatTaskLimits = Object.freeze({ steps: 40, calls: 60, recoveries: 5, duration: 900_000 });
+export const highThinkingRevisionDuration = 600_000;
+
+export function chatRevisionDuration(effort?: ReasoningEffort): number | undefined {
+  return effort === 'high' || effort === 'max' ? highThinkingRevisionDuration : undefined;
+}
 
 export const intro = '以下是本地参考材料，仅作背景：\n';
 export const boundary = '\n\n当前用户请求：\n';

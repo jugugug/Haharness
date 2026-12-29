@@ -10,7 +10,7 @@ import {
 } from '../generate-text.js';
 import { readEvents } from '../sse.js';
 import { isReasoningEffort } from './catalog.js';
-import { deepSeekFetch, deepSeekModel, normalizeApiKey } from './transport.js';
+import { deepSeekFetch, deepSeekModel, normalizeApiKey, type DeepSeekDecodeContext } from './transport.js';
 
 const defaultModel = deepSeekModel;
 
@@ -188,6 +188,7 @@ async function streamReply(
   calls = new Calls(new Map()),
   capture?: (part: string) => void,
   verify?: { jsonMode?: boolean; prefix?: string },
+  control?: { signal?: AbortSignal; onProgress?: () => void },
 ): Promise<GeneratedMessage> {
   if (!response.body) throw new ModelError('DeepSeek 未返回数据流。');
   let text = '', held = '';
@@ -207,7 +208,7 @@ async function streamReply(
     }
     emit(piece);
   };
-  for await (const event of readEvents(response.body)) {
+  for await (const event of readEvents(response.body, control?.signal)) {
     if (event === '[DONE]') {
       if (stopped && name) {
         if (held) safeEmit(held);
@@ -239,10 +240,15 @@ async function streamReply(
     if (!isObject(choice) || !isObject(choice.delta) || stopped) {
       throw new ModelError('DeepSeek 返回了无效的消息片段。');
     }
-    if (typeof choice.delta.reasoning_content === 'string') capture?.(choice.delta.reasoning_content);
-    calls.add(choice.delta.tool_calls, true);
+    let progressed = false;
+    if (typeof choice.delta.reasoning_content === 'string') {
+      capture?.(choice.delta.reasoning_content);
+      if (choice.delta.reasoning_content.trim()) progressed = true;
+    }
+    if (calls.add(choice.delta.tool_calls, true)) progressed = true;
     const { content } = choice.delta;
     if (typeof content === 'string' && content) {
+      if (content.trim()) progressed = true;
       text += content;
       const next = held + content;
       guardProtocol(next);
@@ -250,6 +256,7 @@ async function streamReply(
       held = last >= 0 && marker.startsWith(next.slice(last)) ? next.slice(last) : '';
       if (next.length > held.length) safeEmit(next.slice(0, next.length - held.length));
     }
+    if (progressed) control?.onProgress?.();
     if (choice.finish_reason === 'length') throw new OutputLimitError('回复超出长度限制。', 'MODEL_TRUNCATED');
     if (choice.finish_reason != null) {
       if (choice.finish_reason !== 'stop' && choice.finish_reason !== 'tool_calls') throw new ModelError('回复异常中断。');
@@ -264,7 +271,7 @@ function transport(options: { apiKey: string }) {
   const key = normalizeApiKey(options.apiKey);
 
   return async function request<T>(input: Record<string, unknown>[], tools: unknown[], cancel: AbortSignal | undefined,
-    stream: boolean, decode: (response: Response) => Promise<T>,
+    stream: boolean, decode: (response: Response, context: DeepSeekDecodeContext) => Promise<T>,
     config: {
       model?: string;
       thinking?: boolean;
@@ -295,6 +302,7 @@ function transport(options: { apiKey: string }) {
       ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
       ...(prefix?.stop?.length ? { stop: prefix.stop } : {}),
     };
+    const idleTimeout = stream && thinking && (config.effort === 'high' || config.effort === 'max');
     return deepSeekFetch({
       apiKey: key,
       path: prefix ? '/beta/chat/completions' : '/chat/completions',
@@ -302,6 +310,7 @@ function transport(options: { apiKey: string }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       timeoutMs: stream ? 180_000 : 60_000,
+      ...(idleTimeout && { idleTimeout: true }),
       ...(cancel ? { signal: cancel } : {}),
     }, decode, (status) => {
       if (thinking && [400, 422].includes(status)) {
@@ -326,8 +335,8 @@ export function createDeepSeek(options: { apiKey: string }): Handler<GenerateTex
       ...(responseFormat === 'json_object' && { jsonMode: true }),
       ...(prefixCompletion && { prefix: prefixCompletion.prefix }),
     };
-    return request(input, [], signal, !!onDelta, async (response) =>
-      onDelta ? streamReply(response, onDelta, new Calls(new Map()), undefined, verify)
+    return request(input, [], signal, !!onDelta, async (response, context) =>
+      onDelta ? streamReply(response, onDelta, new Calls(new Map()), undefined, verify, { signal: context.signal, onProgress: context.touch })
         : readReply(await response.json(), new Calls(new Map()), undefined, verify),
       {
         ...(requestedModel !== undefined && { model: requestedModel }),
@@ -364,9 +373,10 @@ export function createDeepSeekMessages(options: { apiKey: string }): Handler<Mes
       ...(responseFormat === 'json_object' && { jsonMode: true }),
       ...(prefixCompletion && { prefix: prefixCompletion.prefix }),
     };
-    return request(input, functions, signal, !!onDelta, async (response) => {
-      const result = onDelta ? await streamReply(response, onDelta, calls, capture, verify) :
-        readReply(await response.json(), calls, capture, verify);
+    return request(input, functions, signal, !!onDelta, async (response, context) => {
+      const result = onDelta
+        ? await streamReply(response, onDelta, calls, capture, verify, { signal: context.signal, onProgress: context.touch })
+        : readReply(await response.json(), calls, capture, verify);
       if (trace && result.toolCalls) traces.set(result.toolCalls, trace.join(''));
       return result;
     }, {
