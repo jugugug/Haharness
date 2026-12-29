@@ -1,13 +1,14 @@
 import { rankRecords } from './recall.js';
 import { defineTool, ToolError, toolset } from '@haharness/ability';
-import { normalizeNote, type Notebook } from './notebook.js';
-import { categories, type Category, type Note, type Reference, type Section } from './personal.js';
+import { type Notebook } from './notebook.js';
+import { categories, type Category, type MemoryWriteConfirmation, type Note, type Reference, type Section } from './personal.js';
 
 export const unsafe = /密码|口令|验证码|身份证|银行卡|病历|疾病|宗教|政治倾向|住址|电话|手机号|密钥|secret|api[ _-]?key|password|token\s*[:=]|sk-[\w-]{10}|\d{10,}|\S+@\S+\.\S+/i;
 
 const retentionRefusalZh = /(?:不要|不用|别|勿|切勿|禁止|不许|不可|不能|不想让你|无需)[^忘错漏，,。！？；;\n]{0,12}?(?:记住|记录|记下|记下来|记入|记到|记进|保存|存储|存下|存到|存进|写入记忆|留存)/;
 const retentionRefusalShortZh = /(?:不要|不用|别|勿|切勿)(?:再)?[记存](?=$|[，,。！？；;\s])/;
 const retentionRefusalEn = /\b(?:do\s+not|don't|never|stop)\b[^.!?,;\n]{0,24}\b(?:remember|save|store|record|memorize)\b/i;
+const quotedCommandPattern = /(?:记住|记下|保存(?:到|为)?(?:长期)?(?:记忆|关于你|简介)|存入(?:长期)?记忆|\bremember\b|\bsave\s+(?:to|in)\s+memory\b)/i;
 
 function outsideCodeBlocks(text: string): string[] {
   return text.split(/`{3}/).filter((_, i) => i % 2 === 0);
@@ -22,7 +23,7 @@ interface QuotedRange {
 const directionalQuoteClosers: Record<string, string> = { '“': '”', '「': '」', '『': '』', '‘': '’' };
 
 /**
- * 在完整非代码块原文中解析配对与嵌套引文区间（先识别引文再切句，确保跨句引文内的命令不会丢失左引号而误授权）。
+ * 在非代码块原文中解析配对与嵌套引文区间，用于引文与代码块隔离，避免引文内材料触发拒记或冒充用户指令。
  */
 function findQuotedRanges(text: string): QuotedRange[] {
   const ranges: QuotedRange[] = [];
@@ -66,6 +67,21 @@ function maskRanges(text: string, ranges: readonly { start: number; end: number 
   return out;
 }
 
+function isQuotedPassage(maskedWhole: string, q: QuotedRange): boolean {
+  if (!maskedWhole.trim()) return true;
+  if (/[。！？；;\n]|[.!?](?:\s|$)/.test(q.inner)) return true;
+  if (quotedCommandPattern.test(q.inner)) return true;
+  return false;
+}
+
+function hasUntrustedQuoteOrCode(text: string): boolean {
+  if (text.includes('```')) return true;
+  const ranges = findQuotedRanges(text);
+  if (!ranges.length) return false;
+  const masked = maskRanges(text, ranges);
+  return ranges.some((q) => isQuotedPassage(masked, q));
+}
+
 // 按引文外子句识别明确拒绝记忆表达，拦截“别把这件事记住”“这条别存”等而不误伤“不要忘记蓝色”或引文材料。
 export function noRetention(text: string) {
   for (const block of outsideCodeBlocks(text)) {
@@ -81,296 +97,57 @@ export function noRetention(text: string) {
   return false;
 }
 
-// 明确保存/更正/移除触发器（只在引号与代码块之外匹配；向右授权至句末，支持一次明确保存多项事实，不逆向授权触发器前的无关分句）。
-const writeTriggerPattern = /(?:^|[，,：:\s])((?:请|麻烦|帮我|请你|请帮我|请将|请把|请为我|你|现在|顺便|还有|另外|please\s+)?(?:记住|记下|保存(?:到|为)?(?:长期)?(?:记忆|关于你|简介)|存入(?:长期)?记忆|(?:更新|修改|更正|纠正|补充|完善)(?:我的)?[^，,。！？；;\n]{0,16}?(?:记忆|关于你|简介|个人资料|背景|称呼|身份|职业|偏好|项目|代号)|remember\b|save\s+(?:to|in)\s+memory\b|update\s+my\s+(?:memory|profile|bio)\b))/gi;
-const baWritePattern = /(?:^|[，,：:\s])(?:请|麻烦|帮我|请你|你|现在)?((?:把|将)[^，,。！？；;\n]{1,40}?(?:记住|记下|保存|存入)|(?:把|将)[^，,。！？；;\n]{0,24}?(?:记忆|记录|关于你|简介|个人资料|背景|称呼|昵称|名字|姓名|身份|职业|角色|偏好|习惯|项目|代号|profile|bio|memory|nickname|role|project)[^，,。！？；;\n]{0,20}?(?:改[成为]|更新[成为]|替换[成为]|删[除掉]|移[除掉]|清[空除]))/gi;
-const correctionTriggerPattern = /(?:^|[，,：:\s])((?:请|麻烦|帮我|请你|现在|以后|今后|从现在起)?(?:改叫我|改喊我|改称呼我|更正一下|纠正一下|不对[，,]\s*(?:我|以后)?(?:叫|负责|是)|错了[，,]\s*(?:我|以后)?(?:叫|负责|是)|call\s+me\s+.{1,20}\s+instead|change\s+my\s+(?:name|nickname|role|project|profile|bio)\s+to))/gi;
-const aboutRemovalTriggerPattern = /(?:^|[，,：:\s])((?:请|麻烦|帮我|请你|你|现在)?(?:从(?:关于你|个人简介|简介|背景)里?|(?:关于你|个人简介|简介|背景)中?)?(?:忘掉|忘记|删除|删掉|移除|去掉|清[空除])[^，,。！？；;\n]{1,30})/gi;
-const updateIntentPattern = /(?:更新|修改|更正|纠正|改[成为叫喊称呼]|换[成为]|替换|不再|错了|不对|删[除掉]|移除|去掉|忘[掉记]|清[空除]|update\b|change\b|correct\b|replace\b|instead\b|remove\b|delete\b|forget\b|clear\b)/i;
-const removalIntentPattern = /(?:删[除掉]|移除|去掉|忘[掉记]|清[空除]|不再|remove\b|delete\b|forget\b|clear\b)/i;
-const quotedCommandPattern = /(?:记住|记下|保存(?:到|为)?(?:长期)?(?:记忆|关于你|简介)|存入(?:长期)?记忆|\bremember\b|\bsave\s+(?:to|in)\s+memory\b)/i;
-
-const removal = /^(?:请|帮我|麻烦|请你|你|把|现在|please )*(?:忘记|忘掉|删除|移除|清除|forget\b|delete my memory\b)\s*(.+)$/i;
-
-interface ParsedSentence {
+export interface DeliveredUserInput {
   text: string;
-  start: number;
-  end: number;
-  quotes: QuotedRange[];
-  masked: string;
-}
-
-function splitQuoteAwareSentences(block: string): { sentences: ParsedSentence[]; blockQuotes: QuotedRange[] } {
-  const blockQuotes = findQuotedRanges(block);
-  const sentences: ParsedSentence[] = [];
-  const inAnyQuote = (pos: number) => blockQuotes.some((q) => pos >= q.start && pos < q.end);
-  let segStart = 0;
-  for (let i = 0; i <= block.length; i++) {
-    const isBreak = i === block.length || (!inAnyQuote(i) && /[\n。！？；;]/.test(block[i]!));
-    if (!isBreak) continue;
-    const raw = block.slice(segStart, i);
-    const lead = raw.length - raw.trimStart().length;
-    const text = raw.trim();
-    if (text) {
-      const start = segStart + lead;
-      const end = start + text.length;
-      const quotes = blockQuotes
-        .filter((q) => q.start >= start && q.end <= end)
-        .map((q) => ({ start: q.start - start, end: q.end - start, inner: q.inner }));
-      sentences.push({ text, start, end, quotes, masked: maskRanges(text, quotes) });
-    }
-    segStart = i + 1;
-  }
-  return { sentences, blockQuotes };
-}
-
-function isQuotedPassageOrCommand(sent: ParsedSentence, q: QuotedRange): boolean {
-  if (!sent.masked.trim()) return true;
-  if (/[。！？；;\n]|[.!?](?:\s|$)/.test(q.inner)) return true;
-  if (quotedCommandPattern.test(q.inner)) return true;
-  return false;
-}
-
-function explicitSpansInSentence(sent: ParsedSentence, includeCorrection: boolean, includeRemoval = false): [number, number][] {
-  if (!sent.masked.trim()) return [];
-  const spans: [number, number][] = [];
-  const scan = (pattern: RegExp) => {
-    pattern.lastIndex = 0;
-    for (const m of sent.masked.matchAll(pattern)) {
-      const full = m[0]!;
-      const body = m[1]!;
-      const offset = m.index! + full.indexOf(body);
-      spans.push([offset, sent.text.length]);
-    }
-  };
-  scan(writeTriggerPattern);
-  scan(baWritePattern);
-  if (includeCorrection) scan(correctionTriggerPattern);
-  if (includeRemoval && !/[?？]/.test(sent.masked) && !/不要忘记|别忘/.test(sent.masked)) {
-    scan(aboutRemovalTriggerPattern);
-  }
-  return spans;
-}
-
-function sentenceExplicitSpans(
-  sentences: readonly ParsedSentence[],
-  includeCorrection: boolean,
-  includeRemoval = false,
-): [number, number][][] {
-  const result: [number, number][][] = [];
-  let colonListAuthorized = false;
-  for (const s of sentences) {
-    const own = explicitSpansInSentence(s, includeCorrection, includeRemoval);
-    if (own.length) {
-      result.push(own);
-      colonListAuthorized = /[：:]\s*$/.test(s.masked);
-    } else if (colonListAuthorized && s.masked.trim()) {
-      result.push([[0, s.text.length]]);
-    } else {
-      result.push([]);
-      colonListAuthorized = false;
-    }
-  }
-  return result;
-}
-
-function hasExplicitWrite(question: string, includeRemoval = false): boolean {
-  if (noRetention(question)) return false;
-  for (const block of outsideCodeBlocks(question)) {
-    const { sentences } = splitQuoteAwareSentences(block);
-    if (sentences.some((s) => explicitSpansInSentence(s, true, includeRemoval).length > 0)) return true;
-  }
-  return false;
-}
-
-interface QuoteContext {
-  sentence: string;
-  authorizedSpan: string | null;
-  inQuotedPassage: boolean;
-}
-
-function locateQuoteContext(question: string, quote: string, includeCorrection: boolean, includeRemoval = false): QuoteContext {
-  let fallback: QuoteContext | undefined;
-  for (const part of outsideCodeBlocks(question)) {
-    const { sentences, blockQuotes } = splitQuoteAwareSentences(part);
-    const spansBySentence = sentenceExplicitSpans(sentences, includeCorrection, includeRemoval);
-    let idx = part.indexOf(quote);
-    while (idx >= 0) {
-      const endIdx = idx + quote.length;
-      const singleIndex = sentences.findIndex((s) => idx >= s.start && endIdx <= s.end);
-      let ctx: QuoteContext;
-      if (singleIndex >= 0) {
-        const single = sentences[singleIndex]!;
-        const qStart = idx - single.start;
-        const qEnd = endIdx - single.start;
-        const inQuotedPassage = single.quotes.some((q) =>
-          qStart < q.end && qEnd > q.start && isQuotedPassageOrCommand(single, q));
-        const hit = !inQuotedPassage
-          ? spansBySentence[singleIndex]!.find(([start, end]) => qStart >= start && qEnd <= end)
-          : undefined;
-        ctx = {
-          sentence: single.text,
-          authorizedSpan: hit ? single.text.slice(hit[0], hit[1]).trim() : null,
-          inQuotedPassage,
-        };
-      } else {
-        const crossedIndices = sentences
-          .map((s, i) => ({ s, i }))
-          .filter(({ s }) => s.end > idx && s.start < endIdx);
-        const firstStart = crossedIndices[0]?.s.start ?? idx;
-        const lastEnd = crossedIndices.at(-1)?.s.end ?? endIdx;
-        const sentence = part.slice(firstStart, lastEnd).trim();
-        const inQuotedPassage = blockQuotes.some((q) => {
-          if (!(idx < q.end && endIdx > q.start)) return false;
-          const owner = sentences.find((s) => q.start >= s.start && q.end <= s.end);
-          if (!owner) return true;
-          return isQuotedPassageOrCommand(owner, { start: q.start - owner.start, end: q.end - owner.start, inner: q.inner });
-        });
-        const allAuthorized = !inQuotedPassage && crossedIndices.length > 0 && crossedIndices.every(({ s, i }) =>
-          spansBySentence[i]!.some(([start, end]) => start === 0 && end >= s.text.length));
-        ctx = {
-          sentence,
-          authorizedSpan: allAuthorized ? sentence : null,
-          inQuotedPassage,
-        };
-      }
-      if (!ctx.inQuotedPassage) return ctx;
-      if (!fallback) fallback = ctx;
-      idx = part.indexOf(quote, idx + 1);
-    }
-  }
-  if (fallback) return fallback;
-  throw new ToolError('未写入，原话依据与本轮用户原文不符。请在 quote 中逐字复制连续原文，勿改写。');
-}
-
-function checkNumericAndAsciiTokens(candidate: string, trustedLower: string) {
-  for (const token of candidate.match(/\d+|[a-zA-Z][a-zA-Z0-9_-]*/g) ?? []) {
-    if (token.length >= 2 && !trustedLower.includes(token.toLowerCase())) {
-      throw new ToolError('未写入，内容包含已有背景和原话依据中未出现的数字或英文标识，请核对原话依据。');
-    }
-    if (/^\d+$/.test(token) && !trustedLower.includes(token)) {
-      throw new ToolError('未写入，内容包含已有背景和原话依据中未出现的数字，请核对原话依据。');
-    }
-  }
+  source: Reference;
 }
 
 /**
- * 校验单条按需记忆的客观依据真实性：
- * 1. quote 必须逐字连续存在于本轮用户非代码块原话中，且不落入被引用的语句/命令材料；
- * 2. 禁止敏感信息与控制字符；
- * 3. 若进行了概括（summary !== quote），禁止引入原话未出现的数字或 ASCII 标识，且核心内容须源自 quote。
+ * 校验可选 quote 的来源边界（不再强制要求逐字举证或机械语义重合）：
+ * - 若省略 quote，直接由宿主关联最新实际送达的用户消息（不把整段对话复制到依据字段）；
+ * - 若提供了 quote，检查其是否落入代码块或引文材料内（若仅出自代码块/引文材料则拒绝写入）；
+ * - 命中非引文用户原文时绑定对应消息来源并保留简短原话用于本地追溯，否则忽略非原话字符串仅关联来源。
  */
-function verifyEvidence(question: string, summary: string, quote: string, includeCorrection: boolean): QuoteContext {
-  const ctx = locateQuoteContext(question, quote, includeCorrection);
-  if (ctx.inQuotedPassage) {
-    throw new ToolError('未写入，引文或材料内部的语句不能作为写入依据');
-  }
-  if (quote.length < 2 || summary.length < 2 || unsafe.test(question) || unsafe.test(quote) || unsafe.test(summary) ||
-      /[\r\n\0]/.test(quote) || /[\r\n\0]/.test(summary)) {
-    throw new ToolError('未写入，只允许本次用户提供的非敏感事实');
-  }
-
-  if (summary === quote) return ctx;
-
-  const lowerQuote = quote.toLowerCase();
-  checkNumericAndAsciiTokens(summary, lowerQuote);
-
-  const stripped = summary
-    .replace(/^(?:首选称呼|称呼|姓名|名字|个人背景|背景|身份|职业|角色|长期偏好|偏好|项目资料|项目|关于你|其他|事实)\s*[：:]\s*/g, '')
-    .replace(/(?:用户|本人|希望被称呼为|平时|习惯于?|负责|从事|使用|喜欢|偏好|经常|目前|项目|代号|关于|是|为|的|在|叫|喊|有|和|与|及|了)/g, '')
-    .replace(/[\s。，,、.!?！？:：;；"'“”‘’「」『』（）()\[\]【】\-—_]+/g, '');
-  if (!stripped) {
-    throw new ToolError('未写入，概括缺少实质事实内容，请保留具体信息。');
-  }
-  const chars = [...stripped.toLowerCase()];
-  const matched = chars.filter((ch) => lowerQuote.includes(ch)).length;
-  const ratio = matched / chars.length;
-  const hasAnchor = chars.length === 1
-    ? lowerQuote.includes(chars[0]!)
-    : Array.from({ length: chars.length - 1 }, (_, i) => chars[i]! + chars[i + 1]!)
-        .some((bi) => lowerQuote.includes(bi));
-  if (ratio < 0.75 || !hasAnchor) {
-    throw new ToolError('未写入，概括内容与原话依据不一致或引入了未提及的信息，请紧扣用户原话概括。');
-  }
-  return ctx;
-}
-
-const bioFramingWords = /(?:用户|本人|希望被称呼为|希望被称为|被称为|被叫作|称呼为|平时|习惯于?|目前|现在|当前|近期|最近|主要|长期|正在|负责|从事|担任|关注|重视|偏好|喜欢|经常|交流方式|沟通方式|沟通风格|工作方向|个人背景|背景|简介|以及|并且|同时|也|和|与|及|是|为|的|在|叫|喊|有|了|对|于|较|更|很|常|会|可|能|将|被)/g;
-
-/**
- * 校验「关于你」简介更新的客观依据：
- * - 允许复用当前已受信任的简介内容（currentBio）并进行自然整理、合并和重组；
- * - 新增或变更的事实必须具备本轮真实原话依据（quote），禁止凭空捏造或引入新数字/英文标识；
- * - 清空简介仅允许在用户明确要求遗忘/移除/清空时执行。
- */
-function verifyAboutEvidence(question: string, currentBio: string, nextBio: string, quote: string): QuoteContext {
-  const ctx = locateQuoteContext(question, quote, true, true);
-  if (ctx.inQuotedPassage) {
-    throw new ToolError('未写入，引文或材料内部的语句不能作为写入依据');
-  }
-  if (quote.length < 2 || unsafe.test(question) || unsafe.test(quote) || unsafe.test(nextBio) ||
-      /[\r\n\0]/.test(quote) || nextBio.includes('\0')) {
-    throw new ToolError('未写入，只允许本次用户提供的非敏感事实');
+function resolveOptionalQuote(
+  inputs: readonly DeliveredUserInput[],
+  rawQuote: string | undefined,
+): { source: Reference; evidence?: string } {
+  const latest = inputs.at(-1);
+  if (!latest) throw new ToolError('缺少有效的本轮用户输入来源');
+  const quote = rawQuote?.trim();
+  if (!quote) return { source: latest.source };
+  if (/[\r\n\0]/.test(quote) || unsafe.test(quote)) {
+    throw new ToolError('未写入，只允许保存非敏感事实');
   }
 
-  if (!nextBio) {
-    if (!currentBio.trim()) {
-      throw new ToolError('「关于你」当前已为空');
-    }
-    if (!ctx.authorizedSpan || !removalIntentPattern.test(ctx.authorizedSpan)) {
-      throw new ToolError('清空「关于你」简介仅允许在用户明确要求移除或清空时执行');
-    }
-    return ctx;
-  }
-
-  if (nextBio.length < 2) {
-    throw new ToolError('未写入，简介内容过短');
-  }
-
-  const trustedLower = (currentBio + '\n' + quote).toLowerCase();
-  checkNumericAndAsciiTokens(nextBio, trustedLower);
-
-  // 对未原样出现在 currentBio 中的新增分句校验客观依据锚点，防止脱离原话凭空编造用户画像。
-  const currentNorm = normalizeNote(currentBio);
-  const newSegments = nextBio
-    .split(/[\r\n。！？；;，,]+/)
-    .map((s) => s.trim())
-    .filter((s) => {
-      const norm = normalizeNote(s);
-      return norm.length >= 2 && (!currentNorm || !currentNorm.includes(norm));
-    });
-
-  if (newSegments.length) {
-    const stripped = newSegments.join('')
-      .replace(bioFramingWords, '')
-      .replace(/[\s。，,、.!?！？:：;；"'“”‘’「」『』（）()\[\]【】\-—_]+/g, '');
-    if (stripped.length >= 2) {
-      const chars = [...stripped.toLowerCase()];
-      const matched = chars.filter((ch) => trustedLower.includes(ch)).length;
-      const ratio = matched / chars.length;
-      const hasAnchor = Array.from({ length: chars.length - 1 }, (_, i) => chars[i]! + chars[i + 1]!)
-        .some((bi) => trustedLower.includes(bi));
-      if (ratio < 0.45 || !hasAnchor) {
-        throw new ToolError('未写入，新增简介内容缺少本轮用户原话依据，请勿凭空编造未提及的用户信息。');
+  let matchedQuotedOnly = false;
+  for (let i = inputs.length - 1; i >= 0; i--) {
+    const item = inputs[i]!;
+    let foundOutside = false;
+    for (const block of outsideCodeBlocks(item.text)) {
+      const ranges = findQuotedRanges(block);
+      const masked = maskRanges(block, ranges);
+      let idx = block.indexOf(quote);
+      while (idx >= 0) {
+        const end = idx + quote.length;
+        const inPassage = ranges.some((q) => idx < q.end && end > q.start && isQuotedPassage(masked, q));
+        if (!inPassage) {
+          foundOutside = true;
+          break;
+        }
+        matchedQuotedOnly = true;
+        idx = block.indexOf(quote, idx + 1);
       }
+      if (foundOutside) break;
     }
+    if (foundOutside) return { source: item.source, evidence: quote };
+    if (item.text.includes(quote)) matchedQuotedOnly = true;
   }
 
-  return ctx;
-}
-
-function canForget(question: string, note: Note, notes: Note[]) {
-  // 不能仅凭模型选择的 ref 删除。需要本轮命令中的目标能唯一对应原记录。
-  const target = removal.exec(question.trim())?.[1]?.split(/[，,。；;！!\n]/)[0];
-  if (!target || /全部|所有|全都|一切|all\b|[?？]/i.test(question)) return false;
-  const key = target.replace(/^(?:关于|我的|我那条|有关|那条|这条|the )+/i, '')
-    .replace(/(?:的|相关|这条|那条|记忆|记录|背景|资料|这一条|那一条|吧|[。.!！\s])+$/g, '')
-    .replace(/[「」“”"']/g, '').trim().toLowerCase();
-  if (key.length < 2) return false;
-  const matches = notes.filter((n) =>
-    n.text.toLowerCase().includes(key) ||
-    categories[n.category].toLowerCase() === key);
-  return matches.length === 1 && matches[0]?.id === note.id;
+  if (matchedQuotedOnly) {
+    throw new ToolError('未写入，引文或代码块材料内部的语句不能作为写入依据');
+  }
+  return { source: latest.source };
 }
 
 export const pageFields = {
@@ -399,33 +176,44 @@ export interface MemoryChange {
 }
 
 export interface MemoryTask {
-  question: string;
-  source: Reference;
+  /** 向后兼容单轮输入；提供 userInputs 时始终以动态实际送达列表为准。 */
+  question?: string;
+  source?: Reference;
+  userInputs?: () => readonly DeliveredUserInput[];
   issue: (key: string) => string;
   refs: ReadonlyMap<string, string>;
   onChange?: (change: MemoryChange) => void;
   confirm?: (note: Note, signal: AbortSignal) => Promise<boolean>;
+  confirmWrite?: (request: MemoryWriteConfirmation, signal: AbortSignal) => Promise<boolean>;
   /** 本次实际模型请求是否完整包含了当前已有「关于你」简介（空简介可正常创建）。 */
   aboutComplete?: () => boolean;
 }
 
 export function memoryTools(book: Notebook, task: MemoryTask) {
-  const { question, source, issue, refs } = task;
-  const privateTurn = noRetention(question);
-  let approved: string | undefined;
+  const { issue, refs } = task;
+  const fallbackInputs: DeliveredUserInput[] = task.question !== undefined && task.source
+    ? [{ text: task.question, source: task.source }]
+    : [];
+  const deliveredInputs = (): readonly DeliveredUserInput[] => task.userInputs ? task.userInputs() : fallbackInputs;
+  const isPrivateTurn = () => deliveredInputs().some((u) => noRetention(u.text));
+  const hasUntrustedInput = () => deliveredInputs().some((u) => hasUntrustedQuoteOrCode(u.text));
+
+  let approvedDeletion: { id: string; updated: number; revision: string } | undefined;
+  let approvedWrite: { token: string; revision: string } | undefined;
+
   const read = { writes: false, network: false, independent: true };
   const write = { writes: true, network: false };
   const ref = { type: 'string', maxLength: 12 } as const;
   const textField = {
     type: 'string',
     maxLength: 400,
-    description: '精简客观的具体事实，保留否定与限定语义',
+    description: '精简客观的具体事实，忠实保留主语、否定与限定语义',
   } as const;
   const quoteField = {
     type: 'string',
     maxLength: 600,
     optional: true,
-    description: '本轮用户连续原话依据（概括时必填）',
+    description: '可选：辅助本地追溯的简短本轮用户原话，可省略',
   } as const;
   const categoryField = {
     type: 'string',
@@ -433,6 +221,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     optional: true,
     description: 'project（项目或具体资料）、other（其他，默认）',
   } as const;
+
   let revision = book.read().revision;
   const touched = new Set<string>();
   const modified = new Set<string>();
@@ -473,12 +262,38 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
       summary: label,
     };
   }
-  function remember(value: string, quoteValue: string | undefined, type: string | undefined, old?: Note) {
+
+  function writeToken(id: string, args: Readonly<Record<string, unknown>>): string {
+    return JSON.stringify([id, args.ref ?? null, args.text ?? null, args.category ?? null, args.quote ?? null]);
+  }
+
+  function consumeWriteApproval(id: string, args: Readonly<Record<string, unknown>>): boolean {
+    const expected = writeToken(id, args);
+    const matched = approvedWrite?.token === expected && approvedWrite.revision === revision;
+    approvedWrite = undefined;
+    return matched;
+  }
+
+  function checkSensitive(text: string, inputs: readonly DeliveredUserInput[], allowNewlines = false) {
+    if ((!allowNewlines && /[\r\n\0]/.test(text)) || text.includes('\0') ||
+        unsafe.test(text) || inputs.some((u) => unsafe.test(u.text))) {
+      throw new ToolError('未写入，只允许保存非敏感事实');
+    }
+  }
+
+  function prepareNoteWrite(
+    value: string,
+    quoteValue: string | undefined,
+    type: string | undefined,
+    old?: Note,
+  ) {
     const state = enabled();
-    if (privateTurn) throw new ToolError('本轮用户要求不保存记忆');
+    if (isPrivateTurn()) throw new ToolError('本轮用户要求不保存记忆');
+    const inputs = deliveredInputs();
     const summary = value.trim();
-    const quote = (quoteValue ?? value).trim();
-    const ctx = verifyEvidence(question, summary, quote, Boolean(old));
+    if (summary.length < 2) throw new ToolError('未写入，内容过短');
+    checkSensitive(summary, inputs, false);
+    const { source, evidence } = resolveOptionalQuote(inputs, quoteValue);
 
     if (old && touched.has(old.id)) throw new ToolError('该条记忆本轮已经处理');
     if (type !== undefined && !Object.hasOwn(categories, type)) throw new ToolError(categoryField.description);
@@ -487,25 +302,63 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     if (old && old.category !== 'other' && targetCategory !== 'other' && targetCategory !== old.category) {
       throw new ToolError('未更新，不能跨类别改写已有记录，请确认目标或新建保存');
     }
+    const needsConfirm = !state.learn || hasUntrustedInput() || old?.origin === 'manual';
+    return { state, summary, source, evidence, targetCategory, old, needsConfirm };
+  }
 
-    const authorizedSpan = ctx.authorizedSpan;
-    const explicitForManual = Boolean(authorizedSpan) && updateIntentPattern.test(authorizedSpan!);
-    const isExplicit = old?.origin === 'manual' ? explicitForManual : Boolean(authorizedSpan);
+  function prepareAboutWrite(nextTextRaw: string, quoteRaw: string | undefined) {
+    const state = enabled();
+    if (isPrivateTurn()) throw new ToolError('本轮用户要求不保存记忆');
+    if (state.about.trim() && task.aboutComplete && !task.aboutComplete()) {
+      throw new ToolError('未更新，当前「关于你」简介未完整进入本次对话上下文，为避免丢失未展示的原内容，禁止覆盖简介。请提示用户在「设置 → 个性化」中直接编辑完整简介。');
+    }
+    const inputs = deliveredInputs();
+    const nextBio = nextTextRaw.replace(/\r\n?/g, '\n').trim();
+    if (nextBio.length > 0 && nextBio.length < 2) throw new ToolError('未写入，简介内容过短');
+    checkSensitive(nextBio, inputs, true);
+    const { source, evidence } = resolveOptionalQuote(inputs, quoteRaw);
+    const check = book.inspectAboutUpdate(nextBio);
+    const needsConfirm = check.changed && (
+      !state.learn ||
+      hasUntrustedInput() ||
+      check.clearing ||
+      check.missingManual.length > 0 ||
+      check.revivedRemoved.length > 0
+    );
+    return { state, nextBio, source, evidence, check, needsConfirm };
+  }
 
-    if (!state.learn && !isExplicit) {
-      throw new ToolError('自动了解已关闭，仅接受用户明确要求的保存或更正');
+  function remember(
+    id: string,
+    args: Readonly<Record<string, unknown>>,
+    value: string,
+    quoteValue: string | undefined,
+    type: string | undefined,
+    old?: Note,
+  ) {
+    const confirmed = consumeWriteApproval(id, args);
+    const { state, summary, source, evidence, targetCategory, needsConfirm } = prepareNoteWrite(value, quoteValue, type, old);
+    if (needsConfirm && !confirmed) {
+      throw new ToolError(
+        !state.learn
+          ? '自动了解已关闭，需经用户确认后才能写入记忆'
+          : old?.origin === 'manual'
+            ? '该条记录由用户手动维护，变更需经用户确认'
+            : '当前消息包含引文或代码块材料，写入记忆需经用户确认',
+      );
     }
 
     let note: Note | undefined;
     try {
       note = book.remember(state, {
         text: summary,
-        evidence: quote,
-        origin: isExplicit ? 'explicit' : 'learned',
+        ...(evidence && { evidence }),
+        origin: confirmed ? 'explicit' : 'learned',
         source,
         old,
         section: 'memory',
         category: targetCategory,
+        confirmed,
       });
     } catch (err) {
       throw new ToolError(err instanceof Error ? err.message : '未能写入记忆');
@@ -514,33 +367,32 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     return record(old ? '已更新记忆' : '已保存记忆', note, !old);
   }
 
-  function updateAboutBio(nextTextRaw: string, quoteRaw: string) {
-    const state = enabled();
-    if (privateTurn) throw new ToolError('本轮用户要求不保存记忆');
-    if (state.about.trim() && task.aboutComplete && !task.aboutComplete()) {
-      throw new ToolError('未更新，当前「关于你」简介未完整进入本次对话上下文，为避免丢失未展示的原内容，禁止覆盖简介。请提示用户在「设置 → 个性化」中直接编辑完整简介。');
+  function updateAboutBio(args: Readonly<Record<string, unknown>>, nextTextRaw: string, quoteRaw: string | undefined) {
+    const confirmed = consumeWriteApproval(memoryIds.updateAbout, args);
+    const { state, nextBio, source, evidence, check, needsConfirm } = prepareAboutWrite(nextTextRaw, quoteRaw);
+    if (!check.changed) {
+      return { data: { changed: false, message: '关于你已是最新内容' }, summary: '关于你无需更新' };
     }
-    const nextBio = nextTextRaw.replace(/\r\n?/g, '\n').trim();
-    const quote = quoteRaw.trim();
-    const ctx = verifyAboutEvidence(question, state.about, nextBio, quote);
-
-    const authorizedSpan = ctx.authorizedSpan;
-    const isExplicit = Boolean(authorizedSpan);
-    const allowOverwriteManual = Boolean(authorizedSpan) && updateIntentPattern.test(authorizedSpan!);
-    const isRemoval = Boolean(authorizedSpan) && removalIntentPattern.test(authorizedSpan!) && nextBio.length < state.about.trim().length;
-
-    if (!state.learn && !isExplicit) {
-      throw new ToolError('自动了解已关闭，仅接受用户明确要求的保存、更正或移除');
+    if (needsConfirm && !confirmed) {
+      throw new ToolError(
+        !state.learn
+          ? '自动了解已关闭，需经用户确认后才能更新简介'
+          : check.missingManual.length > 0
+            ? `用户已手动修改过「关于你」（如“${check.missingManual[0]}”），变更手改内容需经用户确认`
+            : check.revivedRemoved.length > 0
+              ? '简介不能恢复用户已移除或纠正的旧内容'
+              : '当前简介变更需经用户确认',
+      );
     }
 
     let outcome;
     try {
       outcome = book.updateAbout(state, {
         text: nextBio,
-        evidence: quote,
-        origin: isExplicit ? 'explicit' : 'learned',
+        ...(evidence && { evidence }),
+        origin: confirmed ? 'explicit' : 'learned',
         source,
-        allowOverwriteManual,
+        confirmed,
       });
     } catch (err) {
       throw new ToolError(err instanceof Error ? err.message : '未能更新关于你');
@@ -552,7 +404,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
 
     revision = book.read().revision;
     const label = !outcome.existsNow ? '已清空关于你' : '已更新关于你';
-    task.onChange?.({ label, section: 'about', ...(isRemoval && !outcome.existsNow && { forgotten: true }) });
+    task.onChange?.({ label, section: 'about', ...(!outcome.existsNow && { forgotten: true }) });
     return {
       data: {
         changed: true,
@@ -630,36 +482,35 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
         text: {
           type: 'string',
           maxLength: 4000,
-          description: '更新后的完整「关于你」简介（几个自然段，精简连贯；可整合保留已有受信任背景）',
+          description: '更新后的完整「关于你」简介（几个自然段，精简连贯；保留已有受信任背景与用户手改内容）',
         },
-        quote: {
-          type: 'string',
-          maxLength: 600,
-          description: '本轮用户连续原话依据（逐字复制，用于支撑新增、更正或移除的内容）',
-        },
+        quote: quoteField,
       },
-      description: '维护「关于你」用户简介（称呼、长期身份、主要工作、长期目标与稳定偏好），持续整合去重与更新过时信息。项目代号、设备参数等具体细节改用 memory.save。无值得更新的新信息勿调用。',
-      execute: (input) => updateAboutBio(input.text, input.quote),
+      description: '维护「关于你」用户简介（称呼、长期身份、主要工作、长期目标与稳定偏好），持续整合去重与更新过时信息。项目代号、设备参数或具体备忘改用 memory.save。无值得更新的新信息勿调用。',
+      execute: (input) => updateAboutBio(input, input.text, input.quote),
     }),
     defineTool({
       id: memoryIds.save, title: '保存记忆', effects: write,
       fields: { text: textField, quote: quoteField, category: categoryField },
-      description: '保存具体事实到按需记忆（如项目代号、设备参数、路径等，不默认带入无关对话）。个人整体简介用 memory.update_about。概括时在 quote 附原话；不存已知、他人、假设、临时与敏感信息。',
-      execute: (input) => remember(input.text, input.quote, input.category),
+      description: '保存具体事实到按需记忆（如项目代号、设备参数、路径或备忘等，不默认带入无关对话）。个人整体简介用 memory.update_about。可自然概括（quote 可省略），不存已知、他人、假设、临时与敏感信息。',
+      execute: (input) => remember(memoryIds.save, input, input.text, input.quote, input.category),
     }),
     defineTool({
       id: memoryIds.update, title: '更新记忆', effects: write,
       fields: { ref, text: textField, quote: quoteField, category: categoryField },
-      description: '更新已检索的按需记忆记录。manual 手改条仅用户明确更正时可改。',
-      execute: (input) => remember(input.text, input.quote, input.category, resolve(input.ref)),
+      description: '更新已检索的按需记忆记录。修改用户手动维护的记录时需用户确认。',
+      execute: (input) => remember(memoryIds.update, input, input.text, input.quote, input.category, resolve(input.ref)),
     }),
     defineTool({
       id: memoryIds.forget, title: '遗忘记忆', effects: write, fields: { ref },
-      description: '仅在用户明确要求遗忘唯一一条按需记忆时按 ref 删除，禁止批量删除。',
+      description: '仅在用户明确要求遗忘单条按需记忆时先检索并按 ref 删除，目标不明确先澄清，禁止批量删除。',
       execute(input) {
         const note = deletion(input.ref);
-        if (approved !== note.id) throw new ToolError('未确认删除');
-        approved = undefined;
+        if (!approvedDeletion || approvedDeletion.id !== note.id ||
+            approvedDeletion.updated !== note.updated || approvedDeletion.revision !== revision) {
+          throw new ToolError('未确认删除');
+        }
+        approvedDeletion = undefined;
         book.change(revision, { type: 'delete', id: note.id });
         const receipt = record('已删除记忆', note, false, true);
         return {
@@ -675,30 +526,106 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     }),
   );
 
-  // 工具可见性、执行权限与运行时指令共用同一写入边界，确保不出现开放写工具却提示无写入权限的矛盾。
-  const canWrite = () => book.read().learn || hasExplicitWrite(question);
-  const canUpdateAbout = () => book.read().learn || hasExplicitWrite(question, true);
   function deletion(key: string) {
     const note = resolve(key);
-    if (touched.has(note.id) || !canForget(question, note, enabled().notes)) {
-      throw new ToolError('未删除，请明确指定唯一的一条记忆');
+    if (touched.has(note.id)) {
+      throw new ToolError('该条记忆本轮已经处理');
     }
     return note;
   }
+
   async function approveDeletion(key: string, signal: AbortSignal) {
-    approved = undefined;
+    approvedDeletion = undefined;
     const note = deletion(key);
-    if (!await task.confirm?.(note, signal) || signal.aborted || deletion(key).id !== note.id) return false;
-    approved = note.id;
+    if (!await task.confirm?.(note, signal) || signal.aborted) return false;
+    const rechecked = deletion(key);
+    if (rechecked.id !== note.id || rechecked.updated !== note.updated) return false;
+    approvedDeletion = { id: note.id, updated: note.updated, revision };
     return true;
   }
+
+  function policy(id: string, args?: Readonly<Record<string, unknown>>): boolean | 'ask' {
+    if (!book.read().enabled) return false;
+    if (id === memoryIds.search || id === memoryIds.read) return true;
+    if (id === memoryIds.forget) return args ? 'ask' : true;
+    if (id !== memoryIds.save && id !== memoryIds.update && id !== memoryIds.updateAbout) return false;
+    if (!args) return book.read().learn ? true : 'ask';
+    try {
+      if (id === memoryIds.save) {
+        return prepareNoteWrite(String(args.text ?? ''), args.quote as string | undefined, args.category as string | undefined).needsConfirm ? 'ask' : true;
+      }
+      if (id === memoryIds.update) {
+        const old = resolve(String(args.ref ?? ''));
+        return prepareNoteWrite(String(args.text ?? ''), args.quote as string | undefined, args.category as string | undefined, old).needsConfirm ? 'ask' : true;
+      }
+      return prepareAboutWrite(String(args.text ?? ''), args.quote as string | undefined).needsConfirm ? 'ask' : true;
+    } catch {
+      // 参数或前置条件不满足时直接交由 execute 返回确定性 ToolError，避免弹出无效确认框。
+      return true;
+    }
+  }
+
+  async function approve(id: string, args: Readonly<Record<string, unknown>>, signal: AbortSignal): Promise<boolean> {
+    if (id === memoryIds.forget) return approveDeletion(String(args.ref ?? ''), signal);
+    approvedWrite = undefined;
+    let request: MemoryWriteConfirmation;
+    let oldId: string | undefined;
+    let oldUpdated: number | undefined;
+
+    if (id === memoryIds.save) {
+      const prepared = prepareNoteWrite(String(args.text ?? ''), args.quote as string | undefined, args.category as string | undefined);
+      request = {
+        action: 'save',
+        revision: prepared.state.revision,
+        after: prepared.summary,
+        category: prepared.targetCategory,
+      };
+    } else if (id === memoryIds.update) {
+      const old = resolve(String(args.ref ?? ''));
+      const prepared = prepareNoteWrite(String(args.text ?? ''), args.quote as string | undefined, args.category as string | undefined, old);
+      oldId = old.id;
+      oldUpdated = old.updated;
+      request = {
+        action: 'update',
+        revision: prepared.state.revision,
+        before: old.text,
+        after: prepared.summary,
+        category: prepared.targetCategory,
+        note: old.id,
+        updated: old.updated,
+      };
+    } else if (id === memoryIds.updateAbout) {
+      const prepared = prepareAboutWrite(String(args.text ?? ''), args.quote as string | undefined);
+      request = {
+        action: 'update_about',
+        revision: prepared.state.revision,
+        ...(prepared.check.currentText && { before: prepared.check.currentText }),
+        after: prepared.check.nextText,
+      };
+    } else {
+      return false;
+    }
+
+    if (!await task.confirmWrite?.(request, signal) || signal.aborted) return false;
+    // 确认后复查版本，避免确认期间设置页修改被覆盖。
+    const latest = enabled();
+    if (latest.revision !== request.revision) throw new ToolError('记忆已在其他地方变更，请重新发送');
+    if (oldId !== undefined) {
+      const latestNote = latest.notes.find((n) => n.id === oldId);
+      if (!latestNote || latestNote.updated !== oldUpdated) {
+        throw new ToolError('目标记忆已更新，请重新检索后再操作');
+      }
+    }
+    approvedWrite = { token: writeToken(id, args), revision: latest.revision };
+    return true;
+  }
+
   function available(id: string, writable: boolean) {
     if (!book.read().enabled) return false;
     if (id === memoryIds.search || id === memoryIds.read) return true;
-    if (!writable || privateTurn) return false;
-    if (id === memoryIds.forget) return true;
-    if (id === memoryIds.updateAbout) return canUpdateAbout();
-    return (id === memoryIds.save || id === memoryIds.update) && canWrite();
+    if (!writable || isPrivateTurn()) return false;
+    return id === memoryIds.forget || id === memoryIds.updateAbout || id === memoryIds.save || id === memoryIds.update;
   }
-  return { tools, current, modified, available, approveDeletion };
+
+  return { tools, current, modified, available, policy, approve, approveDeletion };
 }

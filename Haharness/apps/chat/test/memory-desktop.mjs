@@ -83,11 +83,49 @@ export async function checkMemory3Desktop(page, app, restart) {
               name: 'memory_update_about',
               arguments: JSON.stringify({
                 text: '用户希望被称为小竹，目前担任产品经理，正在开发星舟应用。\n\n用户重视简洁自然的产品体验，喜欢直接、有独立判断的交流方式，近期正在学习日语。',
-                quote: '我最近正在学习日语',
               }),
             },
           }];
           return new Response('data: ' + JSON.stringify({ model: 'offline', choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n');
+        }
+        if (userText.includes('我平时喜欢喝乌龙茶') && last.role === 'user') {
+          const tool_calls = [{
+            index: 0, id: 'm3-tea', type: 'function',
+            function: {
+              name: 'memory_save',
+              arguments: JSON.stringify({ text: '平时喜欢喝乌龙茶', category: 'other' }),
+            },
+          }];
+          return new Response('data: ' + JSON.stringify({ model: 'offline', choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n');
+        }
+        if (userText.includes('请把我的职业方向更新成产品架构师') && last.role === 'user') {
+          const tool_calls = [{
+            index: 0, id: 'm3-arch', type: 'function',
+            function: {
+              name: 'memory_update_about',
+              arguments: JSON.stringify({
+                text: '用户希望被称为小竹，目前是产品架构师，长期负责产品设计与交互体验。',
+              }),
+            },
+          }];
+          return new Response('data: ' + JSON.stringify({ model: 'offline', choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n');
+        }
+        if (userText.includes('请把星舟那条记忆删掉') && last.role === 'user') {
+          const tool_calls = [{
+            index: 0, id: 'm3-find', type: 'function',
+            function: { name: 'memory_search', arguments: JSON.stringify({ query: '云帆' }) },
+          }];
+          return new Response('data: ' + JSON.stringify({ model: 'offline', choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n');
+        }
+        if (userText.includes('请把星舟那条记忆删掉') && last.role === 'tool' && last.tool_call_id === 'm3-find') {
+          const found = JSON.parse(last.content)?.data?.items?.[0]?.ref;
+          const tool_calls = found ? [{
+            index: 0, id: 'm3-del', type: 'function',
+            function: { name: 'memory_forget', arguments: JSON.stringify({ ref: found }) },
+          }] : [];
+          if (tool_calls.length) {
+            return new Response('data: ' + JSON.stringify({ model: 'offline', choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n');
+          }
         }
         return new Response(new ReadableStream({
           start(controller) {
@@ -263,7 +301,7 @@ export async function checkMemory3Desktop(page, app, restart) {
   assert.match(JSON.stringify(offReq.messages), /默认先给结论/);
   assert.ok(!offReq.tools.some((t) => t.startsWith('memory_')), '关闭个人记忆后不得开放 memory 工具');
 
-  // 重新开启个人记忆，关闭自动了解：有简介，普通陈述不开放 memory_update_about / memory_save
+  // 重新开启个人记忆，关闭自动了解：普通陈述不得自动落库（弹窗拒绝不写），自然表达经确认框核对后写入，把字句删单条进入确认框
   await settingsBtn().click();
   await dialog().locator('.settings-banner').getByRole('button', { name: '前往开启' }).click();
   await dialog().getByRole('switch', { name: '使用个人记忆' }).click();
@@ -275,21 +313,53 @@ export async function checkMemory3Desktop(page, app, restart) {
   await page.locator('.intro').waitFor();
   await input().fill('我平时喜欢喝乌龙茶');
   await input().press('Enter');
+  const writeCard = page.getByRole('region', { name: '记忆变更确认' });
+  await writeCard.waitFor();
+  assert.match(await writeCard.innerText(), /允许保存这条个人记忆吗？[\s\S]*平时喜欢喝乌龙茶/);
+  await writeCard.getByRole('button', { name: '拒绝', exact: true }).click();
   await page.locator('.markdown strong').waitFor();
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();
-  const learnOffReq = await app.evaluate(() => globalThis.mem3Requests.at(-1));
-  assert.match(learnOffReq.messages[1].content, /关于用户\n\n用户希望被称为小竹/);
-  assert.ok(!learnOffReq.tools.includes('memory_update_about'), '关闭自动了解后普通陈述不应开放 memory_update_about');
-  assert.ok(!learnOffReq.tools.includes('memory_save'), '关闭自动了解后普通陈述不应开放 memory_save');
+  const afterRejectState = await page.evaluate(() => window.chat.notebook());
+  assert.ok(!afterRejectState.notes.some((n) => n.text.includes('乌龙茶')), '关闭自动了解时拒绝确认不得写入记忆');
 
-  // 重启应用后验证长简介、自定义指令、按需记忆与开关持久化一致
+  // 明确自然表达更新职业（含礼貌词「请把」且省略 quote）-> 经确认框更新成功
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await input().fill('另外正式同步一下，请把我的职业方向更新成产品架构师。');
+  await input().press('Enter');
+  await writeCard.waitFor();
+  assert.match(await writeCard.innerText(), /允许更新「关于你」简介吗？[\s\S]*产品架构师/);
+  await writeCard.getByRole('button', { name: '允许本次更新', exact: true }).click();
+  await page.locator('.markdown strong').waitFor();
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  const afterApproveBio = await page.evaluate(async () => (await window.chat.notebook()).about);
+  assert.match(afterApproveBio, /产品架构师/);
+
+  // 把字句单条遗忘进入已有删除确认框并仅删除展示的那一条
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await input().fill('请把星舟那条记忆删掉');
+  await input().press('Enter');
+  const delCard = page.locator('.approval', { hasText: '允许删除这条个人记忆吗？' });
+  await delCard.waitFor();
+  assert.match(await delCard.innerText(), /项目代号：云帆/);
+  await delCard.getByRole('button', { name: '允许本次删除', exact: true }).click();
+  await page.locator('.markdown strong').waitFor();
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  const afterDelNotes = await page.evaluate(async () => (await window.chat.notebook()).notes);
+  assert.ok(!afterDelNotes.some((n) => n.text.includes('云帆')));
+  assert.ok(afterDelNotes.some((n) => n.text.includes('并发新增按需记忆')));
+
+  // 重启应用后验证更新后的简介、自定义指令、按需记忆与开关持久化一致
   const next = await restart();
   page = next.page;
   app = next.app;
   await installHook(app);
   await settingsBtn().click();
-  await dialog().locator('.about-bio', { hasText: /长期负责产品设计/ }).waitFor();
+  await dialog().locator('.about-bio', { hasText: /产品架构师/ }).waitFor();
   assert.equal(await dialog().getByLabel('自定义指令', { exact: true }).inputValue(), '默认先给结论，回答直接、保持简洁中文。');
   await tab('记忆').click();
   assert.equal(await dialog().getByRole('switch', { name: '使用个人记忆' }).getAttribute('aria-checked'), 'true');

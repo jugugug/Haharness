@@ -116,14 +116,31 @@ test('CHAT-006: 保留刚才的开头并拦截迟到输出；停止后自然续�
   db.stop('ctrl-continue');
   await stoppedJob2;
 
-  // 关闭自动学习，验证自然「接着上面写」不会凭原问题继承显式写入或联网授权
+  // 关闭自动学习，验证自然「接着上面写」不会凭原问题继承显式写入或联网授权（即便模型尝试保存，未经确认绝不自动落库）
   db.change(db.notebook().revision, { type: 'options', key: 'learn', value: false });
-  await db.ask('ctrl-continue', { type: 'send', question: '接着上面写' }, noop, noop);
-  const contReq = requests.at(-1)!;
+  let contStep = 0;
+  core.replace(generateMessage, (input) => {
+    requests.push(input);
+    contStep++;
+    if (contStep === 1) {
+      return { model: 'mock', text: '', toolCalls: [{ id: 'try-save', name: 'memory.save', arguments: JSON.stringify({ text: '写一首灯塔长诗' }) }] };
+    }
+    return { model: 'mock', text: '潮声迫近孤塔。' };
+  });
+  let contApprovals = 0;
+  await db.ask('ctrl-continue', { type: 'send', question: '接着上面写' }, (thread) => {
+    const run = thread.messages.at(-1)?.run;
+    if (run?.approval) {
+      contApprovals++;
+      db.control('ctrl-continue', run.id, { type: 'reject', ticket: run.approval.ticket });
+    }
+  }, noop);
+  const contReq = requests.at(-2)!;
   assert.match(JSON.stringify(contReq.messages), /最近未完成的本会话问答仅供按需接续/);
   assert.match(JSON.stringify(contReq.messages), /标志-POEM99/);
   assert.ok(!contReq.tools.some((tool) => tool.id.startsWith('web.')), '自然续写不得恢复旧联网授权');
-  assert.ok(!contReq.tools.some((tool) => tool.id === 'memory.save'), '自然续写不得凭旧问题继承写入授权');
+  assert.equal(contApprovals, 1, '关闭自动了解时自然续写尝试写入必须要求用户确认');
+  assert.equal(db.notebook().notes.length, 0, '自然续写未经确认不得凭旧问题自动落库');
 
   // 对照 3：停止轮若携带仅本轮文件或被删除，自然续写不重放该文件
   const stopArrived3 = Promise.withResolvers<void>();

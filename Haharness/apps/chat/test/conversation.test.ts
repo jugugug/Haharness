@@ -32,7 +32,7 @@ function createEnv(t: TestContext) {
 }
 
 test('CHAT-017 阶段二：普通问答与质疑/讨论行为原则就位，移除过宽旧限制与无关工具说明', async (t) => {
-  assert.equal(instructionVersion, 'chat-7.0.0');
+  assert.equal(instructionVersion, 'chat-7.1.0');
   const { db, requests } = createEnv(t);
 
   // Flash 空白新会话普通问答
@@ -48,9 +48,11 @@ test('CHAT-017 阶段二：普通问答与质疑/讨论行为原则就位，移�
   assert.match(flashSys, /追问此前按要求省略的细节，直接补充/);
   assert.match(flashSys, /不再沿用已作废的决定/);
 
-  // 移除遗留过宽限制与孤立旧句
+  // 移除遗留过宽限制、孤立旧句与固定工具查找顺序限制
   assert.doesNotMatch(flashSys, /不要主动纠正或评价上一条回答/);
   assert.doesNotMatch(flashSys, /只写公开行动，不写推理/);
+  assert.doesNotMatch(flashSys, /第一步用 agent\.find|只有涉及用户个人资料或过往对话才查记忆/);
+  assert.match(flashSys, /按问题需要自主决定查找顺序/);
 
   // 空库无附件无联网场景不注入无关模块说明
   assert.doesNotMatch(flashSys, /attachment\.list|attachment\.read|vision\.inspect/);

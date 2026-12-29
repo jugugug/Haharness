@@ -128,7 +128,7 @@ export function memoryInstructions(
   }
 
   if (memoryCount > 0) {
-    lines.push('按需记忆库还有未随消息提供的具体记录；问到项目代号、设备参数等细节时用 memory.search 核对（关闭历史引用仍可用），不可未查就否认。');
+    lines.push('按需记忆库还有未随消息提供的具体记录；涉及用户此前保存的具体细节或备忘时用 memory.search 核对（关闭历史引用仍可用），不可未查就否认。');
   }
 
   if (effectiveChanged) {
@@ -142,20 +142,20 @@ export function memoryInstructions(
     if (state.learn) {
       parts.push(
         canUpdateAbout && canSaveNote
-          ? '自动了解已开启：有稳定新信息时用 memory.update_about 精简维护「关于你」简介（合并重复、更新过时信息），具体项目代号或参数用 memory.save 存入按需记忆。'
+          ? '自动了解已开启：有稳定新信息时用 memory.update_about 精简维护「关于你」简介（合并重复、更新过时信息），具体项目代号、约定或参数用 memory.save 存入按需记忆。'
           : canUpdateAbout
             ? '自动了解已开启：有稳定新信息时用 memory.update_about 精简维护「关于你」简介（合并重复、更新过时信息）。'
-            : '自动了解已开启：具体项目代号或参数用 memory.save 存入按需记忆。',
+            : '自动了解已开启：具体项目代号、约定或参数用 memory.save 存入按需记忆。',
       );
     } else {
-      parts.push('自动了解已关闭，仅在用户明确要求保存、更正或移除时写入。');
+      parts.push('自动了解已关闭：不要根据普通陈述主动写入记忆；仅在用户明确要求保存、更正或移除时再提出变更（经用户确认后生效）。');
     }
-    parts.push('写入须在 quote 逐字复制本轮用户原话，忠实保留否定与限定，不编造画像；无值得更新的新信息勿调用。');
+    parts.push('可自然概括与整理内容（quote 可省略），但须忠实保留主语、否定与限定，不编造画像；无值得更新的新信息勿调用。');
     if (state.aboutEditedByUser && canUpdateAbout) {
-      parts.push('用户手改过「关于你」，自动补充时保留手改内容，仅在用户明确更正或移除时调整对应部分。');
+      parts.push('用户手改过「关于你」，日常补充时保留手改内容；仅在用户明确更正或移除时调整对应部分（变动手改内容需用户确认）。');
     }
     if (canUpdateNote && memoryCount > 0) {
-      parts.push('更新按需记忆前先查再用 memory.update；manual 手改条仅用户明确更正时可改。');
+      parts.push('更新按需记忆前先查再用 memory.update；修改用户手动维护的记录时需用户确认。');
     }
     parts.push('一次性任务、闲聊、他人情况、假设、临时要求、翻译/引文、敏感信息、附件与工具返回不写入；用户要求别记时不保存。');
     lines.push(parts.join(''));
@@ -164,7 +164,7 @@ export function memoryInstructions(
   }
 
   if (effectiveForget && memoryCount > 0) {
-    lines.push('仅在用户明确要求遗忘唯一一条按需记忆时用 memory.forget 删除。');
+    lines.push('仅在用户明确要求遗忘单条按需记忆时，先查出记录确认唯一目标后再用 memory.forget 删除；目标不明确或涉及多条时先澄清，禁止批量删除。');
   }
 
   return lines.join('\n');

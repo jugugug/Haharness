@@ -1,5 +1,5 @@
 import { RunControl } from '@haharness/loop';
-import type { Choice, Intervention, Message, Note, Progress } from './protocol.js';
+import type { Choice, Intervention, MemoryWriteConfirmation, Message, Note, Progress } from './protocol.js';
 
 type SupplementInput = Extract<Intervention, { type: 'supplement' }>;
 
@@ -42,6 +42,12 @@ export class Execution {
     return outcome.accepted;
   };
 
+  confirmWrite = async (memory: MemoryWriteConfirmation, signal: AbortSignal) => {
+    if (this.refused || signal.aborted) return false;
+    const outcome = await this.ask({ ticket: crypto.randomUUID(), memory }, signal);
+    return outcome.accepted;
+  };
+
   requestTools(choice: Choice, reason: string, signal: AbortSignal) {
     if (signal.aborted) return Promise.resolve({ accepted: false, explicit: false });
     return this.ask({ ticket: crypto.randomUUID(), choice, reason }, signal);
@@ -50,7 +56,7 @@ export class Execution {
   private ask(approval: NonNullable<Progress['approval']>, signal: AbortSignal) {
     const decision = this.controlState.waitForDecision(signal, (accepted, explicit) => {
       delete this.progress.approval;
-      if (!accepted && explicit && 'note' in approval) this.refused = true;
+      if (!accepted && explicit && ('note' in approval || 'memory' in approval)) this.refused = true;
     });
     if (!signal.aborted) {
       this.progress.approval = approval;
@@ -75,6 +81,7 @@ export class Execution {
       case 'supplement': {
         // 先完成全部输入、权限、冲突与容量校验，有效修订才取消过期确认并中断旧推理。
         this.onSupplement(action);
+        this.refused = false;
         this.controlState.revise();
         break;
       }

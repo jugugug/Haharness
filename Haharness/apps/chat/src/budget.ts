@@ -5,7 +5,7 @@ import type { Background } from './chat.js';
 
 export function discoveryHint(tools: readonly ToolDescription[]) {
   return tools.some(t => t.id === 'agent.find')
-    ? '\n先判断资料来源。查询本地业务记录、专业服务或产品指南，若没有对应工具，第一步用 agent.find 查具体用途。只有涉及用户个人资料或过往对话才查记忆和聊天记录。没有合适结果时说明限制。'
+    ? '\n按问题需要自主决定查找顺序：查本地业务记录、专业服务、操作指南或未直接提供的工具时用 agent.find；涉及用户已保存资料或过往对话时可查记忆与聊天记录。可按需核对多种来源并区分出处，无结果时说明限制。'
     : '';
 }
 

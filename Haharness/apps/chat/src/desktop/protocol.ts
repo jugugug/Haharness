@@ -1,8 +1,8 @@
-import type { Reference, NotebookState, Mutation, Section } from '@haharness/memory/profile';
+import type { Reference, NotebookState, Mutation, Section, MemoryWriteConfirmation } from '@haharness/memory/profile';
 import type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort, TtsAudioFormat, TtsVoiceId } from '@haharness/model';
 export { ABOUT_PROFILE_ID, categories, memoryCategories, suggestedSection, selectAboutMemories, DEFAULT_ABOUT_BUDGET,
   type Category, type Section, type ClearScope, type Reference, type Note,
-  type Preferences, type NotebookState, type Mutation, type AboutSelection } from '@haharness/memory/profile';
+  type Preferences, type NotebookState, type Mutation, type AboutSelection, type MemoryWriteConfirmation } from '@haharness/memory/profile';
 export type { DeepSeekModelId, ImageSearchHit, OcrPurpose, ReasoningEffort, TtsAudioFormat, TtsVoiceId };
 
 export interface Segment {
@@ -71,7 +71,10 @@ export interface Progress {
   step: number;
   phase: 'thinking' | 'calling_tool' | 'waiting_approval' | 'completed' | 'cancelled' | 'failed' | 'limited';
   paused?: boolean;
-  approval?: { ticket: string; note: string; updated: number } | { ticket: string; choice: Choice; reason: string };
+  approval?:
+    | { ticket: string; note: string; updated: number }
+    | { ticket: string; memory: MemoryWriteConfirmation }
+    | { ticket: string; choice: Choice; reason: string };
   planRevision?: number;
   plans?: { steps: string[]; completed: number }[];
   tasks?: TaskSnapshot[];

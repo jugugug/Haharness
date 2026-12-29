@@ -35,12 +35,14 @@ function isReference(value: unknown): value is Reference {
   const ref = value as Record<string, unknown>;
   return typeof ref.thread === 'string' && ref.thread.length > 0 &&
     typeof ref.message === 'string' && ref.message.length > 0 &&
-    (ref.updated === undefined || (typeof ref.updated === 'number' && Number.isFinite(ref.updated)));
+    (ref.updated === undefined || (typeof ref.updated === 'number' && Number.isFinite(ref.updated))) &&
+    (ref.revision === undefined || (typeof ref.revision === 'string' && ref.revision.length > 0));
 }
 
 export interface AboutProvenance {
   source: Reference;
-  evidence: string;
+  evidence?: string;
+  clauses?: string[];
 }
 
 interface AboutRecord {
@@ -71,10 +73,14 @@ function decodeProvenance(raw: unknown): AboutProvenance[] {
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
-    if (!isReference(rec.source) || typeof rec.evidence !== 'string') continue;
-    const evidence = rec.evidence.trim();
-    if (!evidence) continue;
-    items.push({ source: rec.source, evidence });
+    if (!isReference(rec.source)) continue;
+    const evidence = typeof rec.evidence === 'string' && rec.evidence.trim() ? rec.evidence.trim() : undefined;
+    const clauses = decodeStringList(rec.clauses);
+    items.push({
+      source: rec.source,
+      ...(evidence && { evidence }),
+      ...(clauses.length && { clauses }),
+    });
   }
   return items;
 }
@@ -177,37 +183,8 @@ function legacyAboutOrder(note: Note): number {
   }
 }
 
-const leadPrefix = /^(?:(?:用户|本人|我)(?:目前|现在|当前|平时|一般|主要|一直|长期|也|都|还)?(?:希望(?:被称为|被叫作|被称作|叫)?|被称为|被叫作|被称作|偏好|喜欢|重视|关注|习惯于?|负责|从事|担任|正在|在做|做|是|叫|喊|有|在)?|(?:以后|今后|平时)?(?:叫我|喊我|称呼我)|(?:目前|现在|当前|平时|主要|长期)(?:负责|从事|担任|正在|关注|重视|偏好|喜欢|在)?|(?:是一[名位个]?|是|为))/;
-
 function splitClauses(text: string): string[] {
   return text.split(/[\r\n。！？；;，,]+/).map((s) => s.trim()).filter(Boolean);
-}
-
-function canonicalAnchor(clause: string): string {
-  let cur = clause.trim().replace(/^[•·\-\d.、\s]+/, '').trim();
-  for (let i = 0; i < 2; i++) {
-    const next = cur.replace(leadPrefix, '').trim();
-    if (!next || next === cur) break;
-    cur = next;
-  }
-  const clean = normalizeNote(cur).length >= 2 ? cur : clause.trim();
-  return clean.slice(0, 120);
-}
-
-function extractDiffPair(oldClause: string, newClause: string): { oldCore: string; newCore: string } | undefined {
-  let prefix = 0;
-  const minLen = Math.min(oldClause.length, newClause.length);
-  while (prefix < minLen && oldClause[prefix] === newClause[prefix]) prefix++;
-  let suffix = 0;
-  while (suffix < minLen - prefix &&
-      oldClause[oldClause.length - 1 - suffix] === newClause[newClause.length - 1 - suffix]) {
-    suffix++;
-  }
-  if (prefix < 2 && suffix < 2) return undefined;
-  const oldCore = oldClause.slice(prefix, oldClause.length - suffix).trim();
-  const newCore = newClause.slice(prefix, newClause.length - suffix).trim();
-  if (normalizeNote(oldCore).length < 2 || normalizeNote(newCore).length < 2) return undefined;
-  return { oldCore: oldCore.slice(0, 120), newCore: newCore.slice(0, 120) };
 }
 
 function uniqueSegments(items: readonly string[], limit = 40): string[] {
@@ -224,73 +201,20 @@ function uniqueSegments(items: readonly string[], limit = 40): string[] {
   return out;
 }
 
-function diffBioClauses(oldText: string, newText: string): {
-  removedRaw: string[];
-  removedCores: string[];
-  addedAnchors: string[];
-} {
+function hasSegment(text: string, segment: string): boolean {
+  const needle = normalizeNote(segment);
+  return needle.length < 2 || normalizeNote(text).includes(needle);
+}
+
+function diffClauses(oldText: string, newText: string): { removed: string[]; added: string[] } {
   const oldClauses = splitClauses(oldText);
   const newClauses = splitClauses(newText);
   const oldKeys = new Set(oldClauses.map(normalizeNote));
   const newKeys = new Set(newClauses.map(normalizeNote));
-
-  const unmatchedOld = oldClauses.filter((c) => !newKeys.has(normalizeNote(c)));
-  const unmatchedNew = newClauses.filter((c) => !oldKeys.has(normalizeNote(c)));
-
-  const usedNew = new Set<number>();
-  const removedCores: string[] = [];
-  const addedAnchors: string[] = [];
-
-  for (const oldClause of unmatchedOld) {
-    let matchedIndex = -1;
-    let bestPair: { oldCore: string; newCore: string } | undefined;
-    for (let i = 0; i < unmatchedNew.length; i++) {
-      if (usedNew.has(i)) continue;
-      const pair = extractDiffPair(oldClause, unmatchedNew[i]!);
-      if (pair) {
-        matchedIndex = i;
-        bestPair = pair;
-        break;
-      }
-    }
-    if (matchedIndex >= 0 && bestPair) {
-      usedNew.add(matchedIndex);
-      removedCores.push(bestPair.oldCore);
-      addedAnchors.push(bestPair.newCore);
-    } else {
-      removedCores.push(canonicalAnchor(oldClause));
-    }
-  }
-  for (let i = 0; i < unmatchedNew.length; i++) {
-    if (!usedNew.has(i)) addedAnchors.push(canonicalAnchor(unmatchedNew[i]!));
-  }
-
   return {
-    removedRaw: unmatchedOld,
-    removedCores: uniqueSegments(removedCores),
-    addedAnchors: uniqueSegments(addedAnchors),
+    removed: uniqueSegments(oldClauses.filter((c) => !newKeys.has(normalizeNote(c)))),
+    added: uniqueSegments(newClauses.filter((c) => !oldKeys.has(normalizeNote(c)))),
   };
-}
-
-function segmentPreserved(anchor: string, text: string): boolean {
-  const normAnchor = normalizeNote(anchor);
-  if (normAnchor.length < 2) return true;
-  const normText = normalizeNote(text);
-  if (normText.includes(normAnchor)) return true;
-  if (normAnchor.length <= 8) return false;
-  const total = normAnchor.length - 1;
-  let matched = 0;
-  for (let i = 0; i < total; i++) {
-    if (normText.includes(normAnchor.slice(i, i + 2))) matched++;
-  }
-  return matched / total >= 0.6;
-}
-
-function segmentOverlap(a: string, b: string): boolean {
-  const na = normalizeNote(a);
-  const nb = normalizeNote(b);
-  if (na.length < 2 || nb.length < 2) return false;
-  return na.includes(nb) || nb.includes(na);
 }
 
 function validateMemoryNote(state: NotebookState, note: Note) {
@@ -323,15 +247,29 @@ export interface RememberInput {
   old?: Note | undefined;
   section?: Section | undefined;
   category?: Category | undefined;
+  /** 经宿主核实用户确认后为 true；关闭自动了解或变更用户手改记录时必须为 true。 */
+  confirmed?: boolean | undefined;
 }
 
 export interface UpdateAboutInput {
   text: string;
-  evidence: string;
+  evidence?: string | undefined;
   origin: 'explicit' | 'learned';
   source: Reference;
-  /** 本轮用户明确要求更正或移除已有简介内容时允许调整用户手动编辑过的对应部分 */
+  /** 经宿主核实用户确认后为 true；关闭自动了解、变更手改内容、恢复已删内容或清空简介时必须为 true。 */
+  confirmed?: boolean | undefined;
+  /** @deprecated 等同于 confirmed，仅保留向后兼容。 */
   allowOverwriteManual?: boolean | undefined;
+}
+
+export interface AboutUpdateCheck {
+  currentText: string;
+  nextText: string;
+  changed: boolean;
+  clearing: boolean;
+  editedByUser: boolean;
+  missingManual: string[];
+  revivedRemoved: string[];
 }
 
 export interface UpdateAboutResult {
@@ -423,7 +361,7 @@ export class Notebook {
     );
     const paragraphs: string[] = profile.text.trim() ? [profile.text.trim()] : [];
     const provenance: AboutProvenance[] = [...profile.provenance];
-    const seenProv = new Set(provenance.map((p) => `${p.source.message}\0${normalizeNote(p.evidence)}`));
+    const seenProv = new Set(provenance.map((p) => `${p.source.message}\0${normalizeNote(p.evidence ?? p.clauses?.join('') ?? '')}`));
     const manualAnchors: string[] = [...profile.manualSegments];
     let editedByUser = profile.editedByUser;
     let latestUpdated = profile.updated;
@@ -437,16 +375,21 @@ export class Notebook {
         existingKeys.add(normalizeNote(text));
       }
       if (item.source) {
-        const evidence = (item.evidence ?? text).trim();
-        const provKey = `${item.source.message}\0${normalizeNote(evidence)}`;
-        if (evidence && !seenProv.has(provKey)) {
+        const evidence = item.evidence?.trim();
+        const clauses = uniqueSegments(splitClauses(text));
+        const provKey = `${item.source.message}\0${normalizeNote(evidence ?? clauses.join(''))}`;
+        if ((evidence || clauses.length) && !seenProv.has(provKey)) {
           seenProv.add(provKey);
-          provenance.push({ source: item.source, evidence });
+          provenance.push({
+            source: item.source,
+            ...(evidence && { evidence }),
+            ...(clauses.length && { clauses }),
+          });
         }
       }
       if (item.origin === 'manual') {
         editedByUser = true;
-        for (const clause of splitClauses(text)) manualAnchors.push(canonicalAnchor(clause));
+        manualAnchors.push(...splitClauses(text));
       }
       if (item.updated >= latestUpdated) {
         latestUpdated = item.updated;
@@ -625,17 +568,17 @@ export class Notebook {
     current: AboutRecord,
     nextText: string,
     mode: 'user' | 'ai',
-    aiMeta?: { source: Reference; evidence: string; origin: 'explicit' | 'learned'; allowOverwriteManual: boolean },
+    aiMeta?: { source: Reference; evidence?: string; origin: 'explicit' | 'learned'; confirmed: boolean },
   ): {
     profile: AboutRecord;
     removedSources: string[];
     removedNotes: Note[];
   } {
     const now = Date.now();
-    const diff = diffBioClauses(current.text, nextText);
+    const diff = diffClauses(current.text, nextText);
     const clearingAll = Boolean(current.text.trim()) && !nextText.trim();
 
-    // 计算哪些内部来源依据已因本次编辑/删除/清空而失效
+    // 计算哪些内部来源已因本次编辑/删除/清空而失效
     const survivingProvenance: AboutProvenance[] = [];
     const removedSources: string[] = [];
     const removedNotes: Note[] = [];
@@ -643,60 +586,53 @@ export class Notebook {
     if (clearingAll) {
       for (const p of current.provenance) {
         removedSources.push(p.source.message);
-        removedNotes.push({
-          id: ABOUT_PROFILE_ID,
-          section: 'about',
-          category: 'other',
-          text: p.evidence,
-          evidence: p.evidence,
-          origin: current.origin,
-          updated: current.updated || now,
-        });
-      }
-      const clauses = uniqueSegments([...splitClauses(current.text), ...splitClauses(current.text).map(canonicalAnchor)], 80);
-      if (clauses.length) {
-        for (const seg of clauses) {
+        const desc = p.evidence ?? p.clauses?.join('，') ?? '';
+        if (desc) {
           removedNotes.push({
             id: ABOUT_PROFILE_ID,
             section: 'about',
             category: 'other',
-            text: seg,
+            text: desc,
+            ...(p.evidence && { evidence: p.evidence }),
             origin: current.origin,
             updated: current.updated || now,
           });
         }
-      } else {
+      }
+      const clauses = uniqueSegments(splitClauses(current.text), 80);
+      for (const seg of clauses.length ? clauses : [current.text]) {
         removedNotes.push({
           id: ABOUT_PROFILE_ID,
           section: 'about',
           category: 'other',
-          text: current.text,
+          text: seg,
           origin: current.origin,
           updated: current.updated || now,
         });
       }
-    } else if (diff.removedRaw.length || diff.removedCores.length) {
+    } else if (diff.removed.length) {
       for (const p of current.provenance) {
-        const hitsRemoved = diff.removedCores.some((c) => segmentOverlap(p.evidence, c)) ||
-          diff.removedRaw.some((r) => segmentOverlap(p.evidence, r));
-        const stillSupported = segmentPreserved(canonicalAnchor(p.evidence), nextText);
-        if (hitsRemoved || !stillSupported) {
+        const anchors = p.clauses?.length ? p.clauses : (p.evidence ? splitClauses(p.evidence) : []);
+        const invalidated = !anchors.length || anchors.some((a) => !hasSegment(nextText, a));
+        if (invalidated) {
           removedSources.push(p.source.message);
-          removedNotes.push({
-            id: ABOUT_PROFILE_ID,
-            section: 'about',
-            category: 'other',
-            text: p.evidence,
-            evidence: p.evidence,
-            origin: current.origin,
-            updated: current.updated || now,
-          });
+          const desc = p.evidence ?? p.clauses?.join('，') ?? '';
+          if (desc) {
+            removedNotes.push({
+              id: ABOUT_PROFILE_ID,
+              section: 'about',
+              category: 'other',
+              text: desc,
+              ...(p.evidence && { evidence: p.evidence }),
+              origin: current.origin,
+              updated: current.updated || now,
+            });
+          }
         } else {
           survivingProvenance.push(p);
         }
       }
-      // 为每个被移除的分句与失效依据生成排重描述符，确保历史检索不会通过原话或使用过旧背景的回答带回已删除事实。
-      for (const seg of uniqueSegments([...diff.removedRaw, ...diff.removedCores])) {
+      for (const seg of diff.removed) {
         removedNotes.push({
           id: ABOUT_PROFILE_ID,
           section: 'about',
@@ -712,15 +648,18 @@ export class Notebook {
 
     if (mode === 'user') {
       const keptManual = nextText
-        ? current.manualSegments.filter((seg) => segmentPreserved(seg, nextText))
+        ? current.manualSegments.filter((seg) => hasSegment(nextText, seg))
         : [];
       const nextManual = nextText
-        ? uniqueSegments([...keptManual, ...diff.addedAnchors])
+        ? uniqueSegments([...keptManual, ...diff.added])
         : [];
-      const keptRemoved = current.removedByUser.filter((seg) => !segmentPreserved(seg, nextText));
+      // 整份清空时旧来源已写入 deleted_sources 永久隔离，空简介重置为干净起点，不阻塞用户在全新消息中重新自我介绍。
       const nextRemoved = clearingAll
-        ? uniqueSegments([...keptRemoved, ...splitClauses(current.text).map(canonicalAnchor)])
-        : uniqueSegments([...keptRemoved, ...diff.removedCores]);
+        ? []
+        : uniqueSegments([
+            ...current.removedByUser.filter((seg) => !hasSegment(nextText, seg)),
+            ...diff.removed,
+          ]);
       return {
         profile: {
           text: nextText,
@@ -736,29 +675,43 @@ export class Notebook {
       };
     }
 
-    // AI 维护模式
-    const { source, evidence, origin, allowOverwriteManual } = aiMeta!;
+    // AI 维护模式：不复制整段对话，只记录来源消息及简短新增分句（和可选短原话）。
+    const { source, evidence, origin, confirmed } = aiMeta!;
     const provList = [...survivingProvenance];
-    if (nextText && evidence) {
-      const key = `${source.message}\0${normalizeNote(evidence)}`;
-      if (!provList.some((p) => `${p.source.message}\0${normalizeNote(p.evidence)}` === key)) {
-        provList.push({ source, evidence });
+    if (nextText) {
+      const clauses = diff.added.length ? diff.added : uniqueSegments(splitClauses(nextText));
+      const key = `${source.message}\0${source.revision ?? ''}\0${normalizeNote(evidence ?? clauses.join(''))}`;
+      if (!provList.some((p) => `${p.source.message}\0${p.source.revision ?? ''}\0${normalizeNote(p.evidence ?? p.clauses?.join('') ?? '')}` === key)) {
+        provList.push({
+          source,
+          ...(evidence && { evidence }),
+          ...(clauses.length && { clauses }),
+        });
       }
     }
     const keptManual = nextText
-      ? current.manualSegments.filter((seg) => segmentPreserved(seg, nextText) || !allowOverwriteManual)
+      ? current.manualSegments.filter((seg) => hasSegment(nextText, seg))
       : [];
-    const nextRemoved = current.removedByUser.filter((seg) => !segmentOverlap(evidence, seg));
-    const addedRemoved = (clearingAll || allowOverwriteManual) ? diff.removedCores : [];
+    // 经用户确认调整手改内容时，保留其余未改动的手改分句，并将用户确认的新替换分句也纳入保护，不解锁整篇手改内容。
+    const manualChanged = current.editedByUser && current.manualSegments.some((seg) => !hasSegment(nextText, seg));
+    const nextManual = nextText
+      ? uniqueSegments(confirmed && manualChanged ? [...keptManual, ...diff.added] : keptManual)
+      : [];
+    const nextRemoved = clearingAll
+      ? []
+      : uniqueSegments([
+          ...current.removedByUser.filter((seg) => !(confirmed && hasSegment(nextText, seg))),
+          ...(confirmed ? diff.removed : []),
+        ]);
     return {
       profile: {
         text: nextText,
         updated: nextText ? now : 0,
-        origin,
-        editedByUser: nextText.length > 0 && current.editedByUser && keptManual.length > 0,
+        origin: current.editedByUser && nextManual.length > 0 ? 'manual' : origin,
+        editedByUser: nextText.length > 0 && current.editedByUser && nextManual.length > 0,
         provenance: nextText ? provList : [],
-        manualSegments: nextText ? uniqueSegments(keptManual) : [],
-        removedByUser: uniqueSegments([...nextRemoved, ...addedRemoved]),
+        manualSegments: nextManual,
+        removedByUser: nextRemoved,
       },
       removedSources: [...new Set(removedSources)],
       removedNotes,
@@ -863,55 +816,74 @@ export class Notebook {
     }
   }
 
+  /** 检查拟写入的「关于你」是否改动了用户手改分句、触及已移除内容或清空简介，供确认边界与写入前共用。 */
+  inspectAboutUpdate(nextTextRaw: string): AboutUpdateCheck {
+    const current = this.readAboutRecord();
+    const limit = Math.max(4000, current.text.length + 1000);
+    const nextText = profileField(nextTextRaw, limit);
+    const changed = normalizeNote(nextText) !== normalizeNote(current.text);
+    const clearing = Boolean(current.text.trim()) && !nextText.trim();
+    const missingManual = current.editedByUser
+      ? current.manualSegments.filter((seg) => !hasSegment(nextText, seg))
+      : [];
+    const revivedRemoved = current.removedByUser.filter((seg) => hasSegment(nextText, seg));
+    return {
+      currentText: current.text,
+      nextText,
+      changed,
+      clearing,
+      editedByUser: current.editedByUser,
+      missingManual,
+      revivedRemoved,
+    };
+  }
+
   /**
    * 由主模型工具调用更新「关于你」用户简介：
-   * - 支持自然整合、合并重复、重组段落、补充新信息与响应用户明确更正/移除
-   * - 保护用户手动编辑过的内容不被自动了解覆盖或删去，同时不永久锁定整份简介（允许保留手改并补充新事实）
-   * - 拦截从历史或旧依据自动恢复用户已移除/纠正的内容
+   * - 支持自然整合、合并重复、重组段落、补充新信息与经确认的更正/移除
+   * - 保护用户手动编辑过的内容不被自动了解覆盖或删去，同时不锁定整份简介（保留手改分句的日常补充直接生效）
+   * - 一次经确认的更正仅替换被改动分句，其余手改分句与确认后的新内容继续受保护
    */
   updateAbout(state: NotebookState, input: UpdateAboutInput): UpdateAboutResult {
     const latest = this.read();
-    if (latest.revision !== state.revision || !state.enabled || (input.origin === 'learned' && !state.learn)) {
+    if (latest.revision !== state.revision || !state.enabled) {
       throw new Error('记忆设置已改变');
+    }
+    const confirmed = input.confirmed === true || input.allowOverwriteManual === true;
+    if (!state.learn && !confirmed) {
+      throw new Error('自动了解已关闭，需经用户确认后才能更新简介');
     }
     if (this.excluded().has(input.source.message)) {
       throw new Error('该消息关联的背景已被移除，不会从旧依据恢复');
     }
     const current = this.readAboutRecord();
-    const limit = Math.max(4000, current.text.length + 1000);
-    const nextText = profileField(input.text, limit);
-    const evidence = field(input.evidence, 2000);
-    if (!evidence) throw new Error('缺少原话依据');
+    const check = this.inspectAboutUpdate(input.text);
+    const evidence = input.evidence !== undefined ? field(input.evidence, 600) : undefined;
 
     const existedBefore = current.text.trim().length > 0;
-    if (normalizeNote(nextText) === normalizeNote(current.text)) {
+    if (!check.changed) {
       return { changed: false, existedBefore, existsNow: existedBefore, about: current.text };
     }
 
-    const allowOverwriteManual = input.origin === 'explicit' && input.allowOverwriteManual === true;
-
-    // 1. 保护用户手动编辑过的内容不被自动了解（或非更正类写入）覆盖或删除，同时允许补充新信息。
-    if (current.editedByUser && current.manualSegments.length && !allowOverwriteManual) {
-      const dropped = current.manualSegments.find((seg) => !segmentPreserved(seg, nextText));
-      if (dropped) {
-        throw new Error(`用户已手动修改过「关于你」（如“${dropped}”），补充新信息时请保留用户修改的内容，仅在用户明确要求更正或移除时再调整对应部分`);
-      }
+    if (check.clearing && !confirmed) {
+      throw new Error('清空「关于你」简介需经用户确认');
     }
 
-    // 2. 防复活：除非本轮用户原话依据中再次明确提到，否则不能把用户已删除或纠正的旧内容写回简介。
-    if (current.removedByUser.length) {
-      const revived = current.removedByUser.find((seg) =>
-        segmentPreserved(seg, nextText) && !segmentOverlap(evidence, seg));
-      if (revived) {
-        throw new Error('简介不能恢复用户已移除或纠正的旧内容');
-      }
+    // 1. 保护用户手动编辑过的内容不被自动了解覆盖或删除，同时允许保留手改并补充新信息。
+    if (check.missingManual.length && !confirmed) {
+      throw new Error(`用户已手动修改过「关于你」（如“${check.missingManual[0]}”），补充新信息时请保留用户修改的内容，变更手改内容需经用户确认`);
     }
 
-    const transition = this.buildProfileTransition(current, nextText, 'ai', {
+    // 2. 防复活：未经用户确认，不能把用户已删除或纠正的旧内容写回简介。
+    if (check.revivedRemoved.length && !confirmed) {
+      throw new Error('简介不能恢复用户已移除或纠正的旧内容');
+    }
+
+    const transition = this.buildProfileTransition(current, check.nextText, 'ai', {
       source: input.source,
-      evidence,
-      origin: input.origin,
-      allowOverwriteManual,
+      ...(evidence && { evidence }),
+      origin: confirmed ? 'explicit' : 'learned',
+      confirmed,
     });
     const updated = this.commit(state, [], [], {
       profile: transition.profile,
@@ -942,23 +914,27 @@ export class Notebook {
       ? { text: first, origin: originArg!, source: sourceArg!, old: oldArg, category: classificationArg, section: sectionArg, evidence: evidenceArg }
       : first;
     const latest = this.read();
-    if (latest.revision !== state.revision || !state.enabled || (req.origin === 'learned' && !state.learn)) {
+    if (latest.revision !== state.revision || !state.enabled) {
       throw new Error('记忆设置已改变');
+    }
+    const confirmed = req.confirmed === true;
+    if (!state.learn && !confirmed) {
+      throw new Error('自动了解已关闭，需经用户确认后才能写入记忆');
     }
     if (this.excluded().has(req.source.message)) {
       throw new Error('该消息关联的记忆已被移除，不会从旧依据恢复');
     }
     const old = req.old;
-    // 用户手改优先：自动推断不能覆盖用户手动维护的记忆。
-    if (old && old.origin === 'manual' && req.origin === 'learned') {
-      throw new Error('该条记录由用户手动维护，自动了解不能覆盖，请仅在用户明确要求更正时更新');
+    // 用户手改优先：未经用户确认不能覆盖用户手动维护的记忆。
+    if (old && old.origin === 'manual' && !confirmed) {
+      throw new Error('该条记录由用户手动维护，变更需经用户确认');
     }
     if (req.section === 'about') {
       throw new Error('「关于你」简介请使用 updateAbout 维护，remember 仅用于按需记忆');
     }
     const text = field(req.text, 2000);
     if (!text) throw new Error('无效记忆');
-    const evidence = req.evidence !== undefined ? field(req.evidence, 2000) : undefined;
+    const evidence = req.evidence !== undefined ? (field(req.evidence, 600) || undefined) : undefined;
     const category: Category = req.category ?? old?.category ?? 'other';
     if (old && normalizeNote(old.text) === normalizeNote(text) && old.category === category) {
       return undefined;
@@ -972,7 +948,7 @@ export class Notebook {
       category,
       text,
       ...(evidence && { evidence }),
-      origin: req.origin,
+      origin: old?.origin === 'manual' ? 'manual' : (confirmed ? 'explicit' : 'learned'),
       source: req.source,
       updated: Date.now(),
     };

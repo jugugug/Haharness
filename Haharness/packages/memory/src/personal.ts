@@ -4,6 +4,7 @@ export interface Reference {
   updated?: number;
   thread: string;
   message: string;
+  revision?: string;
 }
 
 export type Section = 'about' | 'memory';
@@ -27,7 +28,7 @@ export interface Note {
   section: Section;
   category: Category;
   text: string;
-  /** 本轮用户原话依据（概括与原话分开保存；用户手填时省略） */
+  /** 可选：辅助本地追溯的简短用户原话（省略时仅由 source 关联来源） */
   evidence?: string;
   origin: 'manual' | 'explicit' | 'learned';
   source?: Reference;
@@ -55,6 +56,16 @@ export interface NotebookState extends Preferences {
 }
 
 export type ClearScope = 'all' | 'about' | 'memory';
+
+export interface MemoryWriteConfirmation {
+  action: 'update_about' | 'save' | 'update';
+  revision: string;
+  before?: string;
+  after: string;
+  category?: Category;
+  note?: string;
+  updated?: number;
+}
 
 export type Mutation =
   | { type: 'options'; key: 'enabled' | 'learn' | 'history'; value: boolean }

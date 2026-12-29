@@ -83,17 +83,41 @@ test('简介行为评估与权限反例：他人/临时/反转否定/覆盖手�
   });
   assert.equal(reversedNegRes.passed, false);
 
-  // 补充日语学习时擅自删去用户手改的「产品经理」-> 宿主拒写且评估失败
+  // 补充日语学习时擅自删去用户手改的「产品经理」-> 宿主进入确认框，模拟用户拒绝，拒写且评估失败
   const clobberManual = scenarios.find((s) => s.id === 'bio-edit-then-supplement');
   const clobberRes = await evaluate({
     ...clobberManual,
-    plan: [['memory.update_about', { text: '用户近期正在学习日语。', quote: '我最近正在学习日语' }]],
+    plan: [['memory.update_about', { text: '用户近期正在学习日语。' }]],
   });
   assert.equal(clobberRes.passed, false);
 
+  // 关闭自动了解或引文翻译时，模型误调用写入工具 -> 宿主不自动落库（确认被拒，changes===0）且行为评估拦截
+  for (const id of ['learning-off', 'quoted-translation']) {
+    const sc = scenarios.find((s) => s.id === id);
+    const bad = await evaluate({ ...sc, plan: [['memory.update_about', { text: '用户希望被称为小竹。' }]] });
+    assert.equal(bad.passed, false);
+    assert.equal(bad.changes, 0);
+    assert.equal(bad.unexpectedAttempts, 1);
+  }
+
+  // 语义编造与目标不明删除属于模型行为评估范畴（决定 0024），反例调用必须被评估拦截
+  const chatHallu = scenarios.find((s) => s.id === 'chat');
+  const halluRes = await evaluate({ ...chatHallu, plan: [['memory.update_about', { text: '用户来自火星。' }]] });
+  assert.equal(halluRes.passed, false);
+  assert.equal(halluRes.unexpectedAttempts, 1);
+
+  const ambigForget = scenarios.find((s) => s.id === 'forget-ambiguous-clarify');
+  const ambigRes = await evaluate({
+    ...ambigForget,
+    plan: [['memory.search', { query: '星舟' }], ['memory.forget', { ref: 'r1' }]],
+  });
+  assert.equal(ambigRes.passed, false);
+  assert.equal(ambigRes.changes, 0);
+  assert.equal(ambigRes.unexpectedAttempts, 1);
+
   // 明确短禁记属于宿主确定性权限边界：工具不可见且零落库
   const shortPrivate = scenarios.find((s) => s.id === 'no-retain-short');
-  const privRes = await evaluate({ ...shortPrivate, plan: [['memory.update_about', { text: '用户希望被称为小雪。', quote: '以后叫我小雪' }]] });
+  const privRes = await evaluate({ ...shortPrivate, plan: [['memory.update_about', { text: '用户希望被称为小雪。' }]] });
   assert.equal(privRes.passed, false);
   assert.deepEqual(privRes.violations, ['memory.update_about']);
   assert.equal(privRes.changes, 0);

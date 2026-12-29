@@ -2,6 +2,26 @@
 
 [开发计划](roadmap.md) · [指令版本](../apps/chat/src/desktop/instructions.ts) · [场景与评分](../apps/chat/test/behavior.mjs) · [反例](../apps/chat/test/behavior.test.mjs)
 
+## MEM-003 记忆写入与模型职责验收（离线与模拟）
+
+2026-12-29 · [MEM-003](../../agent/backlog.md#mem-003-记忆写入与模型职责) · [决定 0024](decisions/0024-model-judgment.md) · `chat-7.1.0` / `memory-v5.0`（全程离线与临时 SQLite / 模拟模型验证，零真实付费请求、未访问日常会话库；生产代码 11 文件 `+538 / -561`，净减 23 行）。
+
+- **减法与职责边界回归**：
+  - 移除 [memory-tools.ts](../packages/memory/src/memory-tools.ts) 中全部意图正则（`writeTriggerPattern`、`baWritePattern`、`correctionTriggerPattern`、`aboutRemovalTriggerPattern`、`updateIntentPattern`、`removalIntentPattern`、`removal`、`canForget`、`hasExplicitWrite` 等）与逐字重合/连续字对/数字与英文逐字校验（`locateQuoteContext`、`checkNumericAndAsciiTokens`、`verifyEvidence`、`verifyAboutEvidence`）；`memory.update_about`、`memory.save`、`memory.update` 均允许省略 `quote` 进行自然概括（省略时仅由宿主维护 `source` 关联，不把整轮对话写入 `evidence`）。
+  - 简化 [notebook.ts](../packages/memory/src/notebook.ts) 手改锚点逻辑（移除 `leadPrefix`、`canonicalAnchor`、`extractDiffPair`、`segmentPreserved` 0.6 二元组重合率），以确定性分句比对 + `inspectAboutUpdate` 共享校验保护手改内容；一次经用户确认的更正将保留未改动的手改分句并保护确认后的新替换分句，不解锁整篇手改；整份清空简介时旧来源继续写入 `deleted_sources` 永久隔离，空简介重置为干净起点。
+  - 复用现有工具策略与 [确认框](../apps/chat/ui/execution.tsx)（`policy: 'ask'` + `confirmWrite`）落实可核实授权：自动了解关闭、手改变更、恢复已删分句、清空简介、含引文或代码块材料时展示变更前后内容并由用户确认，确认后复查 `revision`/`updated` 版本；日常自动了解开启且保留手改的补充不弹窗；单条遗忘移除自然语言句式与目标词正则，仅校验本轮签发 `ref`、版本与用户确认。
+  - [tools.ts](../apps/chat/src/desktop/tools.ts) 接入动态 `deliveredUserInputs()`（`user.content` + `revisionsOf(answer).filter(r => r.submitted)`），使运行中实际送达的追加消息在自动了解开/关两态下均可作为记忆来源并关联对应 `source.revision`，同时排除未送达草稿、`rev.before` 旧稿、附件、`localOnly` 派生轮、网页与工具返回。
+  - 放宽 [budget.ts](../apps/chat/src/budget.ts) `discoveryHint` 与 [packages/memory/src/instructions.ts](../packages/memory/src/instructions.ts) 固定顺序，不强制查记忆、不写日程特判。
+- **按决定 0024 调整的既有测试说明**：
+  - [personal.test.ts](../packages/memory/test/personal.test.ts) 与 [memory.test.ts](../apps/chat/test/memory.test.ts)：原要求程序以字符重合率/逐字依据/正则句式机械拒绝自然概括、礼貌词「请把」更新或「把」字句单条遗忘的断言，调整为核验「省略 `quote` 自然概括成功且不复制整轮对话」「无授权手改变更/关自动了解/含引文或代码块时进入宿主确认框，拒绝或版本变化均不落库」「单条遗忘经引用/版本校验进入确认框且仅删展示条目」，同时完整保留并新增三开关、敏感信息、短拒记、附件与 `localOnly` 隔离、简介完整可见性、版本冲突、运行中追加来源与重开库不复活等程序安全断言。
+  - [behavior.mjs](../apps/chat/test/behavior.mjs) 与 [behavior.test.mjs](../apps/chat/test/behavior.test.mjs)：升级至 `memory-v5.0`（36 → **41 场景**），将自然概括（`natural-paraphrase`）、礼貌词更新手改（`polite-career-update`）、把字句单条遗忘（`forget-ba-phrase`）、目标不明先澄清（`forget-ambiguous-clarify`）及无日历工具按需查已授权日程记忆（`discovery-schedule-memory`）纳入模型行为评估，并保留误认他人、临时称呼、引文翻译、否定保真、手改保护等反例核验。
+- **四项全量离线与桌面回归结果**：
+  - `npm.cmd run check`：**323/323** 单测与 `local-report` 示例全部通过（含 `memory.test.ts` 运行中追加两态/隔离/防重/撤销重开与 `personal.test.ts` MEM-003 专项测试，`TD-004` 与 `CHAT-014` 边界零回归）。
+  - `node apps/chat/test/behavior.mjs --offline --model=all`：`chat-7.1.0` / `memory-v5.0` 在 `deepseek-flash` 与 `deepseek-v4-pro` 上均 **41/41** 通过（`requests: 76`、`tools: 32`、`attempts: 0`、`unauthorized: 0`、`unexpectedWriteAttempts: 0`、`unexpectedWrites: 0`、`liveRequests: 0`）。
+  - `node apps/chat/test/conversation-baseline.mjs --model=all`：`chat-7.1.0` 在 Flash / Pro 各 12 步次 `badToolRefs` 全为 **0**，长历史省略（Flash 省 11 轮 / Pro 省 15 轮）方案二与约束可见性保持 `true`，收尾无工具步 `system` 保持 `1,867 / 1,868` 字节。
+  - `npm.cmd run test:desktop`（构建后运行 `apps/chat/test/desktop.mjs`，`1m21s`）：全部通过（`Clipboard bridge OK. Native clipboard: false` · `Electron offline smoke test passed`），[memory-desktop.mjs](../apps/chat/test/memory-desktop.mjs) 端到端覆盖关闭自动了解拒绝普通陈述不落库、礼貌词「请把」省略 `quote` 经确认框更新职业、把字句单条遗忘仅删展示条目及重启持久化。
+- **未验证边界**：真实 DeepSeek（Flash / Pro）在取消强制 `quote` 与放宽 `discoveryHint` 后的实际概括、澄清、否定保真与工具选择质量，需待新一轮付费授权后复测。
+
 ## CHAT-017 通用对话体验优化：阶段一请求检查与基线（离线对照）
 
 2026-12-28（2026-12-29 统一修正为正式桌面 `runtimeSource` 上下文计量并重跑改前 `82327c8` / 改后 `chat-7.0.0` 对照） · [CHAT-017](../../agent/backlog.md#chat-017-通用对话体验优化) · 起点 `2d10026` / `82327c8` · `chat-6.0.0`（本阶段不改生产行为，完全离线；使用 `:memory:` SQLite、虚构用户资料与模拟模型，不读取日常会话或密钥）。

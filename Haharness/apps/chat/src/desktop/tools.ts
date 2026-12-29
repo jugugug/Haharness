@@ -2,7 +2,7 @@ import { projectResults } from '@haharness/context';
 import type { ChatModules } from './sources.js';
 import { recallTools, type RecallEntry } from '@haharness/memory';
 import { inspectImage, searchImages, validateToolNames, ModelError, lookupWeb, type ModelMessage, type ToolDescription } from '@haharness/model';
-import { memoryIds, memoryInvalidates, memoryTools, noRetention, pageFields, unsafe, rankRecords } from '@haharness/memory';
+import { memoryInvalidates, memoryTools, noRetention, pageFields, unsafe, rankRecords, type DeliveredUserInput } from '@haharness/memory';
 import { type AccessHost, taskAccess, agentAccess, research as researchAbility, createCatalog, defineTool, normalizeTasks, ToolError, toolset, type Choice, type ToolEvent, type ToolInfo, type webTools } from '@haharness/ability';
 import type { VerifiedImageRef } from './attachments.js';
 import type { History } from './history.js';
@@ -97,10 +97,19 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     return refs.get(key)!;
   }
   let aboutComplete = false;
+  const deliveredUserInputs = (): DeliveredUserInput[] => {
+    const baseSource = { thread, message: user.id, updated: user.updated };
+    const list: DeliveredUserInput[] = [{ text: user.content, source: baseSource }];
+    for (const rev of revisionsOf(answer)) {
+      if (rev.submitted) list.push({ text: rev.text, source: { ...baseSource, revision: rev.id } });
+    }
+    return list;
+  };
   const memory = memoryTools(db.notebook, {
-    question, source: { thread, message: user.id, updated: user.updated }, issue, refs,
+    userInputs: deliveredUserInputs, issue, refs,
     aboutComplete: () => aboutComplete,
     confirm: (note, signal) => execution ? execution.confirm(note, signal) : Promise.resolve(false),
+    confirmWrite: (request, signal) => execution ? execution.confirmWrite(request, signal) : Promise.resolve(false),
     onChange({ label, added, section, forgotten }) {
       if (forgotten) answer.privateTurn = true;
       answer.memoryEvent = label;
@@ -407,7 +416,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       imageSearch: !attached && onlineNow && modules.hasImageSearch,
       history: () => state().history,
       recall: () => !!earlier.length || !!unfinished.length || state().history || state().enabled,
-      personal: (id: string) => state().enabled && memory.available(id, writable && !attached && !privateTurn &&
+      personal: (id: string) => state().enabled && memory.available(id, writable && !attached && !answer.localOnly && !privateTurn &&
         (!!p || !answer.run?.recovery || !answer.memoryChanges?.length)),
       web: (id: string) => !attached && (direct || permits(id)),
     };
@@ -419,7 +428,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   const catalog = createCatalog(agent.tools, (tool, args) => {
     if (!(agent.visible(tool) ?? visibility()(tool))) return false;
     if (tool.id === access.request.id) return access.policy(args);
-    if (tool.id === memoryIds.forget && args) return 'ask';
+    if (personalIds.has(tool.id)) return memory.policy(tool.id, args);
     if (tool.id === 'vision.inspect' && args) {
       const ref = String(args.ref ?? '').trim();
       if (!/^img\d+$/.test(ref)) return false;
@@ -450,7 +459,7 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
         if (outcome.explicit) assistVisionRefused = true;
         return false;
       }
-      return tool.id === memoryIds.forget && memory.approveDeletion(String(args.ref), signal);
+      return personalIds.has(tool.id) && memory.approve(tool.id, args, signal);
     },
   });
 

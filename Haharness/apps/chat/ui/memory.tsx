@@ -22,10 +22,14 @@ const originLabel: Record<Note['origin'], string> = {
 export function Source({ source }: { source: Reference }) {
   const nav = useContext(MemoryNavigation)!;
   const thread = nav.threads.find((t) => t.id === source.thread);
-  const question = thread?.messages.find((m) => m.id === source.message);
+  const idx = thread?.messages.findIndex((m) => m.id === source.message) ?? -1;
+  const question = idx >= 0 ? thread?.messages[idx] : undefined;
   if (!thread || !question) return <small className="source-missing">来源已移除</small>;
   if (source.updated !== undefined && question.updated !== source.updated) return <small className="source-missing">原消息已修改</small>;
-  return <button className="source" title={question.content.slice(0, 140)} onClick={() => nav.visit(source)}>
+  const revText = source.revision
+    ? thread.messages[idx + 1]?.revisions?.find((r) => r.id === source.revision)?.text
+    : undefined;
+  return <button className="source" title={(revText ?? question.content).slice(0, 140)} onClick={() => nav.visit(source)}>
     <BookOpen/><span>{thread.title}</span><ChevronRight/>
   </button>;
 }
