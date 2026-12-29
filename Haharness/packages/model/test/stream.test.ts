@@ -225,3 +225,60 @@ test('CHAT-020: 高强度思考流式超过 180 秒后，用户停止仍立即�
     err instanceof ModelError && err.code === 'MODEL_NETWORK' && err.message.includes('已停止'));
   assert.equal(run.fetchCalls, 1);
 });
+
+test('CHAT-020: 流式解析异常或提前结束时立即取消底层流并释放锁，清理失败或挂起不阻塞也不掩盖原错误', async (t) => {
+  // 1. 解析异常 + cancel 抛错 / 挂起：均立即触发 cancel、释放锁、不阻塞、不覆盖原始 ModelError
+  for (const mode of ['rejecting', 'hanging'] as const) {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encode('data: {"bad":true}\r\n\r\n'));
+      },
+      cancel() {
+        cancelled = true;
+        return mode === 'rejecting' ? Promise.reject(new Error('cancel-failed')) : new Promise(() => {});
+      },
+    });
+    t.mock.method(globalThis, 'fetch', async () => new Response(body));
+    const core = createHacore();
+    core.register(generateMessage, createDeepSeekMessages({ apiKey: 'offline-test' }));
+    await assert.rejects(
+      core.run(generateMessage, {
+        model: 'deepseek-v4-pro',
+        messages: [{ role: 'user', content: '测试异常清理' }],
+        tools: [],
+        thinking: true,
+        reasoningEffort: 'max',
+        onDelta: () => {},
+      }),
+      (err: unknown) => err instanceof ModelError && err.message.includes('无效的流式数据'),
+    );
+    assert.equal(cancelled, true, `${mode} 模式下解析异常后必须立即取消底层流`);
+    assert.equal(body.locked, false, `${mode} 模式下必须释放 reader 锁`);
+  }
+
+  // 2. 收到 [DONE] 提前退出时（服务端尚未关闭流）同样立即取消底层流并释放锁
+  let doneCancelled = false;
+  const openBody = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encode(deltaEvent({ content: '已完成' }) + deltaEvent({}, 'stop') + 'data: [DONE]\r\n\r\n'));
+    },
+    cancel() {
+      doneCancelled = true;
+    },
+  });
+  t.mock.method(globalThis, 'fetch', async () => new Response(openBody));
+  const core = createHacore();
+  core.register(generateMessage, createDeepSeekMessages({ apiKey: 'offline-test' }));
+  const ok = await core.run(generateMessage, {
+    model: 'deepseek-v4-pro',
+    messages: [{ role: 'user', content: '测试提前完成清理' }],
+    tools: [],
+    thinking: true,
+    reasoningEffort: 'max',
+    onDelta: () => {},
+  });
+  assert.equal(ok.text, '已完成');
+  assert.equal(doneCancelled, true);
+  assert.equal(openBody.locked, false);
+});

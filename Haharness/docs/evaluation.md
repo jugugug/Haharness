@@ -2,6 +2,15 @@
 
 [开发计划](roadmap.md) · [指令版本](../apps/chat/src/desktop/instructions.ts) · [场景与评分](../apps/chat/test/behavior.mjs) · [反例](../apps/chat/test/behavior.test.mjs)
 
+## CHAT-020 高强度思考在普通对话中提前超时
+
+2026-12-29 在 `dev/chat-020`（主体提交 `ccc05cb` 及流式连接清理收尾提交）完成[结项验收](../../agent/completed.md#chat-020-高强度思考在普通对话中提前超时)。全程使用 `:memory:` SQLite、虚拟时钟、模拟流式响应与本地模拟 HTTP 服务，未调用真实付费模型、未访问日常会话库。
+
+- **模型层与桌面集成回归**：
+  - [stream.test.ts](../packages/model/test/stream.test.ts)：验证 `high`/`max` 推理+正文及工具调用增量持续超过 180 秒正常完成；停滞或仅收保活/空包/纯空白/空 `tool_calls` 连续 180 秒报 `MODEL_TIMEOUT`；`off`/`low` 保持 180 秒总超时；用户停止立即生效；解析异常或收到 `[DONE]` 提前退出时立即取消底层流并释放锁（`cancel()` 抛错或挂起均不阻塞、不掩盖原始 `ModelError`）。
+  - [thinking-timeout.test.ts](../apps/chat/test/thinking-timeout.test.ts)：复现并验证 Pro `max` 100s+搜索+81s 与 Flash `high` 120s+搜索+140s 均完成；单次持续输出 340s 完成且持续输出满 600s 触发单次上限；仅保活停滞触发 180s 流超时且自动重试不重置 600s 预算；用户停止立即生效；运行中追加仅刷新 600s 要求上限并受 900s 任务硬上限约束；等待授权 1,000s 不消耗时钟；`off`/`low` 保持 180s、`@深度研究` 保持 1,200s 预算无回归；本地模拟 HTTP 服务异常 SSE 触发自动重试时旧连接立即关闭（复现对照：修复前重试期间旧连接收 11 次心跳未关闭，修复后 0 次心跳且在第二次请求完成前关闭）。
+- **全量回归**：`npm.cmd run check` **346 / 346** 与 `local-report` 示例通过；`npm.cmd run test:desktop` 全量 Electron 回归通过（`2m46s`，`Clipboard bridge OK. Native clipboard: false` · `Electron offline smoke test passed`）。
+
 ## CHAT-019 联网与附件共存
 
 2026-12-29 在 `dev/chat-019`（主体提交 `1e9feec` 及收尾修复提交）完成[结项验收](../../agent/completed.md#chat-019-联网与附件共存)。覆盖离线单元测试、Electron 桌面离线回归及受控真实 DeepSeek 联网工具链路复验。

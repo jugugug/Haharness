@@ -2,19 +2,29 @@
 export async function* readEvents(body: NonNullable<Response['body']>, signal?: AbortSignal): AsyncGenerator<string> {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const reader = body.getReader();
-  const onAbort = () => { void reader.cancel().catch(() => {}); };
+  let finished = false;
+  let cancelled = false;
+  const cancel = () => {
+    if (finished || cancelled) return;
+    cancelled = true;
+    void reader.cancel().catch(() => {});
+  };
   if (signal?.aborted) {
-    onAbort();
+    cancel();
     reader.releaseLock();
     return;
   }
-  signal?.addEventListener('abort', onAbort, { once: true });
+  signal?.addEventListener('abort', cancel, { once: true });
   let buffer = '';
   let data: string[] = [];
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done || signal?.aborted) break;
+      if (done) {
+        finished = true;
+        break;
+      }
+      if (signal?.aborted) break;
       buffer += decoder.decode(value, { stream: true });
       let end: number;
       while ((end = buffer.indexOf('\n')) !== -1) {
@@ -29,7 +39,8 @@ export async function* readEvents(body: NonNullable<Response['body']>, signal?: 
       }
     }
   } finally {
-    signal?.removeEventListener('abort', onAbort);
+    signal?.removeEventListener('abort', cancel);
+    cancel();
     reader.releaseLock();
   }
 }

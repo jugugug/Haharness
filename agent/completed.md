@@ -4,6 +4,14 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CHAT-020 高强度思考在普通对话中提前超时
+
+**已完成 · 2026-12-29 · 未发布（`dev/chat-020`）**　基线 `c4b25c9` / `60d291f` 中，普通对话选用高/最高思考档（如 Pro `max` + 普通联网）执行多步推理或长流式回答时，同时受限于 Loop 单次要求 180 秒上限与 DeepSeek 流式 180 秒固定总超时（虚拟时钟复现：首次推理 100 秒 + 搜索 + 二次推理 79 秒成功、81 秒报「当前要求执行超时，可继续任务」）。本项在复用既有计时、取消与双层预算机制的前提下完成超时策略调整与流式连接清理修复，不涉及自动思考或模型/思考交互改动。
+
+- **高/最高思考档超时策略**（`ccc05cb`）　① [budget.ts](../Haharness/apps/chat/src/budget.ts) 与 [chat.ts](../Haharness/apps/chat/src/chat.ts) 将普通对话 `high` / `max` 思考档单次用户要求执行上限调整为 600 秒（10 分钟），沿用任务累计 900 秒（15 分钟）硬上限，关闭/低档保持 180 秒、深度研究独立预算（1,200 秒 / 2,700 秒）不变；② [transport.ts](../Haharness/packages/model/src/deepseek/transport.ts)、[deepseek/chat.ts](../Haharness/packages/model/src/deepseek/chat.ts)、[functions.ts](../Haharness/packages/model/src/functions.ts) 与 [sse.ts](../Haharness/packages/model/src/sse.ts) 将 `high` / `max` 思考档的 DeepSeek 流式请求改为连续 180 秒无有效进展（非空白推理、正文或工具调用增量）才判定 `MODEL_TIMEOUT`，空包与保活不续期，进展不刷新当前要求和任务总时限，关闭/低档及非流式保持原固定总超时，用户停止立即生效。同步更新 [model README](../Haharness/packages/model/README.md) 与 [决定 0014](../Haharness/docs/decisions/0014-revision-budget.md)。
+- **流式异常提前退出连接清理修复**（本结项提交）　修复复审发现的 [sse.ts](../Haharness/packages/model/src/sse.ts) 回归：显式 `getReader()` 在解析异常或提前退出（`!finished`）时于 `finally` 非阻塞取消底层尚未结束的响应流并释放 `reader` 锁，吸收清理异常且不阻塞自动重试/用户停止、不掩盖原始错误。本地模拟 HTTP 服务复现对照由修复前重试期间旧连接持续收心跳（`req1ClosedBeforeReq2Finished: false`、`11` 次心跳）改善为立即关闭（`req1ClosedBeforeReq2Finished: true`、`0` 次心跳）。
+- **验收与已知边界**　详见[评估记录](../Haharness/docs/evaluation.md#chat-020-高强度思考在普通对话中提前超时)、[stream.test.ts](../Haharness/packages/model/test/stream.test.ts) 与 [thinking-timeout.test.ts](../Haharness/apps/chat/test/thinking-timeout.test.ts)。离线 `npm.cmd run check` **346 / 346** 与本地示例通过，`npm.cmd run test:desktop` 全量 Electron 回归通过（`2m46s`）。全部验证使用临时库、本地模拟 HTTP 服务、模拟流式响应与虚拟时钟，未调用真实付费模型、未访问日常会话库；600 秒 / 180 秒参数为现行工程取值，真实长思考分布留待后续观察。
+
 ## CHAT-019 联网与附件共存
 
 **已完成 · 2026-12-29 · 未发布（`dev/chat-019`）**　基线 `fa9683c` / `310e881` 中普通「联网」与本地附件双向互斥，新附件会关闭普通联网，联网追问则排除旧附件并隐藏重读工具。本项遵循“主模型负责理解语义和工具决策，宿主负责权限、执行与数据安全”的边界，解除普通联网与附件的互斥限制，并完成收尾复审与真实 DeepSeek 联网链路验收。操作见[使用指南](../Haharness/docs/usage.md#文件与图片)。

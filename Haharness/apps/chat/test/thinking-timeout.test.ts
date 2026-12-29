@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import { test, type TestContext } from 'node:test';
 import { assemble, type Runtime } from '@haharness/hacore';
 import { installContext } from '@haharness/context';
@@ -373,4 +374,90 @@ test('CHAT-020: 关闭与低思考档保持原 180 秒上限；深度研究保�
   const drRes = await resP;
   assert.equal(drRes.thread.messages.at(-1)!.status, 'complete');
   assert.equal(drRes.thread.messages.at(-1)!.content, '深度研究完成。');
+});
+
+test('CHAT-020: 本地模拟 HTTP 服务流式异常触发自动重试时，首次旧连接在重试期间立即关闭', async (t) => {
+  let reqCount = 0;
+  let req1Closed = false;
+  const req1ClosedGate = Promise.withResolvers<void>();
+  let req1Timer: ReturnType<typeof setInterval> | undefined;
+  let req1Res: http.ServerResponse | undefined;
+
+  const server = http.createServer((req, res) => {
+    reqCount++;
+    const n = reqCount;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    if (n === 1) {
+      req1Res = res;
+      res.write('data: {malformed-json\r\n\r\n');
+      req.on('close', () => {
+        req1Closed = true;
+        clearInterval(req1Timer);
+        req1ClosedGate.resolve();
+      });
+      req1Timer = setInterval(() => {
+        if (req1Closed || res.destroyed) { clearInterval(req1Timer); return; }
+        res.write(': keep-alive\r\n\r\n');
+      }, 20);
+      req1Timer.unref();
+      return;
+    }
+    // 只有旧连接在第二次请求完成前真正关闭，重试请求才正常返回；旧回归会卡在此处直至超时失败。
+    void Promise.race([
+      req1ClosedGate.promise.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3_000)),
+    ]).then((closedInTime) => {
+      const content = closedInTime ? '重试成功且旧连接已及时关闭' : '旧连接未及时关闭';
+      res.write(
+        sseDelta({ content }) +
+        sseDelta({}, 'stop') +
+        'data: [DONE]\r\n\r\n',
+      );
+      res.end();
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+  t.after(() => {
+    clearInterval(req1Timer);
+    req1Res?.destroy();
+    server.close();
+  });
+
+  const realFetch = globalThis.fetch.bind(globalThis);
+  t.mock.method(globalThis, 'fetch', (input: unknown, init?: RequestInit) => {
+    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
+    return realFetch(raw.replace('https://api.deepseek.com', baseUrl), init);
+  });
+
+  const runtime: Runtime = assemble([...chatSources, {
+    id: 'chat-020-http-cleanup',
+    install(host) {
+      installContext(host, {
+        estimated: true,
+        count: ({ parts }: { parts: readonly string[] }) =>
+          parts.reduce((n, text) => n + 10 + Math.ceil(Buffer.byteLength(text) / 2), 0),
+      });
+      host.register(runLoop, boundedLoop);
+      host.register(generateMessage, createDeepSeekMessages({ apiKey: 'sk-local-http-test' }));
+    },
+  }]);
+
+  const db = new Conversations(':memory:', () => runtime);
+  t.after(() => db.close());
+
+  const out = await db.ask('http-sse-cleanup', {
+    type: 'send',
+    model: 'deepseek-v4-pro',
+    thinkingEffort: 'max',
+    question: '验证异常流重试立即关闭旧连接',
+  }, noop, noop);
+  const reply = out.thread.messages.at(-1)!;
+  assert.equal(reqCount, 2);
+  assert.equal(req1Closed, true);
+  assert.equal(reply.status, 'complete');
+  assert.equal(reply.content, '重试成功且旧连接已及时关闭');
 });
