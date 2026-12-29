@@ -6,7 +6,7 @@
 
 ## CHAT-020 高强度思考在普通对话中提前超时
 
-**已完成 · 2026-12-29 · 未发布（`dev/chat-020`）**　基线 `c4b25c9` / `60d291f` 中，普通对话选用高/最高思考档（如 Pro `max` + 普通联网）执行多步推理或长流式回答时，同时受限于 Loop 单次要求 180 秒上限与 DeepSeek 流式 180 秒固定总超时（虚拟时钟复现：首次推理 100 秒 + 搜索 + 二次推理 79 秒成功、81 秒报「当前要求执行超时，可继续任务」）。本项在复用既有计时、取消与双层预算机制的前提下完成超时策略调整与流式连接清理修复，不涉及自动思考或模型/思考交互改动。
+**已完成 · 2026-12-29 · [v0.1.0](../CHANGELOG.md#v010)（`dev/chat-020`）**　基线 `c4b25c9` / `60d291f` 中，普通对话选用高/最高思考档（如 Pro `max` + 普通联网）执行多步推理或长流式回答时，同时受限于 Loop 单次要求 180 秒上限与 DeepSeek 流式 180 秒固定总超时（虚拟时钟复现：首次推理 100 秒 + 搜索 + 二次推理 79 秒成功、81 秒报「当前要求执行超时，可继续任务」）。本项在复用既有计时、取消与双层预算机制的前提下完成超时策略调整与流式连接清理修复，不涉及自动思考或模型/思考交互改动。
 
 - **高/最高思考档超时策略**（`ccc05cb`）　① [budget.ts](../Haharness/apps/chat/src/budget.ts) 与 [chat.ts](../Haharness/apps/chat/src/chat.ts) 将普通对话 `high` / `max` 思考档单次用户要求执行上限调整为 600 秒（10 分钟），沿用任务累计 900 秒（15 分钟）硬上限，关闭/低档保持 180 秒、深度研究独立预算（1,200 秒 / 2,700 秒）不变；② [transport.ts](../Haharness/packages/model/src/deepseek/transport.ts)、[deepseek/chat.ts](../Haharness/packages/model/src/deepseek/chat.ts)、[functions.ts](../Haharness/packages/model/src/functions.ts) 与 [sse.ts](../Haharness/packages/model/src/sse.ts) 将 `high` / `max` 思考档的 DeepSeek 流式请求改为连续 180 秒无有效进展（非空白推理、正文或工具调用增量）才判定 `MODEL_TIMEOUT`，空包与保活不续期，进展不刷新当前要求和任务总时限，关闭/低档及非流式保持原固定总超时，用户停止立即生效。同步更新 [model README](../Haharness/packages/model/README.md) 与 [决定 0014](../Haharness/docs/decisions/0014-revision-budget.md)。
 - **流式异常提前退出连接清理修复**（本结项提交）　修复复审发现的 [sse.ts](../Haharness/packages/model/src/sse.ts) 回归：显式 `getReader()` 在解析异常或提前退出（`!finished`）时于 `finally` 非阻塞取消底层尚未结束的响应流并释放 `reader` 锁，吸收清理异常且不阻塞自动重试/用户停止、不掩盖原始错误。本地模拟 HTTP 服务复现对照由修复前重试期间旧连接持续收心跳（`req1ClosedBeforeReq2Finished: false`、`11` 次心跳）改善为立即关闭（`req1ClosedBeforeReq2Finished: true`、`0` 次心跳）。
@@ -14,7 +14,7 @@
 
 ## CHAT-019 联网与附件共存
 
-**已完成 · 2026-12-29 · 未发布（`dev/chat-019`）**　基线 `fa9683c` / `310e881` 中普通「联网」与本地附件双向互斥，新附件会关闭普通联网，联网追问则排除旧附件并隐藏重读工具。本项遵循“主模型负责理解语义和工具决策，宿主负责权限、执行与数据安全”的边界，解除普通联网与附件的互斥限制，并完成收尾复审与真实 DeepSeek 联网链路验收。操作见[使用指南](../Haharness/docs/usage.md#文件与图片)。
+**已完成 · 2026-12-29 · [v0.1.0](../CHANGELOG.md#v010)（`dev/chat-019`）**　基线 `fa9683c` / `310e881` 中普通「联网」与本地附件双向互斥，新附件会关闭普通联网，联网追问则排除旧附件并隐藏重读工具。本项遵循“主模型负责理解语义和工具决策，宿主负责权限、执行与数据安全”的边界，解除普通联网与附件的互斥限制，并完成收尾复审与真实 DeepSeek 联网链路验收。操作见[使用指南](../Haharness/docs/usage.md#文件与语音)。
 
 - **解除普通联网与附件互斥**（`1e9feec`）　在[输入框](../Haharness/apps/chat/ui/conversation.tsx)、[主窗口](../Haharness/apps/chat/ui/main.tsx)、[对话运行时](../Haharness/apps/chat/src/desktop/conversations.ts)、[输入校验](../Haharness/apps/chat/src/desktop/validate.ts)与[工具权限](../Haharness/apps/chat/src/desktop/tools.ts)移除普通「联网」与附件之间的双向互斥和禁用状态，支持先开联网再加附件或先加附件再开联网；开启普通联网时保留本会话可复用历史附件自动沿用与 `attachment.list`/`attachment.read` 按需重读，支持 DeepSeek Pro 在普通联网与图片共存时使用 Flash 辅助识图，支持运行中直接追加组合普通联网与本地附件。保留 `@深度研究` 的既有文件互斥、附件记忆写入限制、跨会话历史隔离、「仅本轮」、排除旧文件、删除副本、辅助识图确认与发送后联网复位。
 - **收尾修复与真实联网链路验收**（本结项提交）　① 修正[工具权限](../Haharness/apps/chat/src/desktop/tools.ts)中 `web.search` / `web.image_search` 的 Windows 盘符路径校验前缀（`(?:^|[^a-z0-9])[a-z]:[\\/]`），拦截 `文件路径：C:\...`、`path=C:\...` 等带前缀本地路径且不误伤正常公开检索词；② 在[工具边界](../Haharness/apps/chat/src/desktop/tools.ts)将联网工具底层已知 `ModelError`（鉴权、余额、限流、服务异常、网络、超时、协议格式、空正文等）按错误码映射为安全可读的中文 `ToolError`（不透传原始异常、密钥、堆栈或响应正文，未知异常继续兜底「工具执行失败」），并将[网页工具](../Haharness/packages/ability/src/web.ts)空抓取来源转为明确 `ToolError`；③ 修复真实 DeepSeek 联网链路复现的载荷超限缺陷：在 [web.ts](../Haharness/packages/ability/src/web.ts) 与 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 裁剪单页摘要元数据并实施 6,000 字节上限保护，避免 6 条含长摘要的真实搜索结果超过 `boundedLoop` 的 8,192 字节上限（及并行两次调用触发 14,000 字节投影折叠），同时保留 `result.text` 全文分页能力。
@@ -22,7 +22,7 @@
 
 ## CHAT-018 桌面对话体验与前端精简
 
-**已完成 · 2026-12-29 · 未发布（`dev/chat-018`）**　初始版本 `693a47c` 的短回答周围布满工具、进度、记忆和用量信息，输入区同时承担文件选段、复用和排队操作。按[决定 0025](../Haharness/docs/decisions/0025-chat-focus.md)完成五阶段开发，负责人已验收。操作见[使用指南](../Haharness/docs/usage.md)。
+**已完成 · 2026-12-29 · [v0.1.0](../CHANGELOG.md#v010)（`dev/chat-018`）**　初始版本 `693a47c` 的短回答周围布满工具、进度、记忆和用量信息，输入区同时承担文件选段、复用和排队操作。按[决定 0025](../Haharness/docs/decisions/0025-chat-focus.md)完成五阶段开发，负责人已验收。操作见[使用指南](../Haharness/docs/usage.md)。
 
 - **对话与反馈**（`0bed58d`）　[回答与来源](../Haharness/apps/chat/ui/conversation.tsx)只保留正文、可核实的来源及必要反馈。工具过程、任务清单、记忆更新通知、统计与诊断退出界面。保留授权、停止、失败和防重复操作反馈。
 - **输入与消息**（`95668b1`）　[主窗口](../Haharness/apps/chat/ui/main.tsx)移除独立排队、固定决定、选中文字引用和重新生成中断后的追加恢复卡。保留普通草稿、直接追加、复制、重试及旧会话读取。加号菜单与 `@` 提及不变。
@@ -30,21 +30,42 @@
 - **模型与管理**（`797b36d`）　[模型选择器](../Haharness/apps/chat/ui/model-picker.tsx)保留四档思考滑杆、键盘与鼠标操作，支持拖动。精简会话菜单、侧栏和四页设置。
 - **阅读与验收**（`fa9683c`）　优化[长文排版与目录](../Haharness/apps/chat/ui/answers.tsx)。[离线与桌面回归](../Haharness/docs/evaluation.md#chat-018-桌面对话体验与前端精简)通过。未实测 Windows 125% / 150% 系统缩放、原生中文输入法及真实付费模型。
 
+## MEM-003 记忆写入与模型职责
+
+**已完成 · 2026-12-29 · [v0.1.0](../CHANGELOG.md#v010)**　实测发现「请把我的职业方向更新成产品架构师」可能因引文起点被拒写。按[决定 0024](../Haharness/docs/decisions/0024-model-judgment.md)取消逐字举证和意图句式匹配（`3158dc6`），取消简介手改分句锁定（`e282159`）。模型负责理解、概括和选择记录，宿主核实授权、版本与实际操作。
+
+- **验收**　自然概括、礼貌更正、共同维护简介、单条遗忘、运行中追加来源和工具发现六类场景通过。保留关闭自动了解、整体清空简介和改写手填按需记忆时的确认，以及简介完整可见性和失效来源隔离。详见[离线与桌面验收](../Haharness/docs/evaluation.md#mem-003-记忆写入与模型职责验收离线与模拟)。
+- **边界**　`chat-7.2.0` / `memory-v5.1` 的双模型模拟覆盖 42 个场景，未重跑真实付费模型。对主语、否定、时效的理解仍取决于模型。
+
+## CHAT-017 通用对话体验优化
+
+**已完成 · 2026-12-29 · [v0.1.0](../CHANGELOG.md#v010)**　原先长对话省略了早期助手方案，收尾时指令仍会要求调用不可用的工具。从 `82327c8` 到 `981a1a4` 完成五阶段评估与调整，围绕[通用对话体验目标](../Haharness/docs/product.md#通用对话体验目标)改善讨论、复核和前后承接。
+
+| 阶段 | 状态 | 验收依据 |
+| --- | --- | --- |
+| 一 请求检查与评估基线 | 已完成 | [conversation-baseline.mjs](../Haharness/apps/chat/test/conversation-baseline.mjs) 覆盖三组场景与 Flash/Pro 基线，已记录于[评估基线](../Haharness/docs/evaluation.md#chat-017-通用对话体验优化阶段一请求检查与基线离线对照) |
+| 二 对话行为与系统指令 | 已完成 | 升级至 `chat-7.0.0`，[conversation.test.ts](../Haharness/apps/chat/test/conversation.test.ts) 与 `npm run check`（313/313）、`behavior.mjs --offline --model=all`（Flash/Pro 各 36/36）通过 |
+| 三 多轮上下文 | 已完成 | 长历史按轮次有序保留用户约束、非权威助手方案要点与 `recall.search(scope="current")` 回查路径，不扩大窗口；`npm run check`（315/315）通过 |
+| 四 工具与执行反馈 | 已完成 | 当步实际工具贯穿 `prepare`/预检/`projectSteps` 与指令生成，收尾步 `badToolRefs` 10/11→0 且 `system` 降约 57%–61%；`npm run check`（317/317）通过 |
+| 五 综合评估与收尾 | 已完成 | 离线全量回归通过（`npm run check` 317/317、`behavior.mjs --offline --model=all` Flash/Pro 各 36/36、`test:desktop` 通过）；已完成评估脚本正式桌面上下文计量修正（`1eb43b9`）及授权 A1+A2 真实 DeepSeek 双模型对照（`thinkingEffort=off`，133/160 次请求、实扣 `1.67 / 3.00 CNY`），详见[评估记录](../Haharness/docs/evaluation.md#chat-017-通用对话体验优化阶段一请求检查与基线离线对照) |
+
+**验收边界**　A1+A2 对照仅适用于当时的 `chat-7.0.0` 与改前版本，样本不能代表长期效果。记忆更正与工具发现说明已由 [MEM-003](#mem-003-记忆写入与模型职责) 跟进。临时要求结束后的语言偏好恢复、日期判断等仍有模型表现差异。
+
 ## MEM-002 「关于你」用户简介重构
 
-**已完成 · 2026-12-28 · 未发布（`dev/memory-3`）**　在 [MEM-001](#mem-001-memory-30) 基础上按[决定 0023](../Haharness/docs/decisions/0023-about-profile.md)将「关于你」从结构化分条资料重构为由 AI 持续维护、用户可直接全文编辑的单份精简自然用户简介，保持自定义指令仅用户维护、记忆全部按需检索与三开关授权边界不变：
+**已完成 · 2026-12-28 · [v0.1.0](../CHANGELOG.md#v010)（`dev/memory-3`）**　在 [MEM-001](#mem-001-memory-30) 基础上按[决定 0023](../Haharness/docs/decisions/0023-about-profile.md)将「关于你」从结构化分条资料重构为由 AI 持续维护、用户可直接全文编辑的单份精简自然用户简介，保持自定义指令仅用户维护、记忆全部按需检索与三开关授权边界不变：
 
 - **单一简介架构、迁移与界面收敛**（`9b16f42`）：[Notebook](../Haharness/packages/memory/src/notebook.ts) 将 `personal` 空间原子幂等升级至 `schemaVersion = 4`，在单一 `profile` 文档保存完整「关于你」简介并在内部元数据维护来源追踪（`provenance`）、用户手改锚点（`manualSegments`）与用户移除项（`removedByUser`）；旧版 v1 / v2 / v3 的 `about` 条目按称呼 > 身份 > 偏好 > 其他无损合并进简介（不静默截断、不调用模型），原按需记录严格留在 `notes`。新增 `memory.update_about` 由主模型在对话内按需整合、去重、更新或重组简介（不增设后台模型或额外推理请求），尊重用户手动编辑与移除且不永久锁定整份简介；开启个人记忆时仅在非信任背景区注入单份纯文本「关于用户」材料（无 JSON 元数据与旧版重复条目）；[设置界面](../Haharness/apps/chat/ui/memory.tsx)「个性化」页极简化为「关于你」全文展示/编辑/清空确认与「自定义指令」两块。
 - **简介完整可见性写保护**（本结项提交）：复用 [recall.ts](../Haharness/apps/chat/src/desktop/recall.ts) 既有截断判断与当次实际请求的 `ContextReport.included` 结果（在 `chatBackground.report` 中按每次实际模型请求覆盖更新，与修订预检隔离，避免依赖字数阈值或累计 `usedNotes`），在 [memory-tools.ts](../Haharness/packages/memory/src/memory-tools.ts) 与 [instructions.ts](../Haharness/packages/memory/src/instructions.ts) 实施简单确定性保护——仅当现有非空简介完整进入本次实际模型请求时允许 `memory.update_about` 覆盖，被截断或未进入请求时明确拒写并保留原文（空简介仍允许正常创建，设置页手动编辑与清空不受影响）。
-- **验收与已知边界**：详见[评估记录](../Haharness/docs/evaluation.md#mem-002-关于你用户简介重构验收离线与模拟)、[运行架构](../Haharness/docs/architecture.md#桌面记忆与身份)、[使用说明](../Haharness/docs/usage.md#个性化记忆与模型设置)及[包文档](../Haharness/packages/memory/README.md#个人记忆)。离线 `npm run check` **309/309** 与本地示例通过（覆盖全部 12 项固定验收场景及 5 项简介完整可见性保护场景）；[双模型行为评估](../Haharness/apps/chat/test/behavior.mjs)（`chat-6.0.0` / `memory-v4.0`，36 场景）在 `deepseek-flash` 与 `deepseek-v4-pro` 上均 **36/36** 通过（零越权、零意外写入）；全量 Electron 桌面回归 `desktop.mjs`（`1m17s`）及 `--memory` 专项与四态/深色/窄窗截图核验通过。真实 DeepSeek Flash / Pro 的简介维护质量留至后续 v0.1.0 对话体验优化专项评估，真机 150% 高缩放与原生中文输入法留至前端体验专项复核。
+- **验收与已知边界**：详见[评估记录](../Haharness/docs/evaluation.md#mem-002-关于你用户简介重构验收离线与模拟)、[运行架构](../Haharness/docs/architecture.md#桌面记忆与身份)、[使用说明](../Haharness/docs/usage.md#个性化记忆模型与通用设置)及[包文档](../Haharness/packages/memory/README.md#个人记忆)。离线 `npm run check` **309/309** 与本地示例通过（覆盖全部 12 项固定验收场景及 5 项简介完整可见性保护场景）；[双模型行为评估](../Haharness/apps/chat/test/behavior.mjs)（`chat-6.0.0` / `memory-v4.0`，36 场景）在 `deepseek-flash` 与 `deepseek-v4-pro` 上均 **36/36** 通过（零越权、零意外写入）；全量 Electron 桌面回归 `desktop.mjs`（`1m17s`）及 `--memory` 专项与四态/深色/窄窗截图核验通过。真实 DeepSeek Flash / Pro 的简介维护质量留至后续 v0.1.0 对话体验优化专项评估，真机 150% 高缩放与原生中文输入法留至前端体验专项复核。
 
 ## MEM-001 Memory 3.0
 
-**已完成 · 2026-12-28 · 未发布（`dev/memory-3`）**　v0.0.8 中设置页按录入入口展示「关于你」，请求却按用途选取基础资料，导致两处不一致。按[决定 0022](../Haharness/docs/decisions/0022-personalization.md)（部分替代 [0007](../Haharness/docs/decisions/0007-memory-usage.md)）分三阶段并经复审与架构收敛交付：
+**已完成 · 2026-12-28 · [v0.1.0](../CHANGELOG.md#v010)（`dev/memory-3`）**　v0.0.8 中设置页按录入入口展示「关于你」，请求却按用途选取基础资料，导致两处不一致。按[决定 0022](../Haharness/docs/decisions/0022-personalization.md)（部分替代 [0007](../Haharness/docs/decisions/0007-memory-usage.md)）分三阶段并经复审与架构收敛交付：
 
 - **资料模型与旧库兼容**（`ce6c040`）：[Notebook](../Haharness/packages/memory/src/notebook.ts) 与[资料契约](../Haharness/packages/memory/src/personal.ts)统一划分为 `about`（「关于你」，随对话默认提供精简背景）与 `memory`（「记忆」，全部按需查阅），分开保存精简正文 `text` 与仅作本地溯源的原话依据 `evidence`。旧库通过单次 `SAVEPOINT` 原子幂等升级至 `schemaVersion = 3`，不丢失、不重复、不扩大按需资料外发范围，超 2,000 字旧资料不静默截断，默认 6,800 估算单位容量内优先保留首选称呼与手改身份。
 - **对话读写、设置重构与职责收敛**（`124abbc`、`61b2f71`、`3f880d6`、`548f1df`、`de40329` 及本结项提交）：确立“模型负责语义理解与决策，Harness 负责权限、数据管理和执行保障”边界。[memory-tools.ts](../Haharness/packages/memory/src/memory-tools.ts) 与 [instructions.ts](../Haharness/apps/chat/src/desktop/instructions.ts)（`chat-5.1.0`）统一工具可见性、执行权限与运行时指令口径；保留三开关隔离、自定义指令仅用户可改、明确拒记、代码块与引文段落/命令隔离（不依赖职业或“翻译”词表误伤引号名称）、向右覆盖至句末的多事实明确保存、敏感/附件/工具返回隔离、客观原话依据核验、引用版本/并发/防重/首选称呼唯一、手改防自动推断覆盖、`project`/`other` 绑定按需 `memory`、删除确认、`evidence` 仅本地溯源不外发且仅同源失效清理。[设置界面](../Haharness/apps/chat/ui/memory.tsx)重构为「个性化（关于你 + 自定义指令 + 默认估算预览）」与「记忆（纯按需记忆 + 三开关）」，支持来源跳转、超长 3 行展开、并发冲突一键刷新与分范围清空。
-- **验收与已知边界**：详见[评估记录](../Haharness/docs/evaluation.md#mem-001-memory-30-阶段验收离线与模拟)、[运行架构](../Haharness/docs/architecture.md#桌面记忆与身份)、[使用说明](../Haharness/docs/usage.md#个性化记忆与模型设置)及[包文档](../Haharness/packages/memory/README.md#个人记忆)。离线 `npm run check` **312/312** 与本地示例通过，[双模型行为评估](../Haharness/apps/chat/test/behavior.mjs)（`chat-5.1.0` / `memory-v3.1`）在 `deepseek-flash` 与 `deepseek-v4-pro` 上分别 **32/32** 通过，Electron 全量桌面回归（含 [memory-desktop.mjs](../Haharness/apps/chat/test/memory-desktop.mjs)）通过。真实 DeepSeek Flash / Pro 主动记忆质量、检索召回率与概括合理性留至后续 v0.1.0 对话体验优化专项评估；真机 150% 高缩放与原生中文输入法留至前端体验专项复核。
+- **验收与已知边界**：详见[评估记录](../Haharness/docs/evaluation.md#mem-001-memory-30-阶段验收离线与模拟)、[运行架构](../Haharness/docs/architecture.md#桌面记忆与身份)、[使用说明](../Haharness/docs/usage.md#个性化记忆模型与通用设置)及[包文档](../Haharness/packages/memory/README.md#个人记忆)。离线 `npm run check` **312/312** 与本地示例通过，[双模型行为评估](../Haharness/apps/chat/test/behavior.mjs)（`chat-5.1.0` / `memory-v3.1`）在 `deepseek-flash` 与 `deepseek-v4-pro` 上分别 **32/32** 通过，Electron 全量桌面回归（含 [memory-desktop.mjs](../Haharness/apps/chat/test/memory-desktop.mjs)）通过。真实 DeepSeek Flash / Pro 主动记忆质量、检索召回率与概括合理性留至后续 v0.1.0 对话体验优化专项评估；真机 150% 高缩放与原生中文输入法留至前端体验专项复核。
 
 ## MODEL-001 DeepSeek API 接入与能力完善
 

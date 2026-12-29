@@ -32,7 +32,7 @@
 
 ## MEM-003 记忆写入与模型职责验收（离线与模拟）
 
-2026-12-29 · [MEM-003](../../agent/backlog.md#mem-003-记忆写入与模型职责) · [决定 0024](decisions/0024-model-judgment.md) · `chat-7.2.0` / `memory-v5.1`（全程离线与临时 SQLite / 模拟模型验证，零真实付费请求、未访问日常会话库；两轮合计生产代码 12 文件，最终简化轮 7 文件 `+30 / -112` 净减 82 行，累计 `d8bfc9a..HEAD` 净减 105 行）。
+2026-12-29 · [MEM-003](../../agent/completed.md#mem-003-记忆写入与模型职责) · [决定 0024](decisions/0024-model-judgment.md) · `chat-7.2.0` / `memory-v5.1`（全程离线与临时 SQLite / 模拟模型验证，零真实付费请求、未访问日常会话库；两轮合计生产代码 12 文件，最终简化轮 7 文件 `+30 / -112` 净减 82 行，累计 `d8bfc9a..e282159` 净减 105 行）。
 
 - **减法与职责边界回归**：
   - 移除 [memory-tools.ts](../packages/memory/src/memory-tools.ts) 中全部意图正则（`writeTriggerPattern`、`baWritePattern`、`correctionTriggerPattern`、`aboutRemovalTriggerPattern`、`updateIntentPattern`、`removalIntentPattern`、`removal`、`canForget`、`hasExplicitWrite` 等）与逐字重合/连续字对/数字与英文逐字校验（`locateQuoteContext`、`checkNumericAndAsciiTokens`、`verifyEvidence`、`verifyAboutEvidence`）；`memory.update_about`、`memory.save`、`memory.update` 均允许省略 `quote` 进行自然概括（省略时仅由宿主维护 `source` 关联，不把整轮对话写入 `evidence`）。
@@ -52,7 +52,7 @@
 
 ## CHAT-017 通用对话体验优化：阶段一请求检查与基线（离线对照）
 
-2026-12-28（2026-12-29 统一修正为正式桌面 `runtimeSource` 上下文计量并重跑改前 `82327c8` / 改后 `chat-7.0.0` 对照） · [CHAT-017](../../agent/backlog.md#chat-017-通用对话体验优化) · 起点 `2d10026` / `82327c8` · `chat-6.0.0`（本阶段不改生产行为，完全离线；使用 `:memory:` SQLite、虚构用户资料与模拟模型，不读取日常会话或密钥）。
+2026-12-28（2026-12-29 统一修正为正式桌面 `runtimeSource` 上下文计量并重跑改前 `82327c8` / 改后 `chat-7.0.0` 对照） · [CHAT-017](../../agent/completed.md#chat-017-通用对话体验优化) · 起点 `2d10026` / `82327c8` · `chat-6.0.0`（本阶段不改生产行为，完全离线；使用 `:memory:` SQLite、虚构用户资料与模拟模型，不读取日常会话或密钥）。
 
 - **复现入口**：在工程目录 `Haharness/` 运行 `node apps/chat/test/conversation-baseline.mjs --model=all`（可追加 `--dump` 打印完整消息与工具，或 `--json=build/chat-017-desktop-after.json` 保存快照）。
 - **计量口径修正与区分**：
@@ -115,7 +115,7 @@
         3. **`discoveryHint` 与按需记忆说明冲突导致 Pro 漏查日程记忆（中优先级）**：`delegate-mixed-and-honest` 中仅改后 Flash 在 `agent.find` 无果后继续查 `recall.search` 找出两场日程冲突，改后 Pro 见无日历工具后未核查非空按需记忆库。
         4. **跨轮自定义指令恢复偏弱（中优先级）**：`preference-vs-turn` 第 1 轮 4/4 正确服从当轮中文详答，但第 2 轮无冲突时 4/4 均未自动回归“英文两句”长期偏好。
         5. **Flash `thinkingEffort=off` 首字抢跑与偶发人称漂移（低优先级）**：`challenge-admit-error` 三组 Flash 首轮均先吐“能。”再算出 16:45 自我推翻，且改后 Flash 次轮未察觉首字失误；`daily-profiled` 改后 Flash 第 2 轮末偶发第三人称直呼“小竹”。
-    - **复审结论（2026-12-29）**　临时库可复现引用起点影响职业更正。报告未保留模型原始工具参数，不能断定每次拒写的具体原因。改动范围见 [MEM-003](../../agent/backlog.md#mem-003-记忆写入与模型职责)。日程漏查与工具说明的因果关系仍待验证。缓存成因与收益没有单变量对照。评价独立判断应看复核理由，不能仅凭是否改变立场得出优劣。CHAT-017 待产品验收，本次付费授权已结束。
+    - **复审结论（2026-12-29）**　临时库可复现引用起点影响职业更正。报告未保留模型原始工具参数，不能断定每次拒写的具体原因。改动范围见 [MEM-003](../../agent/completed.md#mem-003-记忆写入与模型职责)。日程漏查与工具说明的因果关系仍待验证。缓存成因与收益没有单变量对照。评价独立判断应看复核理由，不能仅凭是否改变立场得出优劣。CHAT-017 已验收，本次付费授权已结束。
 
 ## MEM-002 「关于你」用户简介重构验收（离线与模拟）
 
