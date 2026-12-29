@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Archive, Pin, Clock3, Ellipsis, Search, Settings, SquarePen, X } from 'lucide-react';
+import { Archive, Pin, Ellipsis, Search, Settings, SquarePen, X } from 'lucide-react';
 import { revisionsOf, type Thread, type Reference } from '../src/desktop/protocol.js';
 
 const minWidth = 208;
@@ -32,11 +32,11 @@ function preferredWidth() {
   return clamp(Number(localStorage.sidebarWidth) || Math.round(Math.min(274, Math.max(226, window.innerWidth * .19))));
 }
 
-export function Sidebar({ threads, active, select, visit, edit, search, settings }: {
+export function Sidebar({ threads, active, menuOpenId, select, visit, openMenu, search, settings }: {
   visit: (ref: Reference, match?: string) => void;
   settings: () => void;
-  threads: Thread[]; active: string; select: (id: string) => void;
-  edit: (id: string) => void;
+  threads: Thread[]; active: string; menuOpenId?: string | undefined; select: (id: string) => void;
+  openMenu: (id: string, anchor: HTMLButtonElement) => void;
   search: React.RefObject<HTMLInputElement | null>;
 }) {
   const [width, resize] = useState(preferredWidth);
@@ -76,7 +76,7 @@ export function Sidebar({ threads, active, select, visit, edit, search, settings
   return <aside id="sidebar" style={{ width }}>
     <div className="nav">
       <button className="nav-row" onClick={() => { setQuery(''); showArchive(false); chooseGroup(''); select(''); }}>
-        <SquarePen/>新对话<kbd>Ctrl N</kbd>
+        <SquarePen/>新对话
       </button>
       <label className="nav-row search">
         <Search/><input placeholder="搜索对话" aria-label="搜索对话" ref={search} value={query}
@@ -87,7 +87,7 @@ export function Sidebar({ threads, active, select, visit, edit, search, settings
               event.stopPropagation();
             }
           }}/>
-        {query ? <button className="icon" title="清空搜索" onClick={() => setQuery('')}><X/></button> : <kbd>Ctrl K</kbd>}
+        {query && <button className="icon" title="清空搜索" onClick={() => setQuery('')}><X/></button>}
       </label>
     </div>
     <div className="history-title">
@@ -105,17 +105,19 @@ export function Sidebar({ threads, active, select, visit, edit, search, settings
       }}><strong>{thread.archived && '已归档 · '}{thread.title}</strong><span>{snippet}</span></button>)}
       {visible.map(({ id, title, messages, pinned, group }) => {
         const busy = messages.at(-1)?.status === 'generating';
-        return <div key={id} className={'row' + (id === active ? ' selected' : '')}>
+        return <div key={id} className={'row' + (id === active ? ' selected' : '') + (menuOpenId === id ? ' menu-open' : '')}>
           <button className="thread" title={title} aria-current={id === active} onClick={() => select(id)}>
             {pinned && <Pin/>}{group && <small>{group}</small>}<span>{title}</span>
           </button>
-          {busy ? <span className="pulse"/> : <button className="icon" title="管理对话" onClick={() => edit(id)}>
+          {busy ? <span className="pulse"/> : <button className="icon" title="管理对话"
+            aria-haspopup="menu" aria-expanded={menuOpenId === id}
+            onClick={(e) => openMenu(id, e.currentTarget)}>
             <Ellipsis/>
           </button>}
         </div>;
       })}
-      {!visible.length && !hits.length && <div className="no-history">
-        {needle ? <Search/> : <Clock3/>}{needle ? '没有匹配的对话' : '暂无历史对话'}
+      {needle && !hits.length && <div className="no-history">
+        <Search/>没有匹配的对话
       </div>}
     </div>
     <button className="nav-row side-options" onClick={settings}><Settings/>设置</button>

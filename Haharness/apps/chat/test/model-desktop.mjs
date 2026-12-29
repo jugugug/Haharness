@@ -52,6 +52,7 @@ async function configurePicker(page, trigger, { model, effort, screenshotPopover
 export async function checkModelSelectionDesktop(page, app) {
   await app.evaluate(() => {
     globalThis.m2Requests = [];
+    globalThis.m2ModelFetches = 0;
     globalThis.m2Models = [
       {
         id: 'deepseek-flash',
@@ -72,6 +73,7 @@ export async function checkModelSelectionDesktop(page, app) {
     globalThis.fetch = async (url, init = {}) => {
       const target = String(url);
       if (target.endsWith('/models')) {
+        globalThis.m2ModelFetches++;
         return Response.json({ object: 'list', data: globalThis.m2Models });
       }
       if (target.endsWith('/user/balance')) {
@@ -119,13 +121,23 @@ export async function checkModelSelectionDesktop(page, app) {
     const input = page.getByLabel('消息', { exact: true });
     const picker = page.locator('.composer .model-picker-trigger');
 
+    const refreshModelsInSettings = async () => {
+      const before = await app.evaluate(() => globalThis.m2ModelFetches);
+      await page.getByRole('button', { name: '设置', exact: true }).click();
+      const dlg = page.getByRole('dialog', { name: '设置' });
+      await dlg.getByRole('button', { name: '模型', exact: true }).click();
+      await dlg.getByRole('button', { name: '刷新余额', exact: true }).click();
+      await page.waitForFunction(() => !document.querySelector('.account-link-btn')?.hasAttribute('disabled'));
+      for (let i = 0; i < 40; i++) {
+        if ((await app.evaluate(() => globalThis.m2ModelFetches)) > before) break;
+        await page.waitForTimeout(25);
+      }
+      await dlg.locator('.account-checked').waitFor();
+      await page.getByTitle('关闭设置').click();
+    };
+
     // 先刷新一次模型列表以加载完整 effort 元数据
-    await page.getByRole('button', { name: '设置', exact: true }).click();
-    const settingsInit = page.getByRole('dialog', { name: '设置' });
-    await settingsInit.getByRole('button', { name: '模型', exact: true }).click();
-    await settingsInit.getByRole('button', { name: '刷新余额', exact: true }).click();
-    await settingsInit.getByText('已刷新 DeepSeek 模型与余额状态。').waitFor();
-    await page.getByTitle('关闭设置').click();
+    await refreshModelsInSettings();
 
     // 1. 新对话默认 Flash + 关闭思考；收起状态清晰显示模型与思考状态，无重复独立深度思考开关
     await page.keyboard.press('Control+n');
@@ -300,12 +312,7 @@ export async function checkModelSelectionDesktop(page, app) {
         { id: 'deepseek-v4-pro', name: 'DeepSeek Pro', input_modalities: ['text'], effort: { supported_levels: ['low', 'high', 'max'] } },
       ];
     });
-    await page.getByRole('button', { name: '设置', exact: true }).click();
-    const settingsEff = page.getByRole('dialog', { name: '设置' });
-    await settingsEff.getByRole('button', { name: '模型', exact: true }).click();
-    await settingsEff.getByRole('button', { name: '刷新余额', exact: true }).click();
-    await settingsEff.getByText('已刷新 DeepSeek 模型与余额状态。').waitFor();
-    await page.getByTitle('关闭设置').click();
+    await refreshModelsInSettings();
 
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
@@ -330,12 +337,7 @@ export async function checkModelSelectionDesktop(page, app) {
     await app.evaluate(() => {
       globalThis.m2Models = [{ id: 'deepseek-flash', name: 'DeepSeek Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high', 'max'] } }];
     });
-    await page.getByRole('button', { name: '设置', exact: true }).click();
-    const settings = page.getByRole('dialog', { name: '设置' });
-    await settings.getByRole('button', { name: '模型', exact: true }).click();
-    await settings.getByRole('button', { name: '刷新余额', exact: true }).click();
-    await settings.getByText('已刷新 DeepSeek 模型与余额状态。').waitFor();
-    await page.getByTitle('关闭设置').click();
+    await refreshModelsInSettings();
 
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();
@@ -352,11 +354,7 @@ export async function checkModelSelectionDesktop(page, app) {
         { id: 'deepseek-v4-pro', name: 'DeepSeek Pro', input_modalities: ['text'], effort: { supported_levels: ['low', 'high', 'max'] } },
       ];
     });
-    await page.getByRole('button', { name: '设置', exact: true }).click();
-    await settings.getByRole('button', { name: '模型', exact: true }).click();
-    await settings.getByRole('button', { name: '刷新余额', exact: true }).click();
-    await settings.getByText('已刷新 DeepSeek 模型与余额状态。').waitFor();
-    await page.getByTitle('关闭设置').click();
+    await refreshModelsInSettings();
     await input.fill('');
   } finally {
     await app.evaluate(() => {

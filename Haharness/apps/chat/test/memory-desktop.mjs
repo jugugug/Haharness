@@ -212,11 +212,24 @@ export async function checkMemory3Desktop(page, app, restart) {
   await dialog().locator('.about-editor').getByRole('button', { name: '保存', exact: true }).click();
   await dialog().locator('.about-bio', { hasText: /产品经理/ }).waitFor();
 
-  // 检查「记忆」页仅保留按需记忆（不含关于你内容）
+  // 检查「记忆」页仅保留按需记忆（不含关于你内容，且不展示常驻分类/维护方式/原话依据）
   await tab('记忆').click();
-  await dialog().getByText('按需记忆 · 1').waitFor();
   await dialog().getByText('项目代号：云帆', { exact: true }).waitFor();
+  assert.equal(await dialog().locator('.note').count(), 1);
+  assert.equal(await dialog().locator('.note-meta, .note-evidence').count(), 0);
   assert.equal(await dialog().getByText(/产品经理/).count(), 0);
+  // 编辑时不要求选择分类且必须保留原 category
+  await dialog().getByTitle('编辑记忆').click();
+  assert.equal(await dialog().getByLabel('记忆类型').count(), 0);
+  await dialog().getByLabel('记忆内容').fill('项目代号：云帆（v1）');
+  await dialog().getByRole('button', { name: '保存', exact: true }).click();
+  await dialog().getByText('项目代号：云帆（v1）', { exact: true }).waitFor();
+  const preservedCat = await page.evaluate(async () => (await window.chat.notebook()).notes.find((n) => n.text.includes('云帆'))?.category);
+  assert.equal(preservedCat, 'project', '编辑按需记忆不得丢失原类别');
+  await dialog().getByTitle('编辑记忆').click();
+  await dialog().getByLabel('记忆内容').fill('项目代号：云帆');
+  await dialog().getByRole('button', { name: '保存', exact: true }).click();
+  await dialog().getByText('项目代号：云帆', { exact: true }).waitFor();
   await closeSettings().click();
 
   // 4. 开启自动了解时，用户与 AI 共同维护简介：先补充「学习日语」，再直接更新手填的职业与咖啡偏好（均无需弹窗确认）
@@ -294,7 +307,7 @@ export async function checkMemory3Desktop(page, app, restart) {
   await dialog().locator('.about-empty').waitFor();
   assert.equal(await dialog().getByLabel('自定义指令', { exact: true }).inputValue(), '默认先给结论，回答直接、保持简洁中文。');
   await tab('记忆').click();
-  await dialog().getByText('按需记忆 · 2').waitFor();
+  assert.equal(await dialog().locator('.note').count(), 2);
 
   // 9. 长简介与三个开关独立边界 + 重启持久化验证
   await tab('个性化').click();

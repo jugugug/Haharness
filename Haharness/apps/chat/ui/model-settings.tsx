@@ -1,25 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, KeyRound, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
-import type { AccountBalanceState, AccountModelInfo, AccountStatus, VerifyKeyResult } from '../src/desktop/protocol.js';
-
-const sourceLabels: Record<AccountStatus['source'], string> = {
-  saved: '本机安全保存',
-  env: '环境变量 DEEPSEEK_API_KEY',
-  dotenv: '.env 文件',
-  none: '未配置',
-};
-
-const fallbackLabels: Record<AccountStatus['fallbackSource'], string> = {
-  env: '环境变量 DEEPSEEK_API_KEY',
-  dotenv: '.env 文件',
-  none: '无外部配置',
-};
-
-function modelDisplayName(item: AccountModelInfo): string {
-  if (item.id === 'deepseek-flash') return 'DeepSeek Flash';
-  if (item.id === 'deepseek-v4-pro') return 'DeepSeek Pro';
-  return item.name || item.id;
-}
+import type { AccountBalanceState, AccountStatus, VerifyKeyResult } from '../src/desktop/protocol.js';
 
 function formatTime(timestamp?: number): string {
   if (!timestamp) return '';
@@ -37,7 +18,7 @@ function BalanceDetails({ balance, balanceError }: {
     </div>;
   }
   if (!balance) {
-    return <small>尚未查询余额，可点击“刷新余额”核对账户可用额度。</small>;
+    return <small>点击“刷新余额”查看当前账户额度。</small>;
   }
   return <div className="account-balance-body">
     <div className="account-balance-head">
@@ -53,7 +34,7 @@ function BalanceDetails({ balance, balanceError }: {
           <div className="balance-row" key={item.currency}>
             <strong>{item.currency}</strong>
             <div className="balance-metrics">
-              <span>可用总额 <b>{item.totalBalance}</b></span>
+              <span>可用 <b>{item.totalBalance}</b></span>
               {item.grantedBalance !== undefined && <span>赠金 {item.grantedBalance}</span>}
               {item.toppedUpBalance !== undefined && <span>充值 {item.toppedUpBalance}</span>}
             </div>
@@ -107,8 +88,6 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boole
       setStatus(next);
       if (next.refreshError) {
         setFeedback({ text: next.refreshError.message, error: true });
-      } else {
-        setFeedback({ text: '已刷新 DeepSeek 模型与余额状态。' });
       }
     } catch {
       setFeedback({ text: '刷新余额失败，请检查网络连接。', error: true });
@@ -148,7 +127,6 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boole
         setEditing(false);
         setConfirmDelete(false);
         setBlockedTasks(0);
-        setFeedback({ text: '已验证并安全保存 DeepSeek API Key，新对话将立即生效。' });
       } else {
         setFeedback({ text: result.error?.message ?? '保存失败，已保留原有配置。', error: true });
       }
@@ -179,10 +157,11 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boole
         setKeyInput('');
         setPreview(undefined);
         setEditing(true);
-        const fallbackNote = result.status.source !== 'none'
-          ? `当前已回退使用${sourceLabels[result.status.source]}。`
-          : '当前未配置可用密钥。';
-        setFeedback({ text: `已删除本机保存的密钥。${fallbackNote}` });
+        setFeedback({
+          text: result.status.source !== 'none'
+            ? '已删除本机密钥，当前已切换为外部配置的密钥。'
+            : '已删除本机密钥。',
+        });
       }
     } catch {
       setFeedback({ text: '删除密钥失败，请稍后重试。', error: true });
@@ -201,10 +180,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boole
     <div className="provider-head">
       <div className="provider-title">
         <KeyRound/>
-        <div>
-          <strong>DeepSeek</strong>
-          <small>仅接入官方 DeepSeek API，账户与凭据不向 Agent 开放。</small>
-        </div>
+        <strong>DeepSeek</strong>
       </div>
       <span className={'account-pill ' + (status.configured ? 'ok' : 'muted')}>
         {status.configured ? '已配置' : '未配置'}
@@ -225,61 +201,12 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boole
       </div>
     )}
 
-    <div className="account-card">
-      <div className="account-row">
-        <span>当前凭据来源</span>
-        <strong>{sourceLabels[status.source]}</strong>
-      </div>
-      {status.masked && (
+    {status.masked && (
+      <div className="account-card">
         <div className="account-row">
           <span>当前密钥</span>
           <code>{status.masked}</code>
         </div>
-      )}
-      {status.source === 'saved' && status.fallbackSource !== 'none' && (
-        <small>桌面已保存密钥优先于{fallbackLabels[status.fallbackSource]}，不会改写外部配置。</small>
-      )}
-      {status.source !== 'saved' && status.configured && (
-        <small>当前读取自外部配置；如在此保存新密钥，将优先使用本机加密保存的密钥。</small>
-      )}
-      {!status.configured && (
-        <small>未配置密钥时仍可查看、搜索和导出本地历史会话。</small>
-      )}
-    </div>
-
-    {status.configured && (
-      <div className="account-card">
-        <div className="account-section-head">
-          <strong>账户余额</strong>
-          <button type="button" className="account-link-btn" disabled={!!busy} onClick={() => void refreshStatus()}>
-            <RefreshCw className={busy === 'refresh' ? 'spin' : ''}/>
-            {busy === 'refresh' ? '刷新中…' : '刷新余额'}
-          </button>
-        </div>
-        <BalanceDetails balance={status.balance} balanceError={status.balanceError}/>
-        {status.checkedAt && <small>最近检查：{formatTime(status.checkedAt)}</small>}
-      </div>
-    )}
-
-    {status.models.length > 0 && (
-      <div className="account-card">
-        <div className="account-section-head">
-          <strong>可用模型 · {status.models.length}</strong>
-        </div>
-        <div className="model-tags">
-          {status.models.map((item) => (
-            <span className="model-tag" key={item.id} title={item.id}>
-              {modelDisplayName(item)}
-              {item.inputModalities?.includes('image') && <small>图文</small>}
-            </span>
-          ))}
-        </div>
-      </div>
-    )}
-
-    <div className="account-card">
-      <div className="account-section-head">
-        <strong>{status.savedExists ? '管理本机密钥' : '配置 API Key'}</strong>
         {status.savedExists && !showForm && (
           <div className="account-inline-actions">
             <button type="button" disabled={!!busy} onClick={() => {
@@ -296,40 +223,55 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boole
             }}><Trash2/>删除密钥</button>
           </div>
         )}
+        {confirmDelete && status.savedExists && (
+          <div className="confirm-memory account-confirm">
+            <div>
+              {status.fallbackSource !== 'none'
+                ? '删除本机保存的密钥？删除后将改用外部配置的密钥。'
+                : '删除本机保存的密钥？删除后需重新配置才可发送对话，本地历史不受影响。'}
+              {activeCount > 0 && (
+                <small className="account-warn-text">
+                  当前有 {activeCount} 个运行中任务，删除密钥前需停止运行中任务。
+                </small>
+              )}
+            </div>
+            <div className="account-confirm-buttons">
+              <button type="button" disabled={!!busy} onClick={() => { setConfirmDelete(false); setBlockedTasks(0); }}>取消</button>
+              <button type="button" className="danger" disabled={!!busy} onClick={() => void deleteKey(activeCount > 0)}>
+                {busy === 'delete' ? '删除中…' : activeCount > 0 ? '停止任务并删除' : '确认删除'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+    )}
 
-      {confirmDelete && status.savedExists && (
-        <div className="confirm-memory account-confirm">
-          <div>
-            {status.fallbackSource !== 'none'
-              ? `删除本机保存的密钥？删除后将回退使用${fallbackLabels[status.fallbackSource]}，不会改写外部配置。`
-              : '删除本机保存的密钥？删除后需重新配置才可调用 DeepSeek，本地会话不受影响。'}
-            {activeCount > 0 && (
-              <small className="account-warn-text">
-                当前有 {activeCount} 个运行中任务。删除密钥前需停止运行中任务，避免继续使用旧凭据缓存。
-              </small>
-            )}
-          </div>
-          <div className="account-confirm-buttons">
-            <button type="button" disabled={!!busy} onClick={() => { setConfirmDelete(false); setBlockedTasks(0); }}>取消</button>
-            <button type="button" className="danger" disabled={!!busy} onClick={() => void deleteKey(activeCount > 0)}>
-              {busy === 'delete' ? '删除中…' : activeCount > 0 ? '停止任务并删除' : '确认删除'}
-            </button>
-          </div>
+    {status.configured && (
+      <div className="account-card">
+        <div className="account-section-head">
+          <strong>账户余额</strong>
+          <button type="button" className="account-link-btn" disabled={!!busy} onClick={() => void refreshStatus()}>
+            <RefreshCw className={busy === 'refresh' ? 'spin' : ''}/>
+            {busy === 'refresh' ? '刷新中…' : '刷新余额'}
+          </button>
         </div>
-      )}
+        <BalanceDetails balance={status.balance} balanceError={status.balanceError}/>
+        {status.checkedAt && <small className="account-checked">最近更新：{formatTime(status.checkedAt)}</small>}
+      </div>
+    )}
 
-      {showForm && (
+    {showForm && (
+      <div className="account-card">
         <div className="account-form">
           {!status.encryptionAvailable && (
             <div className="account-warning" role="alert">
               <ShieldAlert/>
-              <span>当前环境不支持系统安全存储，无法在本机加密保存密钥（不会写入明文）。仍可点击验证，或改用环境变量 / .env 配置。</span>
+              <span>当前环境不支持系统安全存储，无法在本机加密保存密钥。</span>
             </div>
           )}
           <label>
             DeepSeek API Key
-            <small>验证仅调用模型列表与余额接口，不发送聊天内容。保存后界面不回显明文。</small>
+            <small>验证仅检查密钥与余额，保存后不回显明文。</small>
             <input
               type="password"
               aria-label="DeepSeek API Key"
@@ -348,7 +290,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boole
             <div className="account-preview" role="status">
               <div className="account-preview-head">
                 <Check/>
-                <span>验证通过（{preview.masked}）· 检测到 {preview.models?.length ?? 0} 个模型</span>
+                <span>验证通过（{preview.masked}）</span>
               </div>
               <BalanceDetails balance={preview.balance} balanceError={preview.balanceError}/>
             </div>
@@ -372,7 +314,7 @@ export function ModelSettings({ onDirtyChange }: { onDirtyChange?: (dirty: boole
             </button>
           </div>
         </div>
-      )}
-    </div>
+      </div>
+    )}
   </div>;
 }

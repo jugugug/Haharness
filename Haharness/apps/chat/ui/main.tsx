@@ -1,10 +1,11 @@
 import { ApprovalBar } from './execution.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { Ellipsis, Moon, PanelLeft, SquarePen, Sun, Trash2, X } from 'lucide-react';
+import { Archive, Download, Ellipsis, Folder, Moon, PanelLeft, Pencil, Pin, SquarePen, Sun, Trash2, X } from 'lucide-react';
 import { Composer, Transcript } from './conversation.js';
 import { MemoryNavigation, Settings } from './memory.js';
-import { effectiveSkipFiles, revisionsOf, type DeepSeekModelId, type ModelOption, type ReasoningEffort, type Reference } from '../src/desktop/protocol.js';
+import { effectiveSkipFiles, revisionsOf, type DeepSeekModelId, type ModelOption, type ReasoningEffort, type Reference, type Thread } from '../src/desktop/protocol.js';
 import { Sidebar, useSidebar } from './sidebar.js';
 import { defaultModelId, draftEffort, draftModel, emptyDraft, payload, useDrafts, type Draft, type DraftMention } from './drafts.js';
 import { useChat } from './use-chat.js';
@@ -68,6 +69,150 @@ const fallbackModelOptions: ModelOption[] = [
   { id: 'deepseek-v4-pro', label: 'DeepSeek Pro', shortLabel: 'Pro', available: true, verified: false, effortVerified: false, supportsImage: false, efforts: ['off', 'low', 'high', 'max'] },
 ];
 
+type ThreadModal = { kind: 'rename' | 'group' | 'delete'; id: string };
+type ThreadMenuState = { id: string; anchor: HTMLButtonElement };
+
+function ThreadMenu({ target, anchor, onClose, onRename, onTogglePin, onGroup, onToggleArchive, onExport, onDelete }: {
+  target: Thread;
+  anchor: HTMLButtonElement;
+  onClose: (restoreFocus?: boolean) => void;
+  onRename: () => void;
+  onTogglePin: () => void;
+  onGroup: () => void;
+  onToggleArchive: () => void;
+  onExport: () => void;
+  onDelete: () => void;
+}) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>({ left: 8, top: 52 });
+
+  useLayoutEffect(() => {
+    const rect = anchor.getBoundingClientRect();
+    const el = menuRef.current;
+    const width = el?.offsetWidth || 176;
+    const height = el?.offsetHeight || 232;
+    const margin = 8;
+    const gap = 4;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = Math.round(rect.left);
+    if (left + width > vw - margin) left = Math.round(rect.right - width);
+    left = Math.max(margin, Math.min(vw - width - margin, left));
+    let top = Math.round(rect.bottom + gap);
+    if (top + height > vh - margin) {
+      const above = Math.round(rect.top - height - gap);
+      top = above >= margin ? above : Math.max(margin, vh - height - margin);
+    }
+    setPos({ left, top });
+  }, [anchor]);
+
+  useEffect(() => {
+    requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true });
+    });
+    const onDown = (e: MouseEvent) => {
+      const node = e.target as Node | null;
+      if (node && (menuRef.current?.contains(node) || anchor.contains(node))) return;
+      onClose(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose(true);
+      }
+    };
+    const onScrollOrResize = () => onClose(false);
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
+    };
+  }, [anchor, onClose]);
+
+  function handleMenuKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    if (!items.length) return;
+    e.preventDefault();
+    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'Home') items[0]!.focus();
+    else if (e.key === 'End') items[items.length - 1]!.focus();
+    else if (e.key === 'ArrowDown') items[(currentIdx + 1 + items.length) % items.length]!.focus();
+    else items[(currentIdx - 1 + items.length) % items.length]!.focus();
+  }
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      className="thread-menu"
+      role="menu"
+      aria-label="对话操作"
+      style={{ left: pos.left, top: pos.top }}
+      onKeyDown={handleMenuKeyDown}
+    >
+      <button type="button" role="menuitem" onClick={onRename}><Pencil/><span>重命名</span></button>
+      <button type="button" role="menuitem" onClick={onTogglePin}><Pin/><span>{target.pinned ? '取消置顶' : '置顶'}</span></button>
+      <button type="button" role="menuitem" onClick={onGroup}>
+        <Folder/><span>分组</span>{target.group && <small>{target.group}</small>}
+      </button>
+      <button type="button" role="menuitem" onClick={onToggleArchive}><Archive/><span>{target.archived ? '取消归档' : '归档'}</span></button>
+      <button type="button" role="menuitem" onClick={onExport}><Download/><span>导出 Markdown</span></button>
+      <div className="thread-menu-sep" role="separator"/>
+      <button type="button" role="menuitem" className="danger" onClick={onDelete}><Trash2/><span>删除</span></button>
+    </div>,
+    document.body,
+  );
+}
+
+function ThreadModalDialog({ kind, target, groups, onSubmit, onClose }: {
+  kind: ThreadModal['kind'];
+  target: Thread;
+  groups: string[];
+  onSubmit: (form: FormData) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && !el.open) {
+      el.showModal();
+      el.querySelector('input')?.select();
+    }
+    return () => { if (el?.open) el.close(); };
+  }, []);
+
+  return <dialog ref={ref} className="thread-modal" onClose={onClose}
+    onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+    <form onSubmit={(e) => {
+      e.preventDefault();
+      onSubmit(new FormData(e.currentTarget));
+    }}>
+      <h2>{kind === 'delete' ? '删除对话？' : kind === 'rename' ? '重命名对话' : '设置分组'}</h2>
+      {kind === 'delete' && <p>将从本机删除「{target.title}」及其全部消息，无法撤销。</p>}
+      {kind === 'rename' && <div className="organize">
+        <label>对话名称<input name="title" aria-label="对话名称" defaultValue={target.title} maxLength={80} required/></label>
+      </div>}
+      {kind === 'group' && <div className="organize">
+        <label>分组<input name="group" list="groups" aria-label="分组" defaultValue={target.group ?? ''}
+          maxLength={32} placeholder="新建或选择已有分组，留空可清除"/></label>
+        <datalist id="groups">{groups.map((g) => <option value={g} key={g}/>)}</datalist>
+      </div>}
+      <div className="dialog-actions">
+        <button className="cancel" type="button" onClick={onClose}>取消</button>
+        <button type="submit" className={kind === 'delete' ? 'confirm' : 'save'}>
+          {kind === 'delete' ? '确认删除' : '保存'}
+        </button>
+      </div>
+    </form>
+  </dialog>;
+}
+
 function App() {
   const chat = useChat();
   const { threads, current, select } = chat;
@@ -92,11 +237,11 @@ function App() {
     setSendSeqs((all) => ({ ...all, [destination]: (all[destination] ?? 0) + 1 }));
   }, []);
   const submittingRef = useRef(new Set<string>());
-  const [exportStatus, exported] = useState('');
-  const [editing, edit] = useState('');
-  const [deleting, confirm] = useState(false);
-  const target = threads.find((t) => t.id === editing);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [menu, setMenu] = useState<ThreadMenuState>();
+  const [modal, setModal] = useState<ThreadModal>();
+  const [toast, setToast] = useState('');
+  const menuTarget = menu ? threads.find((t) => t.id === menu.id) : undefined;
+  const modalTarget = modal ? threads.find((t) => t.id === modal.id) : undefined;
   const input = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [settings, open] = useState<'记忆' | '个性化' | '模型' | '通用'>();
@@ -122,6 +267,11 @@ function App() {
   }, []);
   useEffect(() => { refreshModelOptions(); }, [refreshModelOptions]);
   useEffect(() => { enableWeb(undefined); }, [id]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''), 2600);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const clearSubmitError = useCallback((destination: string) => {
     setSubmitErrors((all) => {
@@ -137,21 +287,27 @@ function App() {
     patch(id, (d) => ({ ...d, text, mentions }));
   };
   const choose = useCallback((next: string) => {
+    setMenu(undefined);
     dismiss();
     select(next);
     requestAnimationFrame(() => input.current?.focus());
   }, [select, dismiss]);
 
+  const openThreadMenu = useCallback((threadId: string, anchor: HTMLButtonElement) => {
+    setMenu((prev) => (prev && prev.id === threadId && prev.anchor === anchor ? undefined : { id: threadId, anchor }));
+  }, []);
+
+  const closeThreadMenu = useCallback((restoreFocus = false) => {
+    setMenu((prev) => {
+      if (restoreFocus) requestAnimationFrame(() => prev?.anchor.focus());
+      return undefined;
+    });
+  }, []);
+
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.dark = String(dark);
   }, [dark]);
-  useEffect(() => {
-    if (editing) {
-      dialog.current?.showModal();
-      dialog.current?.querySelector('input')?.select();
-    }
-  }, [editing]);
   useEffect(() => { input.current?.focus(); }, []);
   useEffect(() => {
     function key(event: KeyboardEvent) {
@@ -283,25 +439,59 @@ function App() {
     void window.chat.stop(id);
   }
 
-  async function save(form: FormData) {
-    const title = String(form.get('title') ?? '');
+  async function toggleThreadFlag(target: Thread, field: 'pinned' | 'archived') {
+    setMenu(undefined);
     try {
-      if (deleting) {
-        await chat.remove(editing);
-        patch(editing, () => emptyDraft);
-        clearSubmitError(editing);
-      } else {
-        if (!title.trim()) return;
-        await chat.rename(editing, title.trim(), { pinned: form.has('pinned'), archived: form.has('archived'),
-          group: String(form.get('group') ?? '').trim() });
+      await chat.rename(target.id, target.title, {
+        pinned: field === 'pinned' ? !target.pinned : !!target.pinned,
+        archived: field === 'archived' ? !target.archived : !!target.archived,
+        group: target.group ?? '',
+      });
+    } catch {
+      chat.setNotice('保存失败，请稍后再试。');
+    }
+  }
+
+  async function exportThread(target: Thread) {
+    setMenu(undefined);
+    try {
+      if (await window.chat.exportMarkdown(target.id)) setToast('已导出 Markdown');
+    } catch {
+      chat.setNotice('未能导出，请检查文件路径与权限。');
+    }
+  }
+
+  async function submitModal(form: FormData) {
+    if (!modal || !modalTarget) return;
+    try {
+      if (modal.kind === 'delete') {
+        await chat.remove(modalTarget.id);
+        patch(modalTarget.id, () => emptyDraft);
+        clearSubmitError(modalTarget.id);
+      } else if (modal.kind === 'rename') {
+        const title = String(form.get('title') ?? '').trim();
+        if (!title) return;
+        await chat.rename(modalTarget.id, title, {
+          pinned: !!modalTarget.pinned,
+          archived: !!modalTarget.archived,
+          group: modalTarget.group ?? '',
+        });
+      } else if (modal.kind === 'group') {
+        const group = String(form.get('group') ?? '').trim();
+        await chat.rename(modalTarget.id, modalTarget.title, {
+          pinned: !!modalTarget.pinned,
+          archived: !!modalTarget.archived,
+          group,
+        });
       }
-      dialog.current?.close();
+      setModal(undefined);
     } catch {
       chat.setNotice('保存失败，请稍后再试。');
     }
   }
 
   function visit(ref: Reference, match?: string) {
+    setMenu(undefined);
     dismiss();
     open(undefined);
     select(ref.thread);
@@ -327,19 +517,22 @@ function App() {
         {!visible && <button className="icon" title="新对话 (Ctrl+N)" onClick={() => choose('')}><SquarePen/></button>}
       </div>
       <span className="title">{current?.title ?? '新对话'}</span>
-      {current && !busy && <button className="icon" title="对话选项" onClick={() => edit(id)}><Ellipsis/></button>}
+      {current && !busy && <button className="icon" title="对话选项"
+        aria-haspopup="menu" aria-expanded={menu?.id === id}
+        onClick={(e) => openThreadMenu(id, e.currentTarget)}><Ellipsis/></button>}
       <button className="icon theme" title={dark ? '浅色外观' : '深色外观'} onClick={() => setDark(!dark)}>
         {dark ? <Sun/> : <Moon/>}
       </button>
     </header>
     {drawer && <button className="drawer-scrim" aria-label="收起导航" onClick={dismiss}/>}
-    {visible && <Sidebar threads={threads} active={id} visit={visit} select={choose} edit={edit}
-      settings={() => { dismiss(); open('个性化'); }} search={search}/>}
+    {visible && <Sidebar threads={threads} active={id} menuOpenId={menu?.id} visit={visit} select={choose}
+      openMenu={openThreadMenu} settings={() => { setMenu(undefined); dismiss(); open('个性化'); }} search={search}/>}
     <main inert={drawer}>
       {storageError && <div className="notice">本地存储空间不足，草稿仅保留到本次退出。</div>}
       {chat.notice && <div className="notice" role="alert">{chat.notice}
         <button className="icon" onClick={() => chat.setNotice('')} title="关闭"><X/></button>
       </div>}
+      {toast && <div className="toast" role="status">{toast}</div>}
       <section className={current ? 'chat' : 'chat start'}>
         {current ? <Transcript annotate={chat.annotate} key={id} thread={current} run={chat.run} detach={chat.detach}/> :
           <h1 className="intro">Haharness</h1>}
@@ -389,36 +582,24 @@ function App() {
           submitError={submitErrors[id]} submitting={!!submittingThreads[id]}/>
       </section>
     </main>
-    <dialog ref={dialog} onClose={() => { edit(''); confirm(false); exported(''); }}>
-      {target && <form onSubmit={(e) => {
-        e.preventDefault();
-        void save(new FormData(e.currentTarget));
-      }}>
-        <h2>{deleting ? '删除对话？' : '管理对话'}</h2>
-        {deleting ? <p>将从本机删除「{target.title}」及其全部消息，无法撤销。</p> :
-          <div className="organize">
-            <label>对话名称<input name="title" aria-label="对话名称" defaultValue={target.title} maxLength={80} required/></label>
-            <label>分组<input name="group" list="groups" aria-label="分组" defaultValue={target.group ?? ''}
-              maxLength={32} placeholder="新建或选择已有分组"/></label>
-            <datalist id="groups">{Array.from(new Set(threads.map((t) => t.group))).map((g) =>
-              g && <option value={g} key={g}/>)}</datalist>
-            <div className="checks">
-              <label><input type="checkbox" name="pinned" defaultChecked={target.pinned}/>置顶</label>
-              <label><input type="checkbox" name="archived" defaultChecked={target.archived}/>归档</label>
-            </div>
-            <button type="button" onClick={async () => {
-              try { exported(await window.chat.exportMarkdown(target.id) ? '已导出' : ''); }
-              catch { exported('未能导出，请检查文件路径与权限。'); }
-            }}>导出 Markdown</button>
-            <small>{exportStatus || '仅导出当前对话、已发送的引用与文本附件、网页来源。'}</small>
-          </div>}
-        <div className="dialog-actions">
-          {!deleting && <button className="danger" type="button" onClick={() => confirm(true)}><Trash2/>删除</button>}
-          <button className="cancel" type="button" onClick={() => dialog.current?.close()}>取消</button>
-          <button type="submit" className={deleting ? 'confirm' : 'save'}>{deleting ? '确认删除' : '保存'}</button>
-        </div>
-      </form>}
-    </dialog>
+    {menu && menuTarget && <ThreadMenu
+      target={menuTarget}
+      anchor={menu.anchor}
+      onClose={closeThreadMenu}
+      onRename={() => { setMenu(undefined); setModal({ kind: 'rename', id: menuTarget.id }); }}
+      onTogglePin={() => void toggleThreadFlag(menuTarget, 'pinned')}
+      onGroup={() => { setMenu(undefined); setModal({ kind: 'group', id: menuTarget.id }); }}
+      onToggleArchive={() => void toggleThreadFlag(menuTarget, 'archived')}
+      onExport={() => void exportThread(menuTarget)}
+      onDelete={() => { setMenu(undefined); setModal({ kind: 'delete', id: menuTarget.id }); }}
+    />}
+    {modal && modalTarget && <ThreadModalDialog
+      kind={modal.kind}
+      target={modalTarget}
+      groups={Array.from(new Set(threads.map((t) => t.group).filter(Boolean))) as string[]}
+      onSubmit={(form) => void submitModal(form)}
+      onClose={() => setModal(undefined)}
+    />}
   </MemoryNavigation.Provider>;
 }
 

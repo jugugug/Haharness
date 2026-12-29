@@ -1,7 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, ChevronRight, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import type { Category, ClearScope, Mutation, Note, NotebookState, Reference, Thread } from '../src/desktop/protocol.js';
-import { categories, memoryCategories } from '../src/desktop/protocol.js';
 import { ModelSettings } from './model-settings.js';
 import './memory.css';
 
@@ -12,12 +11,6 @@ interface Navigation {
   visit: (ref: Reference) => void;
 }
 export const MemoryNavigation = createContext<Navigation | null>(null);
-
-const originLabel: Record<Note['origin'], string> = {
-  manual: '手动维护',
-  learned: '助手整理',
-  explicit: '主动保存',
-};
 
 export function Source({ source }: { source: Reference }) {
   const nav = useContext(MemoryNavigation)!;
@@ -163,9 +156,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
   const filteredMemories = useMemo(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return memoryList;
-    return memoryList.filter((n) =>
-      n.text.toLowerCase().includes(q) ||
-      categories[n.category].toLowerCase().includes(q));
+    return memoryList.filter((n) => n.text.toLowerCase().includes(q));
   }, [memoryList, filter]);
 
   function startEditAbout() {
@@ -215,14 +206,14 @@ export function Settings({ initial, close, dark, toggleTheme }: {
       <span className={'note-text' + (isLong && !isOpen ? ' clamped' : '')}>{n.text}</span>
       {isLong && <button type="button" className="expand-note"
         onClick={() => setExpanded((all) => ({ ...all, [n.id]: !isOpen }))}>
-        {isOpen ? '收起' : `展开全文（${n.text.length} 字）`}
+        {isOpen ? '收起' : '展开全文'}
       </button>}
     </>;
   }
 
   function confirmDelete(id: string) {
     return <div className="confirm-memory">
-      <span>删除此条按需记忆？原聊天记录保留，且不会再从旧依据恢复。</span>
+      <span>删除此条记忆？原聊天记录保留。</span>
       <button onClick={() => remove('')}>取消</button>
       <button className="danger" disabled={saving} onClick={() => void apply({ type: 'delete', id })}>确认删除</button>
     </div>;
@@ -250,10 +241,9 @@ export function Settings({ initial, close, dark, toggleTheme }: {
     remove('');
   }
 
-  const memoryCategoryOptions = (current?: Category): Category[] =>
-    current && !memoryCategories.includes(current) ? [...memoryCategories, current] : [...memoryCategories];
-
-  return <dialog className="settings" ref={dialog} onClose={close} aria-label="设置">
+  return <dialog className="settings" ref={dialog} onClose={close}
+    onClick={(e) => { if (e.target === dialog.current) close(); }}
+    aria-label="设置">
     <div className="settings-top">
       <h2>设置</h2>
       <button className="icon" title="关闭设置" onClick={close}><X/></button>
@@ -290,7 +280,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
               onChange={(e) => { setAboutDraft(e.target.value); if (removing === 'clear-about') remove(''); }}/>
             {removing === 'clear-about' && confirmClear('about')}
             <div className="about-editor-footer">
-              <small>{!state.enabled ? '个人记忆已关闭，开启后才会随对话提供。' : '修改后会尊重你的内容，后续对话中助手仍可继续补充新信息。'}</small>
+              <small>{!state.enabled ? '个人记忆已关闭，开启后才会随对话提供。' : ''}</small>
               <div className="instruction-actions">
                 <button className="cancel" disabled={saving} onClick={cancelEditAbout}>取消</button>
                 <button className="save" disabled={saving || (!hasAbout && !normalizedAboutDraft) || (!dirtyAbout && hasAbout)}
@@ -305,7 +295,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
               <button className="danger clear-memory" disabled={saving} onClick={() => remove('clear-about')}>清空简介</button>
             </div>}
           </> : <div className="about-empty">
-            <p>还没有关于你的简介。聊天时助手会逐渐了解你，也可以主动填写。</p>
+            <p>还没有关于你的简介，聊天时会逐渐积累，也可以主动填写。</p>
             <button className="accent-action" disabled={saving} onClick={startEditAbout}>
               <Pencil/>填写简介
             </button>
@@ -316,15 +306,14 @@ export function Settings({ initial, close, dark, toggleTheme }: {
           <div className="section-head">
             <div>
               <h3>自定义指令</h3>
-              <small>仅由你维护，助手不会修改。每次对话均生效，本轮要求优先。</small>
+              <small>助手不会修改，每次对话均生效，本轮要求优先。</small>
             </div>
-            <span className="tag">仅用户维护</span>
           </div>
           <textarea value={instructions} maxLength={1200} rows={4} aria-label="自定义指令"
             placeholder="你希望 Haharness 怎样回应？例如：默认先给结论、使用简洁中文"
             onChange={(e) => setInstructions(e.target.value)}/>
           <div className="instruction-footer">
-            <small className="char-count">{instructions.length} / 1200</small>
+            {instructions.length >= 1000 ? <small className="char-count">{instructions.length} / 1200</small> : <span/>}
             <div className="instruction-actions">
               {dirtyInstructions && <button className="cancel" disabled={saving}
                 onClick={() => { setInstructions(state.instructions); warn(''); setConflict(false); }}>取消</button>}
@@ -336,7 +325,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
       </>}
       {tab === '通用' && <>
         <div className="preference">
-          <div>深色外观<small>也可以从窗口顶栏切换，选择会保存在本机。</small></div>
+          <div>深色外观<small>也可以从窗口顶栏切换。</small></div>
           <button role="switch" aria-label="深色外观" aria-checked={dark} onClick={toggleTheme}/>
         </div>
         <h3>键盘快捷键</h3>
@@ -345,54 +334,41 @@ export function Settings({ initial, close, dark, toggleTheme }: {
         )}</dl>
       </>}
       {tab === '记忆' && <>
-        {option('enabled', '使用个人记忆', '开启后，「关于你」简介随对话默认提供，「记忆」由助手按需查阅。关闭后停止提供与读写，不影响自定义指令。相关内容将发送给 DeepSeek。')}
-        {option('learn', '自动了解你', '助手会在对话中与你共同维护「关于你」简介并按需记录具体信息，随新情况自然更新。关闭后仅在经你确认时保存或更新。')}
-        {option('history', '参考历史对话', '允许助手按需检索其他会话，将选中片段发送给 DeepSeek。')}
+        {option('enabled', '使用个人记忆', '随对话提供「关于你」并按需查阅已存记忆，相关内容会发送给 DeepSeek。不影响自定义指令。')}
+        {option('learn', '自动了解你', '在对话中自动更新简介并记录具体信息。关闭后仅在经你确认时写入。')}
+        {option('history', '参考历史对话', '允许按需检索其他会话，并将选中片段发送给 DeepSeek。')}
         <div className="memory-title">
           <div>
-            <strong>按需记忆 · {memoryList.length}</strong>
-            <small>保存的具体信息全部按需查阅，不默认带入无关对话。整体个人简介请在「个性化 → 关于你」查看或修改。</small>
+            <strong>按需记忆</strong>
+            <small>具体信息在相关对话中按需查阅。</small>
           </div>
           {!editMemory && <button className="accent-action" disabled={saving} onClick={() => {
-            setEditMemory({ text: '', category: 'project' });
+            setEditMemory({ text: '', category: 'other' });
             remove('');
             warn('');
             setConflict(false);
           }}><Plus/>添加记忆</button>}
         </div>
         {editMemory ? <div className="note-edit" ref={memoryEditRef}>
-          <div className="edit-kind">
-            <strong>{editMemory.id ? '编辑记忆' : '新记忆'}</strong>
-            <select aria-label="记忆类型" value={editMemory.category}
-              onChange={(e) => setEditMemory({ ...editMemory, category: e.target.value as Category })}>
-              {memoryCategoryOptions(editMemory.category).map((k) => <option key={k} value={k}>{categories[k]}</option>)}
-            </select>
-          </div>
-          <textarea autoFocus aria-label="记忆内容" placeholder="写下一条希望助手按需查阅的具体事实，例如项目代号、设备配置…"
+          <strong>{editMemory.id ? '编辑记忆' : '新记忆'}</strong>
+          <textarea autoFocus aria-label="记忆内容" placeholder="写下一条希望助手按需查阅的具体信息，例如项目代号、设备配置…"
             rows={3} maxLength={2000} value={editMemory.text}
             onChange={(e) => setEditMemory({ ...editMemory, text: e.target.value })}/>
-          <small>{!state.enabled
-            ? '个人记忆已关闭，开启后助手才可按需查阅。'
-            : '此处保存的记忆全部按需查阅，不会默认发给无关对话。'}</small>
+          {!state.enabled && <small>个人记忆已关闭，开启后助手才可按需查阅。</small>}
           <div className="dialog-actions">
             <button className="cancel" onClick={() => { setEditMemory(undefined); warn(''); setConflict(false); }}>取消</button>
             <button className="save" disabled={!editMemory.text.trim() || saving}
               onClick={() => void apply({ type: 'save', section: 'memory', ...editMemory })}>保存</button>
           </div>
         </div> : <>
-          <input type="search" aria-label="搜索记忆" placeholder="搜索按需记忆" value={filter}
-            onChange={(e) => search(e.target.value)}/>
+          {(memoryList.length > 0 || !!filter) && <input type="search" aria-label="搜索记忆" placeholder="搜索记忆" value={filter}
+            onChange={(e) => search(e.target.value)}/>}
           {!filteredMemories.length && <p className="empty-hint">
-            {filter ? '没有匹配的记忆' : '暂无按需记忆。可以在聊天时说“请记住，项目代号是…”，或点击上方手动添加。'}
+            {filter ? '没有匹配的记忆' : '暂无已保存的按需记忆。'}
           </p>}
           {filteredMemories.map((n) => <div className="note" key={n.id}>
             <div className="note-body">
               {renderNoteText(n)}
-              <div className="note-meta">
-                <span className="tag">{categories[n.category]}</span>
-                <small>{originLabel[n.origin]}</small>
-              </div>
-              {n.evidence && n.evidence !== n.text && <div className="note-evidence">依据：“{n.evidence}”</div>}
               {n.source && <Source source={n.source}/>}
               {removing === n.id && confirmDelete(n.id)}
             </div>

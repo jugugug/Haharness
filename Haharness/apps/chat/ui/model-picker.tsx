@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Lightbulb } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import type { DeepSeekModelId, ModelOption, ReasoningEffort } from '../src/desktop/protocol.js';
 
 export const effortOrder: readonly ReasoningEffort[] = ['off', 'low', 'high', 'max'];
@@ -22,7 +22,7 @@ const effortTriggerLabels: Record<ReasoningEffort, string> = {
 function effortRangeSummary(efforts: readonly ReasoningEffort[]): string {
   const active = efforts.filter((e) => e !== 'off');
   if (!active.length) return '仅关闭思考';
-  return '思考：' + active.map((e) => effortFullLabels[e]).join(' / ');
+  return '思考 ' + active.map((e) => effortFullLabels[e]).join(' / ');
 }
 
 export function ModelEffortPicker({
@@ -46,14 +46,17 @@ export function ModelEffortPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [modelsExpanded, setModelsExpanded] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number; maxHeight: number }>({
     left: 8,
     bottom: 56,
-    width: 268,
-    maxHeight: 360,
+    width: 292,
+    maxHeight: 380,
   });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const railRef = useRef<HTMLDivElement>(null);
+  const dragPointerId = useRef<number | null>(null);
 
   const currentOption = modelOptions.find((m) => m.id === model) ?? modelOptions[0];
   const supportedEfforts = currentOption?.efforts ?? effortOrder;
@@ -73,10 +76,10 @@ export function ModelEffortPicker({
     const rect = triggerRef.current?.getBoundingClientRect();
     if (!rect) return;
     const margin = 8;
-    const gap = 6;
+    const gap = 8;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const width = Math.min(280, Math.max(180, vw - margin * 2));
+    const width = Math.min(296, Math.max(200, vw - margin * 2));
     const left = Math.max(margin, Math.min(vw - width - margin, Math.round(rect.right - width)));
 
     const spaceAbove = Math.max(0, Math.floor(rect.top - gap - margin));
@@ -87,7 +90,7 @@ export function ModelEffortPicker({
     const borderY = popEl ? Math.max(0, popEl.offsetHeight - popEl.clientHeight) : 2;
     const naturalHeight = popEl
       ? Math.ceil(popEl.scrollHeight + borderY)
-      : (modelsExpanded ? 320 : 210);
+      : (modelsExpanded ? 340 : 216);
 
     let next: { left: number; top?: number; bottom?: number; width: number; maxHeight: number };
     if (spaceAbove >= naturalHeight) {
@@ -144,6 +147,8 @@ export function ModelEffortPicker({
     const close = () => {
       setOpen(false);
       setModelsExpanded(false);
+      setDragging(false);
+      dragPointerId.current = null;
     };
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
@@ -192,12 +197,59 @@ export function ModelEffortPicker({
   }
 
   function selectEffort(next: ReasoningEffort, moveFocus = false) {
-    onChangeEffort(next);
+    if (!supportedEfforts.includes(next)) return;
+    if (next !== effort) onChangeEffort(next);
     if (moveFocus) {
       requestAnimationFrame(() => {
         popoverRef.current?.querySelector<HTMLButtonElement>(`.mp-stop[data-effort="${next}"]:not(:disabled)`)?.focus({ preventScroll: true });
       });
     }
+  }
+
+  function nearestSupportedEffort(clientX: number): ReasoningEffort | undefined {
+    const rail = railRef.current;
+    if (!rail) return undefined;
+    const rect = rail.getBoundingClientRect();
+    if (rect.width <= 0) return undefined;
+    const raw = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * (effortOrder.length - 1);
+    let best: ReasoningEffort | undefined;
+    let bestDist = Infinity;
+    effortOrder.forEach((level, idx) => {
+      if (!supportedEfforts.includes(level)) return;
+      const dist = Math.abs(idx - raw);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = level;
+      }
+    });
+    return best;
+  }
+
+  function handleSliderPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    const btn = (e.target as HTMLElement | null)?.closest('button.mp-stop');
+    if (btn && btn.hasAttribute('disabled')) return;
+    const level = nearestSupportedEffort(e.clientX);
+    if (!level) return;
+    dragPointerId.current = e.pointerId;
+    setDragging(true);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    selectEffort(level, false);
+  }
+
+  function handleSliderPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (dragPointerId.current !== e.pointerId) return;
+    const level = nearestSupportedEffort(e.clientX);
+    if (level) selectEffort(level, false);
+  }
+
+  function handleSliderPointerEnd(e: React.PointerEvent<HTMLDivElement>) {
+    if (dragPointerId.current !== e.pointerId) return;
+    dragPointerId.current = null;
+    setDragging(false);
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    const level = nearestSupportedEffort(e.clientX);
+    if (level) selectEffort(level, true);
   }
 
   function stepEffort(delta: number) {
@@ -254,9 +306,9 @@ export function ModelEffortPicker({
       onClick={toggle}
     >
       <span className="mp-trigger-model">{fullLabel}</span>
-      <span className="mp-trigger-sep" aria-hidden="true">·</span>
+      {!thinkingActive && <span className="mp-trigger-sep" aria-hidden="true">·</span>}
       <span className={'mp-trigger-effort' + (thinkingActive ? ' on' : '') + (effortUnsupported ? ' warn' : '')}>
-        {thinkingActive && <Lightbulb className="mp-trigger-bulb" aria-hidden="true"/>}
+        {thinkingActive && <span className="mp-trigger-dot" aria-hidden="true"/>}
         {triggerEffort}
       </span>
       <ChevronDown className={'mp-trigger-chevron' + (open ? ' open' : '')} aria-hidden="true"/>
@@ -279,25 +331,53 @@ export function ModelEffortPicker({
           <div className="mp-effort-head">
             <span className="mp-section-label">思考强度</span>
             <div className="mp-effort-current">
-              <strong className={'mp-effort-value' + (thinkingActive ? ' on' : '') + (effortUnsupported ? ' warn' : '')}>
+              <span className={'mp-effort-pill' + (thinkingActive ? ' on' : '') + (effortUnsupported ? ' warn' : '')}>
                 {effortFullLabels[effort]}
-              </strong>
+              </span>
               {effortUnsupported && <span className="mp-badge-warn">不支持</span>}
             </div>
           </div>
 
           <div
-            className="mp-slider"
+            className={'mp-slider' + (dragging ? ' dragging' : '') + (thinkingActive ? ' active' : '') + (effortUnsupported ? ' warn' : '')}
             role="radiogroup"
             aria-label="思考强度"
             onKeyDown={handleSliderKeyDown}
+            onPointerDown={handleSliderPointerDown}
+            onPointerMove={handleSliderPointerMove}
+            onPointerUp={handleSliderPointerEnd}
+            onPointerCancel={handleSliderPointerEnd}
           >
-            <div className="mp-track" aria-hidden="true">
-              <div
-                className={'mp-track-fill' + (effortUnsupported ? ' warn' : '')}
-                style={{ width: `${fillPercent}%` }}
+            <div className="mp-rail" ref={railRef} aria-hidden="true">
+              <div className="mp-track">
+                <div
+                  className={'mp-track-fill' + (effortUnsupported ? ' warn' : '')}
+                  style={{ width: `${fillPercent}%` }}
+                />
+              </div>
+              {effortOrder.map((level, idx) => {
+                const supported = supportedEfforts.includes(level);
+                const passed = idx < activeIdx && supported;
+                const isSelected = effort === level;
+                return (
+                  <span
+                    key={level}
+                    className={
+                      'mp-tick' +
+                      (passed ? ' passed' : '') +
+                      (isSelected ? ' current' : '') +
+                      (!supported ? ' unsupported' : '')
+                    }
+                    style={{ left: `${(idx / (effortOrder.length - 1)) * 100}%` }}
+                  />
+                );
+              })}
+              <span
+                className={'mp-thumb' + (thinkingActive ? ' on' : '') + (effortUnsupported ? ' warn' : '')}
+                style={{ left: `${fillPercent}%` }}
               />
             </div>
+
             <div className="mp-stops">
               {effortOrder.map((level, idx) => {
                 const supported = supportedEfforts.includes(level);
@@ -327,7 +407,7 @@ export function ModelEffortPicker({
                       selectEffort(level, true);
                     }}
                   >
-                    <span className="mp-dot" aria-hidden="true"/>
+                    <span className="mp-stop-spacer" aria-hidden="true"/>
                     <span className="mp-stop-label">{effortFullLabels[level]}</span>
                   </button>
                 );
@@ -340,7 +420,7 @@ export function ModelEffortPicker({
               ? `当前模型仅支持：${supportedEfforts.map((e) => effortFullLabels[e]).join(' / ')}，请调整档位或切换模型。`
               : supportedEfforts.length <= 1
                 ? '当前模型暂不支持开启深度思考。'
-                : '关闭即不思考 · 高档位增加耗时，不授予联网。'}
+                : '关闭不思考 · 档位越高推理越深，不授予联网。'}
           </small>
         </div>
 
@@ -362,7 +442,7 @@ export function ModelEffortPicker({
               </strong>
             </div>
             <span className="mp-model-switch-hint">
-              {currentOption?.supportsImage ? '图文' : '文本'}
+              <span className="mp-cap-chip">{currentOption?.supportsImage ? '图文' : '文本'}</span>
               <ChevronDown className={'mp-row-chevron' + (modelsExpanded ? ' open' : '')} aria-hidden="true"/>
             </span>
           </button>

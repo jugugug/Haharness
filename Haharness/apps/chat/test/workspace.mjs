@@ -149,20 +149,28 @@ export async function checkWorkspace(page, app, profile) {
   await input.fill('保留的草稿');
   assert.equal(await input.textContent(), '保留的草稿');
   await page.getByTitle('对话选项').click();
+  await page.getByRole('menuitem', { name: '重命名' }).click();
   await page.getByLabel('对话名称').fill('阅读笔记');
+  await tool('保存').click();
+  await page.getByTitle('阅读笔记').waitFor();
+  await page.getByTitle('对话选项').click();
+  await page.getByRole('menuitem', { name: /分组/ }).click();
   await page.getByLabel('分组', { exact: true }).fill('读书');
-  await page.getByLabel('置顶').check();
-  await page.getByLabel('归档').check();
+  await tool('保存').click();
+  await page.getByTitle('对话选项').click();
+  await page.getByRole('menuitem', { name: '置顶' }).click();
+  await page.getByTitle('对话选项').click();
+  await page.getByRole('menuitem', { name: '归档' }).click();
   const filePath = join(profile, 'notes.md');
   await app.evaluate(({ dialog }, path) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
   }, filePath);
-  await tool('导出 Markdown').click();
-  await page.getByText('已导出').waitFor();
+  await page.getByTitle('对话选项').click();
+  await page.getByRole('menuitem', { name: '导出 Markdown' }).click();
+  await page.getByText('已导出 Markdown').waitFor();
   const md = await readFile(filePath, 'utf8');
   assert.match(md, /展示测试资料/);
   assert.doesNotMatch(md, /private-marker|保留的草稿|大家都喊我青禾/);
-  await tool('保存').click();
   await page.keyboard.press('Control+n');
   await page.locator('h1.intro').waitFor();
   assert.equal(await input.textContent(), '');
@@ -183,8 +191,10 @@ export async function checkWorkspace(page, app, profile) {
   await page.setViewportSize({ width: 1220, height: 810 });
   await page.getByTitle('浅色外观').click();
   await page.getByTitle('对话选项').click();
+  await page.locator('.thread-menu').waitFor();
   await page.screenshot({ path: 'build/desktop-organize.png', scale: 'css' });
-  await tool('取消').click();
+  await page.keyboard.press('Escape');
+  await page.locator('.thread-menu').waitFor({ state: 'detached' });
 }
 
 export async function checkDocuments(page, app) {

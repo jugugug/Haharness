@@ -116,17 +116,13 @@
   margin: 12px 0 4px; padding: 14px 12px; border-radius: 10px;
   background: var(--hover); color: var(--secondary); font-size: 12px; line-height: 19px;
 }
-.note { padding: 12px 0; border-bottom: 1px solid var(--rule); gap: 4px; align-items: flex-start; }
+.note { padding: 12px 0; border-bottom: 1px solid var(--rule); gap: 6px; align-items: flex-start; }
 .note-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.note-text { display: block; white-space: pre-wrap; color: var(--text); }
+.note-text { display: block; white-space: pre-wrap; color: var(--text); line-height: 20px; }
 .note-text.clamped {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
 .expand-note { margin-top: 3px; padding: 1px 4px; font-size: 12px; color: var(--secondary); text-decoration: underline; }
-.note-evidence {
-  margin-top: 5px; padding: 4px 8px; border-left: 2px solid var(--border);
-  color: var(--secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere;
-}
 .source { font-size: 12px; color: var(--secondary); }
 .confirm-memory button { padding: 3px 6px; text-decoration: underline; }
 .settings-content .lucide, .settings-alert .lucide { width: 15px; height: 15px; }
@@ -140,16 +136,8 @@
 .confirm-memory > span { flex: 1 1 200px; line-height: 18px; }
 article { scroll-margin-top: 20px; }
 article.highlight .question { outline: 2px solid var(--active); }
-.edit-kind, .note-meta { display: flex; gap: 6px; align-items: center; }
-.note-meta { margin-top: 6px; gap: 8px; flex-wrap: wrap; }
-.note-meta small { margin: 0; }
-.tag {
-  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px;
-  color: var(--secondary); font-size: 12px; background: var(--bubble); white-space: nowrap;
-}
-.edit-kind { justify-content: space-between; }
-.edit-kind select { color: var(--text); font: inherit; background: var(--paper); border: 1px solid var(--border); padding: 5px 10px; border-radius: 8px; }
-.note-edit { margin-top: 10px; padding: 12px; border-radius: 12px; border: 1px solid var(--rule); background: var(--dialog); }
+.note-edit { margin-top: 10px; padding: 13px; border-radius: 12px; border: 1px solid var(--rule); background: var(--dialog); }
+.note-edit > strong { display: block; font-size: 13px; color: var(--accent); }
 .note-edit .dialog-actions { margin-top: 10px; }
 @media (max-width: 520px) {
   .settings-top { padding: 14px 12px 10px 16px; }
@@ -198,27 +186,29 @@ article.highlight .question { outline: 2px solid var(--active); }
 }
 .account-balance-error { display: flex; flex-direction: column; gap: 2px; }
 .account-inline-error { margin: 0; font-size: 12px; color: var(--error); }
-.account-inline-ok { margin: 0; font-size: 12px; color: var(--accent); }
+.account-inline-ok { margin: 0; font-size: 12px; color: var(--secondary); }
 .account-loading { font-size: 13px; color: var(--secondary); padding-top: 10px; }
-.model-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.model-tag {
-  display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 8px;
-  font-size: 12px; background: var(--hover); color: var(--text);
-}
-.model-tag small { display: inline; margin: 0; font-size: 11px; color: var(--accent); }
+.account-checked { color: var(--muted); font-size: 11.5px; }
 .account-form { display: flex; flex-direction: column; gap: 10px; }
 .account-form label { margin-top: 0; }
 .account-form input { width: 100%; margin-top: 6px; box-sizing: border-box; }
 .account-form-actions { justify-content: flex-end; gap: 8px; }
+.account-form-actions .cancel { padding: 6px 12px; color: var(--secondary); font-size: 13px; }
+.account-form-actions .save {
+  padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 500;
+  background: var(--accent); color: var(--paper);
+}
 .account-secondary {
-  padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--paper); color: var(--text);
+  padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--paper); color: var(--text); font-size: 13px;
 }
 .account-preview {
   padding: 10px 12px; border-radius: 10px; background: var(--hover);
   display: flex; flex-direction: column; gap: 8px; font-size: 12px;
 }
 .account-preview-head { color: var(--accent); font-weight: 500; }
-.account-inline-actions button { font-size: 12px; padding: 4px 8px; display: inline-flex; align-items: center; gap: 4px; }
+.account-inline-actions { justify-content: flex-end; padding-top: 4px; border-top: 1px solid var(--rule); }
+.account-inline-actions button { font-size: 12px; padding: 4px 9px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--rule); background: var(--paper); }
+.account-inline-actions button.danger { border-color: transparent; background: transparent; }
 .account-confirm { margin-top: 4px; flex-direction: column; align-items: stretch; gap: 8px; }
 .account-confirm-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 .account-warn-text { color: var(--error); }

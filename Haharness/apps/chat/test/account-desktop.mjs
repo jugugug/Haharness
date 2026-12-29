@@ -181,16 +181,16 @@ export async function checkAccountDesktop() {
     await settings.getByText('余额获取失败').waitFor();
     await settings.getByText(/未将未知余额显示为零/).waitFor();
 
-    // 3. 验证并保存有效密钥，立即清空输入框、展示脱敏密钥、多币种余额与可用模型
+    // 3. 验证并保存有效密钥，立即清空输入框、展示脱敏密钥与多币种余额（不展示凭据实现细节与常驻模型数）
     await keyField.fill(canaryKey);
     await settings.getByRole('button', { name: '验证并保存', exact: true }).click();
-    await settings.getByText('本机安全保存').waitFor();
+    await settings.getByText('已配置', { exact: true }).waitFor();
     await settings.getByText('sk-••••9900').waitFor();
     await settings.getByText('CNY').waitFor();
     await settings.getByText('USD').waitFor();
     await settings.getByText('88.00').waitFor();
-    await settings.getByText('DeepSeek Pro').waitFor();
     assert.equal(await settings.locator('input[type="password"]').count(), 0);
+    assert.equal(await settings.getByText(/当前凭据来源|可用模型 ·/).count(), 0);
 
     // 窄窗与暗色主题检查
     await page.setViewportSize({ width: 600, height: 480 });
@@ -231,7 +231,7 @@ export async function checkAccountDesktop() {
     await page.getByRole('button', { name: '设置', exact: true }).click();
     const settings2 = page.getByRole('dialog', { name: '设置' });
     await settings2.getByRole('button', { name: '模型', exact: true }).click();
-    await settings2.getByText('本机安全保存').waitFor();
+    await settings2.getByText('已配置', { exact: true }).waitFor();
     await settings2.getByText('sk-••••9900').waitFor();
     await page.getByTitle('关闭设置').click();
 
@@ -248,7 +248,7 @@ export async function checkAccountDesktop() {
     await settings3.getByRole('button', { name: '删除密钥', exact: true }).click();
     await settings3.getByText(/1 个运行中任务/).waitFor();
     await settings3.getByRole('button', { name: '停止任务并删除', exact: true }).click();
-    await settings3.getByText('已删除本机保存的密钥').waitFor();
+    await settings3.getByText(/已删除本机密钥/).waitFor();
     await settings3.getByText('未配置', { exact: true }).first().waitFor();
     await page.getByTitle('关闭设置').click();
 
@@ -265,7 +265,7 @@ export async function checkAccountDesktop() {
     await settings4.getByRole('button', { name: '模型', exact: true }).click();
     await settings4.getByLabel('DeepSeek API Key').fill(canaryKey);
     await settings4.getByRole('button', { name: '验证并保存', exact: true }).click();
-    await settings4.getByText('本机安全保存').waitFor();
+    await settings4.getByText('sk-••••9900').waitFor();
     await page.getByTitle('关闭设置').click();
 
     await app.evaluate(() => {
@@ -303,7 +303,7 @@ export async function checkAccountDesktop() {
     await settings5.getByRole('button', { name: '删除密钥', exact: true }).click();
     await settings5.getByText(/1 个运行中任务/).waitFor();
     await settings5.getByRole('button', { name: '停止任务并删除', exact: true }).click();
-    await settings5.getByText('已删除本机保存的密钥').waitFor();
+    await settings5.getByText(/已删除本机密钥/).waitFor();
     await page.getByTitle('关闭设置').click();
 
     // 放行迟到的第 1 页响应 -> OCR 必须被拦截拒绝且总 OCR 请求数严格为 1（第 2 页绝未用旧密钥发出）

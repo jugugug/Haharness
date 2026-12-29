@@ -9,12 +9,37 @@
 .hit strong { font-weight:500; }
 .hit span { color:var(--secondary); font-size:12px; line-height:1.6; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
 .organize { display:grid; gap:12px; font-size:13px; }
-.organize input:not([type=checkbox]) { margin-top:5px; }
-.organize .checks, .organize .checks label { display:flex; align-items:center; gap:10px; }
-.organize .checks label { gap:6px; padding:6px 12px; border-radius:9px; background:var(--side); }
-.organize .checks input { width:auto; accent-color:var(--accent); margin:0; }
-.organize button { padding:8px; border:1px solid var(--border); }
+.organize input { margin-top:6px; }
 .organize small,.file-hint { color:var(--secondary); }
+.thread-modal { width:min(360px, 90%); }
+.thread-menu {
+  position:fixed; z-index:40; min-width:172px; max-width:220px; padding:5px;
+  border-radius:12px; background:var(--float); color:var(--text);
+  border:1px solid var(--border);
+  box-shadow:inset 0 1px 0 var(--edge), 0 10px 30px -6px #00000024, 0 2px 8px var(--shade);
+  display:grid; gap:1px; font-size:13px;
+}
+.dark .thread-menu {
+  background:#2b2c2f; border-color:#ffffff24;
+  box-shadow:inset 0 1px 0 #ffffff12, 0 14px 36px -4px #00000078, 0 3px 10px #00000044;
+}
+.thread-menu button {
+  width:100%; justify-content:flex-start; gap:9px; padding:7px 10px;
+  border-radius:8px; font-size:13px; line-height:18px; text-align:left; color:var(--text);
+}
+.thread-menu button .lucide { width:14px; height:14px; color:var(--secondary); }
+.thread-menu button small {
+  margin-left:auto; max-width:64px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-size:11px; color:var(--muted);
+}
+.thread-menu button.danger, .thread-menu button.danger .lucide { color:var(--error); }
+.thread-menu-sep { height:1px; background:var(--rule); margin:4px 6px; }
+.toast {
+  position:fixed; left:50%; top:54px; transform:translateX(-50%); z-index:35;
+  padding:6px 14px; border-radius:999px; font-size:12px; line-height:18px;
+  background:var(--accent); color:var(--paper);
+  box-shadow:0 4px 16px var(--shade); pointer-events:none;
+}
 .composer { display:flex; flex-direction:column; max-height:48dvh; }
 .composer .draft-info { overflow:auto; min-height:0; margin-bottom:6px; }
 .composer .prompt { flex:none; max-height:min(180px, round(down, 23vh, 20px)); }
