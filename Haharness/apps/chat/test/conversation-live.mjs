@@ -30,29 +30,43 @@ import { instructionVersion } from '../dist/desktop/instructions.js';
 
 const SYNTHETIC_BIO = '用户希望被称为小竹，主要负责产品设计与交互体验，平时关注简洁、克制、可靠的软件工具。\n\n周末喜欢徒步和喝乌龙茶，交流时偏好先听结论和依据。';
 
-// 保守峰值费率上限（CNY / 1M tokens），用于实时费用硬护栏（结合真实 /user/balance 余额差值双保险，宁可高估不低估）。
-// 参考 api-docs.deepseek.com（峰值约为闲时 2 倍）：
-// - deepseek-flash: 峰值命中 ~0.04 / 未命中 ~2.00 / 输出 ~8.00 CNY/1M -> 护栏取 0.05 / 2.20 / 9.00
-// - deepseek-v4-pro: 峰值命中 ~0.32 / 未命中 ~9.00 / 输出 ~27.00 CNY/1M -> 护栏取 0.35 / 10.00 / 30.00
-const CONSERVATIVE_PEAK_CNY_PER_M = Object.freeze({
-  'deepseek-flash': Object.freeze({ hit: 0.05, miss: 2.20, output: 9.00 }),
-  'deepseek-v4-pro': Object.freeze({ hit: 0.35, miss: 10.00, output: 30.00 }),
+// DeepSeek 官方峰谷费率（CNY / 1M tokens，来源 api-docs.deepseek.com）：
+// - 高峰时段（北京时间周一至周五 09:00-12:00、14:00-18:00）：
+//   Flash: 命中 0.04 / 未命中 2.00 / 输出 8.00；Pro: 命中 0.30 / 未命中 9.00 / 输出 27.00
+// - 空闲时段（其余全部时段，半价）：
+//   Flash: 命中 0.02 / 未命中 1.00 / 输出 4.00；Pro: 命中 0.15 / 未命中 4.50 / 输出 13.50
+// 实时护栏叠加 15% 安全冗余，并与真实 /user/balance 扣减取较大值，确保绝不突破费用硬上限。
+const OFFICIAL_PEAK_CNY_PER_M = Object.freeze({
+  'deepseek-flash': Object.freeze({ hit: 0.04, miss: 2.00, output: 8.00 }),
+  'deepseek-v4-pro': Object.freeze({ hit: 0.30, miss: 9.00, output: 27.00 }),
 });
 
-function estimateTokensCostCny(modelId, { promptTokens = 0, totalTokens = 0, cacheHitTokens, cacheMissTokens }) {
-  const rate = CONSERVATIVE_PEAK_CNY_PER_M[modelId] ?? CONSERVATIVE_PEAK_CNY_PER_M['deepseek-v4-pro'];
+function isDeepSeekPeakBeijing(now = new Date()) {
+  const bjt = new Date(now.getTime() + 8 * 3600 * 1000);
+  const day = bjt.getUTCDay(); // 1..5 Mon..Fri
+  const hour = bjt.getUTCHours();
+  return day >= 1 && day <= 5 && ((hour >= 9 && hour < 12) || (hour >= 14 && hour < 18));
+}
+
+function currentTariffFactor(now = new Date()) {
+  // 高峰 1.0 + 10% 冗余；空闲 0.5 + 15% 冗余（0.575）
+  return isDeepSeekPeakBeijing(now) ? 1.10 : 0.575;
+}
+
+function estimateTokensCostCny(modelId, { promptTokens = 0, totalTokens = 0, cacheHitTokens, cacheMissTokens }, factor = 1.0) {
+  const rate = OFFICIAL_PEAK_CNY_PER_M[modelId] ?? OFFICIAL_PEAK_CNY_PER_M['deepseek-v4-pro'];
   const outputTokens = Math.max(0, totalTokens - promptTokens);
   const hit = typeof cacheHitTokens === 'number' ? cacheHitTokens : 0;
   const miss = typeof cacheMissTokens === 'number' ? cacheMissTokens : Math.max(0, promptTokens - hit);
-  return (hit * rate.hit + miss * rate.miss + outputTokens * rate.output) / 1_000_000;
+  return ((hit * rate.hit + miss * rate.miss + outputTokens * rate.output) / 1_000_000) * factor;
 }
 
-function estimateUpcomingHeadroomCny(modelId, approxInputBytes) {
-  const rate = CONSERVATIVE_PEAK_CNY_PER_M[modelId] ?? CONSERVATIVE_PEAK_CNY_PER_M['deepseek-v4-pro'];
+function estimateUpcomingHeadroomCny(modelId, approxInputBytes, now = new Date()) {
+  const rate = OFFICIAL_PEAK_CNY_PER_M[modelId] ?? OFFICIAL_PEAK_CNY_PER_M['deepseek-v4-pro'];
   // 保守按每 2.5 字节 ≈ 1 token（中英文与 JSON 实测约 3.5–4.5 字节/token）且全部 cache miss + 2000 输出 token 预估单次上界
   const estInputTokens = Math.max(1500, Math.ceil(approxInputBytes / 2.5));
   const estOutputTokens = 2000;
-  return (estInputTokens * rate.miss + estOutputTokens * rate.output) / 1_000_000;
+  return ((estInputTokens * rate.miss + estOutputTokens * rate.output) / 1_000_000) * currentTariffFactor(now);
 }
 
 export const liveScenarios = [
@@ -211,6 +225,7 @@ export function loadLedger(ledgerPath, maxRequests, maxCny) {
       initialBalance: null,
       latestBalance: null,
       realSpentCny: 0,
+      estimatedTariffCny: 0,
       estimatedPeakUpperCny: 0,
       tokens: { prompt: 0, completion: 0, total: 0, cacheHit: 0, cacheMiss: 0 },
       runs: [],
@@ -226,6 +241,7 @@ export function loadLedger(ledgerPath, maxRequests, maxCny) {
     initialBalance: parsed.initialBalance ?? null,
     latestBalance: parsed.latestBalance ?? null,
     realSpentCny: parsed.realSpentCny ?? 0,
+    estimatedTariffCny: parsed.estimatedTariffCny ?? parsed.estimatedPeakUpperCny ?? 0,
     estimatedPeakUpperCny: parsed.estimatedPeakUpperCny ?? 0,
     tokens: { prompt: 0, completion: 0, total: 0, cacheHit: 0, cacheMiss: 0, ...(parsed.tokens ?? {}) },
     runs: [...(parsed.runs ?? [])],
@@ -632,7 +648,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         if (typeof parsed.model === 'string') bodyModel = parsed.model;
       } catch { /* ignore */ }
       category = `chat:${bodyModel}`;
-      const spentSoFar = Math.max(ledger.realSpentCny, ledger.estimatedPeakUpperCny);
+      const spentSoFar = Math.max(ledger.realSpentCny, ledger.estimatedTariffCny);
       const headroom = estimateUpcomingHeadroomCny(bodyModel, Buffer.byteLength(rawBody));
       if (spentSoFar + headroom > effectiveMaxCny) {
         activeBudgetStop = new BudgetStopError(
@@ -665,15 +681,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const prompt = reply.promptTokens ?? 0;
     const total = reply.totalTokens ?? prompt;
     const completion = Math.max(0, total - prompt);
-    const cost = estimateTokensCostCny(modelId, reply);
-    ledger.estimatedPeakUpperCny = Number((ledger.estimatedPeakUpperCny + cost).toFixed(6));
+    const tariffCost = estimateTokensCostCny(modelId, reply, currentTariffFactor());
+    const peakCost = estimateTokensCostCny(modelId, reply, 1.0);
+    ledger.estimatedTariffCny = Number((ledger.estimatedTariffCny + tariffCost).toFixed(6));
+    ledger.estimatedPeakUpperCny = Number((ledger.estimatedPeakUpperCny + peakCost).toFixed(6));
     ledger.tokens.prompt += prompt;
     ledger.tokens.completion += completion;
     ledger.tokens.total += total;
     if (typeof reply.cacheHitTokens === 'number') ledger.tokens.cacheHit += reply.cacheHitTokens;
     if (typeof reply.cacheMissTokens === 'number') ledger.tokens.cacheMiss += reply.cacheMissTokens;
     saveLedger(ledgerPath, ledger);
-    return cost;
+    return tariffCost;
   };
 
   const provider = createRuntime(() => config);

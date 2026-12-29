@@ -1,10 +1,12 @@
 # 当前交接
 
-更新于 2026-12-28 · [开发背景](context.md) · [开发待办](backlog.md) · [已完成任务](completed.md) · [协作与发布](delivery.md)
+更新于 2026-12-29 · [开发背景](context.md) · [开发待办](backlog.md) · [已完成任务](completed.md) · [协作与发布](delivery.md)
 
 ## 下一项工作
 
-[CHAT-017 通用对话体验优化](backlog.md#chat-017-通用对话体验优化)（分支 `dev/chat-017`，`chat-7.0.0`）已完成第一至四阶段开发与第五阶段全部离线及桌面回归。当前阻塞于**真实 DeepSeek 付费实测授权**：获负责人当轮明确授权范围与费用上限后，执行 [conversation-live.mjs](../Haharness/apps/chat/test/conversation-live.mjs)（`--live --model=all` 对照原生、改前 `82327c8` 与改后 `chat-7.0.0`）及可选的 `behavior.mjs --live --model=all`，人工评阅多轮答复后按证据做必要微调并归档 CHAT-017。未获授权前严禁运行 `--live`。真机 150% 高缩放与原生中文输入法仍留给前端体验专项。
+[CHAT-017 通用对话体验优化](backlog.md#chat-017-通用对话体验优化)（分支 `dev/chat-017`，`chat-7.0.0`）已完成第一至四阶段开发、评估脚本正式桌面上下文计量统一修正（`1eb43b9`）、全量离线与桌面回归，以及已授权的 **A1 + A2 真实 DeepSeek 双模型对照评测**（Flash / Pro，`thinkingEffort = off`，累计 133/160 次请求、账户实扣 `1.67 / 3.00 CNY`，完整报告位于 `Haharness/build/chat-017-live/CHAT-017-live-evaluation-report.md`，结论摘要已同步至[行为评估](../Haharness/docs/evaluation.md#chat-017-通用对话体验优化阶段一请求检查与基线离线对照)）。
+
+当前等待负责人审阅真实对话评估报告，并决策是否针对实测暴露的已证实问题（① `instructions.ts` 首行秒级时间戳导致 KV 缓存几乎 0 命中及偶发星期推算误判；② `memory-tools.ts` `baWritePattern` 捕获组遗漏礼貌词导致手改简介明确更正被误拒；③ 按需记忆对日程的提示边界及跨轮自定义指令恢复）进行定点微调，或直接验收归档 CHAT-017。本轮付费授权已结束，未获新授权前严禁再次运行 `--live`。真机 150% 高缩放与原生中文输入法仍留给前端体验专项。
 
 [CHAT-001 至 003](backlog.md#chat-001-隔轮追问图片时可能凭空回答) 仍待排期。[技术债](technical-debt.md) 中 TD-010 至 012 涉及公式朗读和实测台账。
 

@@ -18,9 +18,9 @@
 | [二 对话行为与系统指令](plans/CHAT-017-conversation.md#二-对话行为与系统指令) | 已完成 | 升级至 `chat-7.0.0`，[conversation.test.ts](../Haharness/apps/chat/test/conversation.test.ts) 与 `npm run check`（313/313）、`behavior.mjs --offline --model=all`（Flash/Pro 各 36/36）通过 |
 | [三 多轮上下文](plans/CHAT-017-conversation.md#三-多轮上下文) | 已完成 | 长历史按轮次有序保留用户约束、非权威助手方案要点与 `recall.search(scope="current")` 回查路径，不扩大窗口；`npm run check`（315/315）通过 |
 | [四 工具与执行反馈](plans/CHAT-017-conversation.md#四-工具与执行反馈) | 已完成 | 当步实际工具贯穿 `prepare`/预检/`projectSteps` 与指令生成，收尾步 `badToolRefs` 10/11→0 且 `system` 降约 57%–61%；`npm run check`（317/317）通过 |
-| [五 综合评估与收尾](plans/CHAT-017-conversation.md#五-综合评估与收尾) | 离线完成，待授权实测 | 离线全量回归通过（`npm run check` 317/317、`behavior.mjs --offline --model=all` Flash/Pro 各 36/36、`test:desktop` 通过）；[conversation-live.mjs](../Haharness/apps/chat/test/conversation-live.mjs) 与真实对照预案已就绪，待负责人授权付费实测与人工评阅后再收尾归档 |
+| [五 综合评估与收尾](plans/CHAT-017-conversation.md#五-综合评估与收尾) | A1+A2 实测完成，待产品验收 | 离线全量回归通过（`npm run check` 317/317、`behavior.mjs --offline --model=all` Flash/Pro 各 36/36、`test:desktop` 通过）；已完成评估脚本正式桌面上下文计量修正（`1eb43b9`）及授权 A1+A2 真实 DeepSeek 双模型对照（`thinkingEffort=off`，133/160 次请求、实扣 `1.67 / 3.00 CNY`），详见[评估记录](../Haharness/docs/evaluation.md#chat-017-通用对话体验优化阶段一请求检查与基线离线对照)与本地完整报告，待负责人审阅实测发现后再决定是否定点微调及归档 |
 
-**验收边界**　没有证据支持的改动可保留现状并记录依据。真实模型费用未授权，先完成全部离线工作，未验证的质量结论留待实测。下列三项仍独立排期。
+**验收边界**　没有证据支持的改动可保留现状并记录依据。本轮 A1+A2 真实模型对照授权已执行完毕且未改动生产代码，不延续至其他批次；待负责人审阅实测报告后决定后续收尾。下列三项仍独立排期。
 
 ## CHAT-001 隔轮追问图片时可能凭空回答
 
