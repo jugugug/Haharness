@@ -2,6 +2,19 @@
 
 [开发计划](roadmap.md) · [指令版本](../apps/chat/src/desktop/instructions.ts) · [场景与评分](../apps/chat/test/behavior.mjs) · [反例](../apps/chat/test/behavior.test.mjs)
 
+## CHAT-019 联网与附件共存
+
+2026-12-29 在 `dev/chat-019`（主体提交 `1e9feec` 及收尾修复提交）完成[结项验收](../../agent/completed.md#chat-019-联网与附件共存)。覆盖离线单元测试、Electron 桌面离线回归及受控真实 DeepSeek 联网工具链路复验。
+
+- **离线与桌面全量回归**（临时用户目录、合成图片/文档、模拟网络、零日常库访问）：
+  - `npm.cmd run check`：**331 / 331** 单元测试与 `local-report` 示例通过。新增 [web-attachments.test.ts](../apps/chat/test/web-attachments.test.ts) 8 组回归，覆盖图片/文档与普通联网共存、后续开启联网复用/排除旧文件与删除副本、Pro 经 Flash 辅助识图与拒绝确认、附件夹带提示注入隔离、`web.search` / `web.image_search` 带前缀本地路径拦截（含 `文件路径：C:\...` 与 `path=C:\...`）及正常公开关键词放行、8 类 `ModelError` 安全中文映射与零敏感信息泄露、未知异常兜底「工具执行失败」及 6 条长中文搜索/搜图载荷字节保护与分页。
+  - `npm.cmd run test:desktop`（`2m53s`）：全量 Electron 回归通过（`Clipboard bridge OK. Native clipboard: false` · `Electron offline smoke test passed`），核验双顺序操作（先开联网再加附件 / 先加附件再开联网）、运行中追加组合、追问复用/排除旧文件、Pro 辅助识图确认及界面简洁性。
+- **受控真实 DeepSeek 联网工具验收**（授权上限 10 次请求 / `0.50 CNY`，本轮授权仅用于此次验收并已结束；全程使用 `:memory:` SQLite、公开查询词、合成测试资料及现有 `.env` 凭据加载机制，未调用真实付费主模型、未访问日常会话库、未输出密钥）：
+  - **请求与费用**：两轮共发出 **10 / 10** 次真实外部请求（第 1 轮诊断 7 次含前后余额查询，余额实测 `5.54 → 5.54 CNY`，实扣 `0.00 CNY`；第 2 轮修复后复验 3 次同类搜索/搜图/抓取，估算累计花费 `0.00 CNY`，远低于 `0.50 CNY` 上限）。
+  - **第 1 轮诊断（修复前，7 次请求）**：① 独立调用现有正式实现：`POST /v1/tools/search`（`type='text'`，HTTP 200，359ms，6 条结果 / 5,712 字）、`POST /v1/tools/search`（`type='text_to_image'`，HTTP 200，841ms，4 条结果）、`POST /v1/tools/fetch`（HTTP 200，275ms，13,347 字）均正常；② 经 Chat 正式工具链路（模拟主模型驱动真实工具）时复现两项代码缺陷：`web.search` 虽获 DeepSeek HTTP 200（6 条结果），但因 `packages/ability/src/web.ts` 同时返回 `excerpt` 与 6 条未裁剪 `snippet`，序列化载荷超过 `boundedLoop` 的 8,192 字节硬上限而被判「工具结果过长，请缩小查询范围」；同期 `web.image_search` 偶遇一次 DeepSeek HTTP 500（`internal_error`，10,090ms），因 `apps/chat/src/desktop/tools.ts` 未转换 `ModelError`，导致 `MODEL_SERVER` 丢失为通用「工具执行失败」。
+  - **第 2 轮复验（修复后，3 次请求）**：经 Chat 正式工具链路（合成附件 + `web: true` + 模拟主模型），`文件路径：C:\...` 与 `path=C:\...` 均本地拒绝（`denied`，0 外部请求）；真实中文 `web.search`（HTTP 200，639ms，6 条结果，`w1` 引用，800 字分页，3,312 字节）、`web.image_search`（HTTP 200，934ms，4 条结果，1,433 字节）与 `web.read`（`w1`，HTTP 200，340ms，1,037 字节）全部返回 `success`，回复记录 10 个网页来源。
+- **未验证边界**：未进行真实付费主模型（Flash / Pro）端到端多轮联网决策评测；隔轮自然指代图片问题仍由 [CHAT-001](../../agent/backlog.md#chat-001-隔轮追问图片时可能凭空回答) 独立跟踪。
+
 ## CHAT-018 桌面对话体验与前端精简
 
 2026-12-29 在 `dev/chat-018` 的 `fa9683c` 完成[桌面验收](../../agent/completed.md#chat-018-桌面对话体验与前端精简)。在内层 `Haharness/` 运行 `npm.cmd run check`，323/323 项测试及本地报告示例通过。`npm.cmd run test:desktop` 全量通过，复审重跑[桌面回归](../apps/chat/test/desktop.mjs)通过。使用临时用户目录、合成资料和模拟网络。

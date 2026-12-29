@@ -53,6 +53,38 @@ function day(value: string, end = false) {
 }
 const reference = { ref: { type: 'string', maxLength: 12 } } as const;
 
+const utf8 = new TextEncoder();
+const MAX_TOOL_DATA_BYTES = 6_000;
+
+function clipToolText(text: string, max: number) {
+  return text.length > max ? text.slice(0, max) + '…' : text;
+}
+
+function formatWebToolError(label: string, err: ModelError): string {
+  switch (err.code) {
+    case 'MODEL_AUTH':
+      return `${label}失败：DeepSeek 鉴权失败，请检查 API Key 配置。`;
+    case 'MODEL_BALANCE':
+      return `${label}失败：DeepSeek 账户余额不足，请检查余额后再试。`;
+    case 'MODEL_RATE_LIMIT':
+      return `${label}失败：DeepSeek 请求频率超过限制，请稍后再试。`;
+    case 'MODEL_SERVER':
+      return `${label}失败：DeepSeek 联网服务暂时不可用，请稍后重试。`;
+    case 'MODEL_NETWORK':
+      return `${label}失败：无法连接 DeepSeek 联网服务，请检查网络连接。`;
+    case 'MODEL_TIMEOUT':
+      return `${label}失败：DeepSeek 联网请求超时，请稍后重试。`;
+    case 'MODEL_PROTOCOL_INVALID':
+      return `${label}失败：DeepSeek 联网服务响应格式异常。`;
+    case 'MODEL_EMPTY':
+      return `${label}失败：未能从该网页提取到可读正文。`;
+    case 'MODEL_ERROR':
+      return `${label}失败：请求参数不被服务接受或目标网页无法抓取。`;
+    default:
+      return `${label}失败：联网服务暂时不可用。`;
+  }
+}
+
 function pageUrl(text: string) {
   const url = URL.parse(text);
   return url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';
@@ -324,7 +356,15 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       }
     }
     const text = request.kind === 'read' ? pages.get(request.text) ?? request.text : request.text;
-    return core.run(lookupWeb, { ...request, text, signal });
+    try {
+      return await core.run(lookupWeb, { ...request, text, signal });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      if (err instanceof ModelError) {
+        throw new ToolError(formatWebToolError(request.kind === 'search' ? '联网搜索' : '阅读链接', err));
+      }
+      throw err;
+    }
   }, (raw, kind) => {
     const url = pageUrl(raw);
     if (!url) return;
@@ -355,8 +395,17 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
           execution?.refresh();
         }
       }
-      const res = await core.run(searchImages, { kind: 'text_to_image', query: clean, count, signal });
-      const hits = res.results.slice(0, 6).map((hit) => {
+      let res;
+      try {
+        res = await core.run(searchImages, { kind: 'text_to_image', query: clean, count, signal });
+      } catch (err) {
+        if (signal.aborted) throw err;
+        if (err instanceof ModelError) {
+          throw new ToolError(formatWebToolError('以文搜图', err));
+        }
+        throw err;
+      }
+      let hits = res.results.filter((hit) => hit.pageUrl.length <= 1024).slice(0, 6).map((hit) => {
         const safeUrl = pageUrl(hit.pageUrl);
         if (safeUrl) allowPage(safeUrl);
         let ref: string | undefined;
@@ -369,17 +418,32 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
           ref = pageRefs.get(safeUrl);
         }
         return {
-          title: hit.title,
+          title: clipToolText(hit.title, 100),
           url: hit.pageUrl,
           ...(ref && { ref }),
-          ...(hit.siteName && { siteName: hit.siteName }),
-          ...(hit.alt && { alt: hit.alt }),
+          ...(hit.siteName && { siteName: clipToolText(hit.siteName, 48) }),
+          ...(hit.alt && { alt: clipToolText(hit.alt, 120) }),
           ...(hit.width !== undefined && hit.height !== undefined && { size: `${hit.width}x${hit.height}` }),
-          ...(hit.snippet && { snippet: hit.snippet }),
+          ...(hit.snippet && { snippet: clipToolText(hit.snippet, 120) }),
         };
       });
+      const makeData = () => ({ mode: 'text_to_image', results: hits, note: '仅提供来源链接与图片描述，未自动加载第三方图片资源。' });
+      const dataBytes = (data: unknown) => utf8.encode(JSON.stringify({ status: 'success', data })).byteLength;
+      let data = makeData();
+      if (dataBytes(data) > MAX_TOOL_DATA_BYTES) {
+        hits = hits.map(({ snippet: _drop, ...rest }) => rest);
+        data = makeData();
+      }
+      if (dataBytes(data) > MAX_TOOL_DATA_BYTES) {
+        hits = hits.map(({ alt: _drop, ...rest }) => rest);
+        data = makeData();
+      }
+      while (dataBytes(data) > MAX_TOOL_DATA_BYTES && hits.length > 1) {
+        hits = hits.slice(0, -1);
+        data = makeData();
+      }
       return {
-        data: { mode: 'text_to_image', results: hits, note: '仅提供来源链接与图片描述，未自动加载第三方图片资源。' },
+        data,
         summary: hits.length ? `找到 ${hits.length} 条图片来源` : '未找到匹配的图片来源',
         sources: hits.map(({ url, title }) => ({ kind: 'web', id: url, title })),
       };
@@ -438,10 +502,10 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     }
     if (tool.id === 'web.read' && args) return urls.has(pages.get(String(args.text)) ?? pageUrl(String(args.text)));
     if (tool.id === 'web.search' && args) {
-      return !/https?:\/\/|file:\/\/|(?:^|[\s"'`])[a-z]:[\\/]|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
+      return !/https?:\/\/|file:\/\/|(?:^|[^a-z0-9])[a-z]:[\\/]|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
     }
     if (tool.id === 'web.image_search' && args) {
-      return !/https?:\/\/|file:\/\/|data:image\/|(?:^|[\s"'`])[a-z]:[\\/]|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.query));
+      return !/https?:\/\/|file:\/\/|data:image\/|(?:^|[^a-z0-9])[a-z]:[\\/]|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.query));
     }
     return true;
   }, {

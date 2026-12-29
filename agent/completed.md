@@ -4,13 +4,21 @@
 
 这里保存已完成开发并通过验收的任务。按开发完成时间归档，发布后补版本。历史验证结果只适用于当时的代码与测试范围。
 
+## CHAT-019 联网与附件共存
+
+**已完成 · 2026-12-29 · 未发布（`dev/chat-019`）**　基线 `fa9683c` / `310e881` 中普通「联网」与本地附件双向互斥，新附件会关闭普通联网，联网追问则排除旧附件并隐藏重读工具。本项遵循“主模型负责理解语义和工具决策，宿主负责权限、执行与数据安全”的边界，解除普通联网与附件的互斥限制，并完成收尾复审与真实 DeepSeek 联网链路验收。操作见[使用指南](../Haharness/docs/usage.md#文件与图片)。
+
+- **解除普通联网与附件互斥**（`1e9feec`）　在[输入框](../Haharness/apps/chat/ui/conversation.tsx)、[主窗口](../Haharness/apps/chat/ui/main.tsx)、[对话运行时](../Haharness/apps/chat/src/desktop/conversations.ts)、[输入校验](../Haharness/apps/chat/src/desktop/validate.ts)与[工具权限](../Haharness/apps/chat/src/desktop/tools.ts)移除普通「联网」与附件之间的双向互斥和禁用状态，支持先开联网再加附件或先加附件再开联网；开启普通联网时保留本会话可复用历史附件自动沿用与 `attachment.list`/`attachment.read` 按需重读，支持 DeepSeek Pro 在普通联网与图片共存时使用 Flash 辅助识图，支持运行中直接追加组合普通联网与本地附件。保留 `@深度研究` 的既有文件互斥、附件记忆写入限制、跨会话历史隔离、「仅本轮」、排除旧文件、删除副本、辅助识图确认与发送后联网复位。
+- **收尾修复与真实联网链路验收**（本结项提交）　① 修正[工具权限](../Haharness/apps/chat/src/desktop/tools.ts)中 `web.search` / `web.image_search` 的 Windows 盘符路径校验前缀（`(?:^|[^a-z0-9])[a-z]:[\\/]`），拦截 `文件路径：C:\...`、`path=C:\...` 等带前缀本地路径且不误伤正常公开检索词；② 在[工具边界](../Haharness/apps/chat/src/desktop/tools.ts)将联网工具底层已知 `ModelError`（鉴权、余额、限流、服务异常、网络、超时、协议格式、空正文等）按错误码映射为安全可读的中文 `ToolError`（不透传原始异常、密钥、堆栈或响应正文，未知异常继续兜底「工具执行失败」），并将[网页工具](../Haharness/packages/ability/src/web.ts)空抓取来源转为明确 `ToolError`；③ 修复真实 DeepSeek 联网链路复现的载荷超限缺陷：在 [web.ts](../Haharness/packages/ability/src/web.ts) 与 [tools.ts](../Haharness/apps/chat/src/desktop/tools.ts) 裁剪单页摘要元数据并实施 6,000 字节上限保护，避免 6 条含长摘要的真实搜索结果超过 `boundedLoop` 的 8,192 字节上限（及并行两次调用触发 14,000 字节投影折叠），同时保留 `result.text` 全文分页能力。
+- **验收与已知边界**　详见[评估记录](../Haharness/docs/evaluation.md#chat-019-联网与附件共存)与[回归测试](../Haharness/apps/chat/test/web-attachments.test.ts)。离线 `npm.cmd run check` **331/331** 与本地示例通过，`npm.cmd run test:desktop` 全量 Electron 回归通过；受控真实 DeepSeek 联网验收累计发出 **10/10** 次外部请求（余额实测 `5.54 → 5.54 CNY`，花费 `0.00 CNY`，低于 `0.50 CNY` 预算），独立搜索/以文搜图/网页抓取与修复后的 Chat 正式工具执行链路（模拟主模型驱动真实 `web.search` / `web.image_search` / `web.read`）全部返回 HTTP 200 与 `success`。真实付费主模型的多轮工具选择质量及隔轮自然指代取图仍与 [CHAT-001](backlog.md#chat-001-隔轮追问图片时可能凭空回答) 分开验收。
+
 ## CHAT-018 桌面对话体验与前端精简
 
 **已完成 · 2026-12-29 · 未发布（`dev/chat-018`）**　初始版本 `693a47c` 的短回答周围布满工具、进度、记忆和用量信息，输入区同时承担文件选段、复用和排队操作。按[决定 0025](../Haharness/docs/decisions/0025-chat-focus.md)完成五阶段开发，负责人已验收。操作见[使用指南](../Haharness/docs/usage.md)。
 
 - **对话与反馈**（`0bed58d`）　[回答与来源](../Haharness/apps/chat/ui/conversation.tsx)只保留正文、可核实的来源及必要反馈。工具过程、任务清单、记忆更新通知、统计与诊断退出界面。保留授权、停止、失败和防重复操作反馈。
 - **输入与消息**（`95668b1`）　[主窗口](../Haharness/apps/chat/ui/main.tsx)移除独立排队、固定决定、选中文字引用和重新生成中断后的追加恢复卡。保留普通草稿、直接追加、复制、重试及旧会话读取。加号菜单与 `@` 提及不变。
-- **文件与语音**（`1f1f884`）　[附件](../Haharness/apps/chat/ui/drafts.tsx)采用图片缩略图、文件卡和按需预览，移除常驻选段及独立 OCR、以图搜图入口。保留复用控制、语音、朗读及外发和费用确认。旧的联网互斥另列 [CHAT-019](backlog.md#chat-019-联网与附件共存)。
+- **文件与语音**（`1f1f884`）　[附件](../Haharness/apps/chat/ui/drafts.tsx)采用图片缩略图、文件卡和按需预览，移除常驻选段及独立 OCR、以图搜图入口。保留复用控制、语音、朗读及外发和费用确认。旧的联网互斥已由 [CHAT-019](#chat-019-联网与附件共存) 解除。
 - **模型与管理**（`797b36d`）　[模型选择器](../Haharness/apps/chat/ui/model-picker.tsx)保留四档思考滑杆、键盘与鼠标操作，支持拖动。精简会话菜单、侧栏和四页设置。
 - **阅读与验收**（`fa9683c`）　优化[长文排版与目录](../Haharness/apps/chat/ui/answers.tsx)。[离线与桌面回归](../Haharness/docs/evaluation.md#chat-018-桌面对话体验与前端精简)通过。未实测 Windows 125% / 150% 系统缩放、原生中文输入法及真实付费模型。
 

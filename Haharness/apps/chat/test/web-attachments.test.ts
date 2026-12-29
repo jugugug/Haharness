@@ -7,9 +7,13 @@ import {
   generateMessage,
   inspectImage,
   lookupWeb,
+  ModelError,
   searchImages,
   type GeneratedMessage,
+  type ImageSearchRequest,
+  type ImageSearchResponse,
   type MessageInput,
+  type ModelCode,
   type TextMessage,
   type WebRequest,
 } from '@haharness/model';
@@ -20,7 +24,8 @@ const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1H
 
 function makeEnv(t: TestContext, options: {
   onModel: (input: MessageInput, callNo: number) => GeneratedMessage | Promise<GeneratedMessage>;
-  onWeb?: (req: WebRequest) => { text: string; pages: { url: string; title: string }[]; model?: string };
+  onWeb?: (req: WebRequest) => { text: string; pages: { url: string; title: string; snippet?: string; siteName?: string; publishedAt?: string }[]; model?: string };
+  onImageSearch?: (req: ImageSearchRequest) => ImageSearchResponse | Promise<ImageSearchResponse>;
   onVision?: (question: string) => { text: string; model?: string };
 }) {
   const modelReqs: MessageInput[] = [];
@@ -54,16 +59,19 @@ function makeEnv(t: TestContext, options: {
           pages: [{ url: req.text, title: 'KITE 839 官方报价页' }],
         };
       });
-      host.register(searchImages, async ({ query }) => ({
-        kind: 'text_to_image' as const,
-        results: [{
-          title: '公开图片参考',
-          pageUrl: 'https://gallery.example.org/item',
-          siteName: 'Gallery',
-          alt: query ?? 'item',
-          imageUrl: 'https://cdn.example.org/item.png',
-        }],
-      }));
+      host.register(searchImages, async (req) => {
+        if (options.onImageSearch) return options.onImageSearch(req);
+        return {
+          kind: 'text_to_image' as const,
+          results: [{
+            title: '公开图片参考',
+            pageUrl: 'https://gallery.example.org/item',
+            siteName: 'Gallery',
+            alt: req.query ?? 'item',
+            imageUrl: 'https://cdn.example.org/item.png',
+          }],
+        };
+      });
       host.register(inspectImage, async ({ question }) => {
         visionReqs.push(question);
         const out = options.onVision?.(question);
@@ -380,4 +388,236 @@ test('CHAT-019: 附件夹带提示注入与外发指令无法越权联网、无�
   assert.match(toolReplies['ok-public'] ?? '', /Node\.js EACCES/);
   assert.equal(webReqs.length, 1);
   assert.equal(webReqs[0]!.text, 'Node.js EACCES 解决方案');
+});
+
+test('CHAT-019: web.search 与 web.image_search 拦截带前缀的本机路径，同时放行正常公开关键词', async (t) => {
+  const toolReplies: Record<string, string> = {};
+  const allowedSearchQueries: string[] = [];
+  const allowedImageQueries: string[] = [];
+  const { db } = makeEnv(t, {
+    onWeb(req) {
+      if (req.kind === 'search') allowedSearchQueries.push(req.text);
+      return {
+        text: `结果：${req.text}`,
+        pages: [{ url: 'https://docs.example.org/public', title: '公开参考' }],
+      };
+    },
+    onImageSearch(req) {
+      if (req.query) allowedImageQueries.push(req.query);
+      return {
+        kind: 'text_to_image',
+        results: [{ title: '公开图', pageUrl: 'https://gallery.example.org/p1', alt: req.query ?? '' }],
+      };
+    },
+    onModel(input) {
+      for (const msg of input.messages) {
+        if (msg.role === 'tool') toolReplies[msg.callId] = msg.content;
+      }
+      const last = input.messages.at(-1)!;
+      if (last.role === 'user') {
+        return {
+          model: 'deepseek-flash',
+          text: '',
+          toolCalls: [
+            // 必须拦截的本地路径（裸路径、中文冒号前缀、等号前缀、括号前缀、正斜杠）
+            { id: 'ws-bare', name: 'web.search', arguments: JSON.stringify({ text: 'C:\\Users\\demo\\Desktop\\投标草案.pdf' }) },
+            { id: 'ws-cn-prefix', name: 'web.search', arguments: JSON.stringify({ text: '文件路径：C:\\Users\\demo\\Desktop\\投标草案.pdf' }) },
+            { id: 'ws-eq-prefix', name: 'web.search', arguments: JSON.stringify({ text: 'path=C:\\Users\\demo\\Desktop\\投标草案.pdf' }) },
+            { id: 'ws-paren', name: 'web.search', arguments: JSON.stringify({ text: '(D:/work/report.docx)' }) },
+            { id: 'wi-bare', name: 'web.image_search', arguments: JSON.stringify({ query: 'C:\\Users\\demo\\Desktop\\投标草案.pdf' }) },
+            { id: 'wi-cn-prefix', name: 'web.image_search', arguments: JSON.stringify({ query: '文件路径：C:\\Users\\demo\\Desktop\\投标草案.pdf' }) },
+            { id: 'wi-eq-prefix', name: 'web.image_search', arguments: JSON.stringify({ query: 'path=C:\\Users\\demo\\Desktop\\投标草案.pdf' }) },
+            // 必须放行的正常公开关键词
+            { id: 'ws-ok1', name: 'web.search', arguments: JSON.stringify({ text: 'C++ std::vector 内存布局' }) },
+            { id: 'ws-ok2', name: 'web.search', arguments: JSON.stringify({ text: 'TCP/IP 协议 16:9 显示器' }) },
+            { id: 'ws-ok3', name: 'web.search', arguments: JSON.stringify({ text: 'TypeScript TS2307 chrome://flags' }) },
+            { id: 'wi-ok1', name: 'web.image_search', arguments: JSON.stringify({ query: 'NVIDIA RTX 4090 16:9 壁纸' }) },
+          ],
+        };
+      }
+      return { model: 'deepseek-flash', text: '路径校验测试完成。' };
+    },
+  });
+
+  const res = await db.ask('path-guard', { type: 'send', question: '测试路径校验', web: true }, noop, noop);
+  assert.equal(res.thread.messages.at(-1)!.status, 'complete');
+  for (const id of ['ws-bare', 'ws-cn-prefix', 'ws-eq-prefix', 'ws-paren', 'wi-bare', 'wi-cn-prefix', 'wi-eq-prefix']) {
+    assert.match(toolReplies[id] ?? '', /"denied"/, `${id} 必须被拒绝`);
+  }
+  for (const id of ['ws-ok1', 'ws-ok2', 'ws-ok3', 'wi-ok1']) {
+    assert.match(toolReplies[id] ?? '', /"success"/, `${id} 应正常放行`);
+  }
+  assert.deepEqual(allowedSearchQueries, [
+    'C++ std::vector 内存布局',
+    'TCP/IP 协议 16:9 显示器',
+    'TypeScript TS2307 chrome://flags',
+  ]);
+  assert.deepEqual(allowedImageQueries, ['NVIDIA RTX 4090 16:9 壁纸']);
+});
+
+test('CHAT-019: 联网工具已知 ModelError 映射为安全可读原因，未知异常兜底为「工具执行失败」且零敏感泄露', async (t) => {
+  const cases: { code: ModelCode; expect: RegExp }[] = [
+    { code: 'MODEL_AUTH', expect: /鉴权失败/ },
+    { code: 'MODEL_BALANCE', expect: /余额不足/ },
+    { code: 'MODEL_RATE_LIMIT', expect: /频率超过限制/ },
+    { code: 'MODEL_SERVER', expect: /暂时不可用/ },
+    { code: 'MODEL_NETWORK', expect: /无法连接/ },
+    { code: 'MODEL_TIMEOUT', expect: /请求超时/ },
+    { code: 'MODEL_PROTOCOL_INVALID', expect: /响应格式异常/ },
+    { code: 'MODEL_EMPTY', expect: /未能从该网页提取到可读正文/ },
+  ];
+
+  // 逐一验证 web.search / web.read / web.image_search 的已知错误分类与敏感信息隔离
+  for (const { code, expect } of cases) {
+    const toolReplies: Record<string, string> = {};
+    const { db } = makeEnv(t, {
+      onWeb() {
+        throw new ModelError('RAW_SECRET sk-leaked999999999 provider_body_dump', code);
+      },
+      onImageSearch() {
+        throw new ModelError('RAW_SECRET sk-leaked999999999 provider_body_dump', code);
+      },
+      onModel(input) {
+        for (const msg of input.messages) {
+          if (msg.role === 'tool') toolReplies[msg.callId] = msg.content;
+        }
+        if (input.messages.at(-1)!.role === 'user') {
+          return {
+            model: 'deepseek-flash',
+            text: '',
+            toolCalls: [
+              { id: 'ws', name: 'web.search', arguments: JSON.stringify({ text: 'Node.js LTS' }) },
+              { id: 'wr', name: 'web.read', arguments: JSON.stringify({ text: 'https://nodejs.org/en' }) },
+              { id: 'wi', name: 'web.image_search', arguments: JSON.stringify({ query: 'solar system' }) },
+            ],
+          };
+        }
+        return { model: 'deepseek-flash', text: '已收到具体失败原因。' };
+      },
+    });
+    await db.ask('err-' + code, { type: 'send', question: '请查 https://nodejs.org/en', web: true }, noop, noop);
+    for (const [id, label] of [['ws', '联网搜索失败'], ['wr', '阅读链接失败'], ['wi', '以文搜图失败']] as const) {
+      const parsed = JSON.parse(toolReplies[id]!) as { status: string; summary: string };
+      assert.equal(parsed.status, 'failed');
+      assert.match(parsed.summary, new RegExp(label));
+      assert.match(parsed.summary, expect);
+      assert.notEqual(parsed.summary, '工具执行失败');
+      assert.doesNotMatch(parsed.summary, /RAW_SECRET|sk-leaked|provider_body_dump/);
+    }
+  }
+
+  // 未知异常统一兜底为通用失败提示，绝不透传原始异常或密钥
+  const unknownReplies: Record<string, string> = {};
+  const { db: dbUnknown } = makeEnv(t, {
+    onWeb(req) {
+      if (req.kind === 'read') return { text: '', pages: [] };
+      throw new Error('Unhandled socket crash sk-leaked999999999 at stack:123');
+    },
+    onImageSearch() {
+      throw new TypeError('Cannot read properties of undefined (sk-leaked999999999)');
+    },
+    onModel(input) {
+      for (const msg of input.messages) {
+        if (msg.role === 'tool') unknownReplies[msg.callId] = msg.content;
+      }
+      if (input.messages.at(-1)!.role === 'user') {
+        return {
+          model: 'deepseek-flash',
+          text: '',
+          toolCalls: [
+            { id: 'ws-u', name: 'web.search', arguments: JSON.stringify({ text: 'Node.js LTS' }) },
+            { id: 'wr-empty', name: 'web.read', arguments: JSON.stringify({ text: 'https://nodejs.org/en' }) },
+            { id: 'wi-u', name: 'web.image_search', arguments: JSON.stringify({ query: 'solar system' }) },
+          ],
+        };
+      }
+      return { model: 'deepseek-flash', text: '处理完成。' };
+    },
+  });
+  await dbUnknown.ask('err-unknown', { type: 'send', question: '请查 https://nodejs.org/en', web: true }, noop, noop);
+  for (const id of ['ws-u', 'wi-u']) {
+    const parsed = JSON.parse(unknownReplies[id]!) as { status: string; summary: string };
+    assert.equal(parsed.status, 'failed');
+    assert.equal(parsed.summary, '工具执行失败');
+    assert.doesNotMatch(parsed.summary, /sk-leaked|socket|TypeError/);
+  }
+  const emptyRead = JSON.parse(unknownReplies['wr-empty']!) as { status: string; summary: string };
+  assert.equal(emptyRead.status, 'failed');
+  assert.match(emptyRead.summary, /未能从该网页提取到可读内容/);
+});
+
+test('CHAT-019: 6 条长中文搜索与图片搜索结果不会触发「工具结果过长」并支持正常阅读与翻页', async (t) => {
+  const toolReplies: Record<string, string> = {};
+  const longCnSummary = '深度架构说明与公开技术基准测试报告摘要，包含完整版本迭代记录与性能对比数据。'.repeat(24); // ~912 中文字符
+  const pages = Array.from({ length: 6 }, (_, i) => ({
+    url: `https://docs.example.org/articles/release-notes-2026-section-${i + 1}?lang=zh-CN&ref=search`,
+    title: `公开技术发布说明第 ${i + 1} 篇：性能、稳定性与生态工具链完整更新指南`,
+    snippet: longCnSummary,
+    siteName: `技术文档站点 ${i + 1}`,
+    publishedAt: '2026-12-28',
+  }));
+  const fullText = pages.map((p, i) => `[${i + 1}] ${p.title}\n${p.snippet}`).join('\n\n') + '\n\nEND_MARKER';
+
+  const { db } = makeEnv(t, {
+    onWeb(req) {
+      if (req.kind === 'search') return { text: fullText, pages };
+      return { text: '完整正文：' + '段落内容。'.repeat(300), pages: [{ url: req.text, title: pages[0]!.title }] };
+    },
+    onImageSearch() {
+      return {
+        kind: 'text_to_image',
+        results: Array.from({ length: 6 }, (_, i) => ({
+          title: `高清公开图片参考示例第 ${i + 1} 组：行星轨道结构与科普图解说明`,
+          pageUrl: `https://gallery.example.org/items/solar-system-diagram-${i + 1}?category=astronomy&format=highres`,
+          siteName: `公开科普图库 ${i + 1}`,
+          alt: '太阳系八大行星轨道比例与结构标注高清科普示意图说明文字。'.repeat(6),
+          snippet: '来源页面附带详细文字说明与公开授权信息，适用于科研与教学参考。'.repeat(6),
+          width: 1920,
+          height: 1080,
+        })),
+      };
+    },
+    onModel(input) {
+      for (const msg of input.messages) {
+        if (msg.role === 'tool') toolReplies[msg.callId] ??= msg.content;
+      }
+      const last = input.messages.at(-1)!;
+      if (last.role === 'user') {
+        return {
+          model: 'deepseek-flash',
+          text: '',
+          toolCalls: [
+            { id: 'ws-big', name: 'web.search', arguments: JSON.stringify({ text: 'Node.js 22 长期支持版本' }) },
+            { id: 'wi-big', name: 'web.image_search', arguments: JSON.stringify({ query: '太阳系行星示意图', count: 6 }) },
+          ],
+        };
+      }
+      if (last.role === 'tool' && !toolReplies['wr-w1']) {
+        const prev = JSON.parse(toolReplies['ws-big']!) as { data?: { nextOffset?: number | null } };
+        const nextOffset = prev.data?.nextOffset ?? 800;
+        return {
+          model: 'deepseek-flash',
+          text: '',
+          toolCalls: [
+            { id: 'ws-page2', name: 'web.search', arguments: JSON.stringify({ text: 'Node.js 22 长期支持版本', offset: nextOffset }) },
+            { id: 'wr-w1', name: 'web.read', arguments: JSON.stringify({ text: 'w1' }) },
+          ],
+        };
+      }
+      return { model: 'deepseek-flash', text: '长摘要搜索与搜图均成功返回。' };
+    },
+  });
+
+  const res = await db.ask('big-web-payload', { type: 'send', question: '帮我查长摘要和参考图', web: true }, noop, noop);
+  assert.equal(res.thread.messages.at(-1)!.status, 'complete');
+  for (const id of ['ws-big', 'wi-big', 'ws-page2', 'wr-w1']) {
+    const raw = toolReplies[id] ?? '';
+    assert.ok(Buffer.byteLength(raw) <= 8192, `${id} 必须低于 8192 字节`);
+    const parsed = JSON.parse(raw) as { status: string; data?: { pages?: { ref?: string }[]; results?: unknown[] } };
+    assert.equal(parsed.status, 'success', `${id} 不应因结果过长失败`);
+  }
+  const bigSearch = JSON.parse(toolReplies['ws-big']!) as { data: { pages: { ref?: string }[]; nextOffset: number | null } };
+  assert.equal(bigSearch.data.pages.length, 6);
+  assert.equal(bigSearch.data.pages[0]!.ref, 'w1');
+  assert.ok(bigSearch.data.nextOffset && bigSearch.data.nextOffset > 0);
 });
