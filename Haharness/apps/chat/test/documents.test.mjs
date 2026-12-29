@@ -228,7 +228,7 @@ test('追问自动附带，旧图按需读取，联网、停用、删除均不�
   assert.doesNotMatch(JSON.stringify(db.list()), /data:image/);
 });
 
-test('自动延续旧图超预算时回退到按需目录，固定决定继续保留', async (t) => {
+test('自动延续旧图超预算时回退到按需目录', async (t) => {
   const core = createHacore(), db = new Conversations(':memory:', () => core);
   t.after(() => db.close());
   let narrow = false, received;
@@ -236,13 +236,11 @@ test('自动延续旧图超预算时回退到按需目录，固定决定继续�
     ...input, capacity:narrow ? 5000 : 10000, reserve:4096 }));
   core.register(generateMessage, (input) => { received = input; return { text:'OK', model:'test' }; });
   core.register(runLoop,boundedLoop);
-  const q = (await ask(db,'决定', { materials:[{title:'a',text:'a',imageUrl:'demo',reusable:true}] })).thread.messages[0];
-  db.annotate('one',q.id,{type:'decision',text:'决定'});
+  await ask(db,'决定', { materials:[{title:'a',text:'a',imageUrl:'demo',reusable:true}] });
   narrow = true;
   const r = (await ask(db,'继续')).thread.messages.at(-1);
   assert.equal(r.status, 'complete');
   assert.equal(r.reused, undefined);
-  assert.equal(r.context.decision,q.id);
   assert.ok(received.tools.some((tool) => tool.id === 'attachment.read'));
 });
 

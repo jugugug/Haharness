@@ -2,9 +2,9 @@ import { ApprovalBar } from './execution.js';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Ellipsis, Moon, PanelLeft, SquarePen, Sun, Trash2, X } from 'lucide-react';
-import { Composer, QueueCard, Transcript, type QueuedItem } from './conversation.js';
+import { Composer, Transcript } from './conversation.js';
 import { MemoryNavigation, Settings } from './memory.js';
-import { effectiveSkipFiles, restoreRecoveredParts, revisionsOf, type DeepSeekModelId, type ModelOption, type ReasoningEffort, type Reference, type Revision } from '../src/desktop/protocol.js';
+import { effectiveSkipFiles, revisionsOf, type DeepSeekModelId, type ModelOption, type ReasoningEffort, type Reference } from '../src/desktop/protocol.js';
 import { Sidebar, useSidebar } from './sidebar.js';
 import { defaultModelId, draftEffort, draftModel, emptyDraft, payload, useDrafts, type Draft, type DraftMention } from './drafts.js';
 import { useChat } from './use-chat.js';
@@ -85,7 +85,6 @@ function App() {
   const [dark, setDark] = useState(() => localStorage.dark === 'true');
   const { drafts, patch, attach, storageError } = useDrafts();
   const [modelOptions, setModelOptions] = useState<ModelOption[]>(fallbackModelOptions);
-  const [queue, setQueue] = useState<Record<string, QueuedItem>>({});
   const [submitErrors, setSubmitErrors] = useState<Record<string, string>>({});
   const [sendSeqs, setSendSeqs] = useState<Record<string, number>>({});
   const [submittingThreads, setSubmittingThreads] = useState<Record<string, boolean>>({});
@@ -106,7 +105,6 @@ function App() {
   activeRef.current = id;
   const [webFor, enableWeb] = useState<string>();
   const web = webFor === id;
-  const decision = current?.messages.find((m) => m.decision);
   const shared = current?.messages.flatMap((m, i) => {
     if (m.role !== 'user') return [];
     const reply = current.messages[i + 1];
@@ -219,167 +217,6 @@ function App() {
     }
   }
 
-  // 自动发送排队消息时保留冻结的模型、联网、旧文件排除与思考设置，出队前再验可用性与冲突，绝不静默换模型或覆盖主草稿。
-  async function deliverQueued(destination: string, item: QueuedItem) {
-    const { draft: frozen, web: frozenWeb } = item;
-    const chosenModel = draftModel(frozen);
-    const chosenEffort = draftEffort(frozen);
-    let latestOptions = modelOptions;
-    try {
-      const status = await window.chat.accountStatus();
-      if (status.availableModels?.length) {
-        latestOptions = status.availableModels;
-        setModelOptions(status.availableModels);
-      }
-    } catch { /* 查询失败沿用当前缓存选项，主进程仍做最终校验 */ }
-    const matched = latestOptions.find((m) => m.id === chosenModel);
-    if (matched && !matched.available) {
-      setQueue((all) => ({
-        ...all,
-        [destination]: { ...item, replyId: '', runId: '', state: 'held', reason: `模型 ${matched.label} 当前不可用，请重新选择后发送` },
-      }));
-      return;
-    }
-    if (matched && !matched.efforts.includes(chosenEffort)) {
-      const supported = matched.efforts.map((e) => effortNames[e]).join(' / ');
-      setQueue((all) => ({
-        ...all,
-        [destination]: {
-          ...item,
-          replyId: '',
-          runId: '',
-          state: 'held',
-          reason: `模型 ${matched.label} 当前不支持「${effortNames[chosenEffort]}」思考强度（支持：${supported}），请调整后再发送`,
-        },
-      }));
-      return;
-    }
-    const linked = !!frozen.mentions?.some((m) => m.choice.network);
-    const hasFiles = frozen.parts.some((p) => !p.message);
-    const built = payload(frozen);
-    if (!frozen.text.trim() || built.issue || frozen.parts.some((p) => !!p.issue) || ((frozenWeb || linked) && hasFiles)) {
-      const reason = ((frozenWeb || linked) && hasFiles)
-        ? '联网设置与本地文件冲突，已保留待发内容'
-        : (built.issue || '待发资料无效，已保留待发内容');
-      setQueue((all) => ({ ...all, [destination]: { ...item, replyId: '', runId: '', state: 'held', reason } }));
-      return;
-    }
-    const ok = await chat.run({
-      type: 'send',
-      question: frozen.text.trim(),
-      mentions: normalizedMentions(frozen),
-      web: frozenWeb,
-      skipFiles: !!frozen.skipFiles || frozenWeb || linked,
-      ...(frozen.assistVision && !frozenWeb && !linked && { assistVision: true }),
-      model: chosenModel,
-      thinkingEffort: chosenEffort,
-      thinking: chosenEffort !== 'off',
-      materials: built.materials,
-    }, destination);
-    if (!ok) {
-      setQueue((all) => ({
-        ...all,
-        [destination]: { ...item, replyId: '', runId: '', state: 'held', reason: '自动发送失败，已保留待发内容' },
-      }));
-    }
-  }
-
-  function enqueueCurrent() {
-    if (!busy || !lastReply?.run?.id || queue[id]) return;
-    const linked = !!draft.mentions?.some((m) => m.choice.network);
-    const hasFiles = draft.parts.some((p) => !p.message);
-    const frozenWeb = web && !hasFiles;
-    const frozen = structuredClone(draft);
-    const chosenModel = draft.model ?? runningModel ?? defaultModelId;
-    frozen.model = chosenModel;
-    const effort = draftEffort(frozen);
-    frozen.thinkingEffort = effort;
-    frozen.thinking = effort !== 'off';
-    const skipSession = draft.skipFiles ?? !!runningSkipFiles;
-    if (frozenWeb || linked || skipSession) frozen.skipFiles = true;
-    setQueue((all) => ({
-      ...all,
-      [id]: { replyId: lastReply.id, runId: lastReply.run!.id, draft: frozen, web: frozenWeb, state: 'queued' },
-    }));
-    bumpSendSeq(id);
-    patch(id, (d) => d.model && d.model !== defaultModelId ? { ...emptyDraft, model: d.model } : emptyDraft);
-    clearSubmitError(id);
-    enableWeb(undefined);
-    requestAnimationFrame(() => input.current?.focus());
-  }
-
-  function setQueuedModel(key: string, model: DeepSeekModelId) {
-    setQueue((all) => {
-      const item = all[key];
-      if (!item) return all;
-      return { ...all, [key]: { ...item, draft: { ...item.draft, model } } };
-    });
-  }
-
-  function setQueuedEffort(key: string, effort: ReasoningEffort) {
-    setQueue((all) => {
-      const item = all[key];
-      if (!item) return all;
-      return {
-        ...all,
-        [key]: { ...item, draft: { ...item.draft, thinkingEffort: effort, thinking: effort !== 'off' } },
-      };
-    });
-  }
-
-  function withdrawQueue(key: string) {
-    const item = queue[key];
-    if (!item) return;
-    const currentDraft = drafts[key] ?? emptyDraft;
-    const hasDraft = !!currentDraft.text.trim() || currentDraft.parts.length > 0;
-    if (!hasDraft) {
-      setQueue((all) => { const next = { ...all }; delete next[key]; return next; });
-      patch(key, () => item.draft);
-      clearSubmitError(key);
-      if (key === activeRef.current) {
-        enableWeb(item.web ? key : undefined);
-        requestAnimationFrame(() => input.current?.focus());
-      }
-    } else if (item.state === 'queued') {
-      // 撤回时输入框已有另一份草稿：先取消自动发送并保留两边内容，绝不覆盖。
-      setQueue((all) => ({
-        ...all,
-        [key]: { ...item, state: 'held', reason: '已取消排队，输入框已有草稿' },
-      }));
-    }
-  }
-
-  function discardQueue(key: string) {
-    setQueue((all) => { const next = { ...all }; delete next[key]; return next; });
-  }
-
-  // 明确排队绑定具体 runId 及其真实终态，仅目标运行正常完成（非回滚）才自动发一次；
-  // 重新生成回滚、停止或失败均保留待发内容且不覆盖主草稿。
-  useEffect(() => {
-    for (const [key, item] of Object.entries(queue)) {
-      if (item.state !== 'queued') continue;
-      const outcome = chat.outcomes[item.runId];
-      const last = threads.find((t) => t.id === key)?.messages.at(-1);
-      if (!outcome && last?.id === item.replyId && last.run?.id === item.runId && last.status === 'generating') continue;
-      const succeeded = outcome
-        ? (outcome.status === 'complete' && !outcome.rolledBack)
-        : (last?.id === item.replyId && last.run?.id === item.runId && last.status === 'complete');
-      if (succeeded) {
-        setQueue((all) => {
-          if (all[key] !== item) return all;
-          const next = { ...all };
-          delete next[key];
-          return next;
-        });
-        void deliverQueued(key, item);
-      } else {
-        const status = outcome?.status ?? last?.status;
-        const reason = status === 'stopped' ? '原回答已停止，待发内容已保留' : '原回答未完成，待发内容已保留';
-        setQueue((all) => all[key] !== item ? all : ({ ...all, [key]: { ...item, state: 'held', reason } }));
-      }
-    }
-  }, [threads, queue, chat.outcomes]);
-
   async function appendToRunning() {
     const destination = id;
     if (!destination || submittingRef.current.has(destination)) return;
@@ -452,7 +289,6 @@ function App() {
       if (deleting) {
         await chat.remove(editing);
         patch(editing, () => emptyDraft);
-        discardQueue(editing);
         clearSubmitError(editing);
       } else {
         if (!title.trim()) return;
@@ -477,23 +313,7 @@ function App() {
     });
   }
 
-  const queuedItem = queue[id];
-  const hasDraft = !!draft.text.trim() || draft.parts.length > 0;
   const lastAsked = revisionsOf(lastReply).at(-1)?.text ?? current?.messages.at(-2)?.content ?? '';
-
-  async function recoverRollback(replyId: string, rev: Revision) {
-    if (hasDraft) return;
-    const { parts, hasLocalFiles } = restoreRecoveredParts(rev.materials);
-    clearSubmitError(id);
-    enableWeb(undefined);
-    patch(id, () => ({ text: rev.text, parts, ...(hasLocalFiles && { once: true }) }));
-    await chat.annotate(replyId, { type: 'clearRollback', revision: rev.id });
-    requestAnimationFrame(() => input.current?.focus());
-  }
-
-  function dismissRollback(replyId: string, revId: string) {
-    void chat.annotate(replyId, { type: 'clearRollback', revision: revId });
-  }
 
   return <MemoryNavigation.Provider value={{ threads, visit, open }}>
     {settings && <Settings initial={settings} close={() => { open(undefined); refreshModelOptions(); }} dark={dark} toggleTheme={() => setDark(!dark)}/>}
@@ -521,27 +341,9 @@ function App() {
         <button className="icon" onClick={() => chat.setNotice('')} title="关闭"><X/></button>
       </div>}
       <section className={current ? 'chat' : 'chat start'}>
-        {current && decision && <div className="column pinned-decision">
-          <button title={decision.decision} onClick={() => visit({ thread: id, message: decision.id })}>
-            <strong>当前决定</strong><span>{decision.decision}</span></button>
-          <button disabled={busy} onClick={() => void chat.annotate(decision.id, { type: 'decision', text: '' })}>取消固定</button>
-        </div>}
-        {current ? <Transcript annotate={chat.annotate} key={id} thread={current} run={chat.run} detach={chat.detach}
-            hasDraft={hasDraft} recoverRollback={recoverRollback} dismissRollback={dismissRollback} quote={(material) => {
-            if (draft.parts.length >= 6 || material.text.length > 12000)
-              return chat.setNotice('请检查引用长度和附件数量。');
-            const part = { ...material, key: crypto.randomUUID() };
-            clearSubmitError(id);
-            patch(id, (d) => ({ ...d, parts: [...d.parts, part] }));
-            input.current?.focus();
-          }}/> :
+        {current ? <Transcript annotate={chat.annotate} key={id} thread={current} run={chat.run} detach={chat.detach}/> :
           <h1 className="intro">Haharness</h1>}
         {current && busy && lastReply?.run?.approval && <ApprovalBar key={lastReply.run.id} thread={id} reply={lastReply}/>}
-        {queuedItem && <QueueCard item={queuedItem} hasDraft={hasDraft}
-          modelOptions={modelOptions}
-          changeModel={(model) => setQueuedModel(id, model)}
-          changeEffort={(effort) => setQueuedEffort(id, effort)}
-          withdraw={() => withdrawQueue(id)} discard={() => discardQueue(id)}/>}
         <Composer key={'composer-' + id} shared={shared.length} sharedImages={sharedImages}
           sendSeq={sendSeqs[id] ?? 0}
           appendTranscript={(spoken) => {
@@ -560,8 +362,7 @@ function App() {
           modelOptions={modelOptions}
           changeModel={(model) => { clearSubmitError(id); patch(id, (d) => ({ ...d, model })); }}
           changeEffort={(effort) => { clearSubmitError(id); patch(id, (d) => ({ ...d, thinkingEffort: effort, thinking: effort !== 'off' })); }}
-          last={lastAsked} hasQueued={!!queuedItem}
-          enqueue={enqueueCurrent}
+          last={lastAsked}
           add={(files) => {
             if (files.length + draft.parts.length > 6) return chat.setNotice('一次最多附带 6 份资料。');
             clearSubmitError(id);

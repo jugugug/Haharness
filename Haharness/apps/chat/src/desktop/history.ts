@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { Notebook, normalizeNote, sqliteMemory, type Change, type Memory, type Stored } from '@haharness/memory';
-import { historyQuestion, mergeRolledBackRevisions, type Message, type Thread } from './protocol.js';
+import { historyQuestion, type Message, type Thread } from './protocol.js';
 
 export function message(role: Message['role'], content: string, parent: string | null, at = Date.now()): Message {
   return { id: crypto.randomUUID(), parent, role, content, created: at, updated: at,
@@ -73,7 +73,7 @@ export class History {
           action.status = 'failed';
           action.summary = '未完成';
         }
-        const restored = previous ? mergeRolledBackRevisions(previous, item) : item;
+        const restored = previous ?? item;
         this.store.change([record(row.scope, restored)]);
       }
       this.db.exec('COMMIT');

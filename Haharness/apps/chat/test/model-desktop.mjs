@@ -259,7 +259,7 @@ export async function checkModelSelectionDesktop(page, app) {
     assert.equal(await picker.getAttribute('data-model'), 'deepseek-v4-pro');
     assert.equal(await picker.getAttribute('data-effort'), 'off');
 
-    // 2. A 会话运行中（Flash + low）切换 B 会话发送 Pro + high，验证请求隔离与排队独立选模
+    // 2. A 会话运行中（Flash + low）切换 B 会话发送 Pro + high，验证请求隔离与运行中锁定
     await configurePicker(page, picker, { model: 'deepseek-flash', effort: 'low' });
     await app.evaluate(() => { globalThis.m2Requests = []; globalThis.m2Hold = true; });
     await input.fill('会话A运行中任务');
@@ -270,32 +270,7 @@ export async function checkModelSelectionDesktop(page, app) {
     assert.ok(await picker.isDisabled());
     assert.equal(await picker.getAttribute('data-model'), 'deepseek-flash');
     assert.equal(await picker.getAttribute('data-effort'), 'low');
-
-    // 排队消息通过同一统一控件单独选择 Pro + max
-    await input.fill('会话A排队Pro消息');
-    await page.getByTitle('本轮成功后自动发送').click();
-    const qCard = page.locator('.queue-card');
-    await qCard.waitFor();
-    const qPicker = qCard.locator('.model-picker-trigger');
-    // 窄窗下排队卡片打开与展开模型列表同样核验四边边界及输入框零位移
-    await page.setViewportSize({ width: 600, height: 480 });
-    await page.waitForTimeout(80);
-    const qNarrowBefore = await composerRect(page);
-    await qPicker.click();
-    await pop.waitFor();
-    await assertPopoverInViewport(page, '窄窗排队卡片-收起模型列表');
-    await pop.getByRole('button', { name: '切换模型' }).click();
-    await page.waitForTimeout(80);
-    await assertPopoverInViewport(page, '窄窗排队卡片-展开模型列表');
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
-    await pop.waitFor({ state: 'detached' });
-    assert.deepEqual(await composerRect(page), qNarrowBefore, '窄窗排队卡片操作模型浮层后输入框不得位移');
-    await page.setViewportSize({ width: 1220, height: 810 });
-    await page.waitForTimeout(60);
-    await configurePicker(page, qPicker, { model: 'deepseek-v4-pro', effort: 'max' });
-    assert.equal(await qPicker.getAttribute('data-model'), 'deepseek-v4-pro');
-    assert.equal(await qPicker.getAttribute('data-effort'), 'max');
+    assert.equal(await page.getByTitle('本轮成功后自动发送').count(), 0);
 
     // 切到新会话 B 选择 Pro + high 发送（不阻塞且不污染会话 A）
     await page.keyboard.press('Control+n');
@@ -307,39 +282,18 @@ export async function checkModelSelectionDesktop(page, app) {
     await input.press('Enter');
     await page.getByText('模型回复(deepseek-v4-pro/high)。').waitFor();
 
-    // 切回会话 A 完成运行中任务 -> 排队消息自动以 Pro + max 发出
+    // 切回会话 A 完成运行中任务
     await page.getByTitle('会话A第一问').click();
     await app.evaluate(() => { globalThis.m2Finish?.(); });
-    await page.getByText('模型回复(deepseek-v4-pro/max)。').nth(1).waitFor();
+    await page.getByText('模型回复(deepseek-flash/low)。').waitFor();
 
     const reqs2 = await app.evaluate(() => globalThis.m2Requests);
     assert.equal(reqs2.find((r) => r.userText.includes('会话A运行中任务')).model, 'deepseek-flash');
     assert.equal(reqs2.find((r) => r.userText.includes('会话A运行中任务')).effort, 'low');
     assert.equal(reqs2.find((r) => r.userText.includes('会话B并行Pro')).model, 'deepseek-v4-pro');
     assert.equal(reqs2.find((r) => r.userText.includes('会话B并行Pro')).effort, 'high');
-    assert.equal(reqs2.find((r) => r.userText.includes('会话A排队Pro消息')).model, 'deepseek-v4-pro');
-    assert.equal(reqs2.find((r) => r.userText.includes('会话A排队Pro消息')).effort, 'max');
 
-    // 3. Issue #6: 根据 /models effort.supported_levels 动态限制滑块档位，不静默替换用户选择；排队消息在发送前同样校验
-    await app.evaluate(() => {
-      globalThis.m2Requests = [];
-      globalThis.m2Hold = true;
-      globalThis.m2Finish = undefined;
-    });
-    await page.keyboard.press('Control+n');
-    await page.locator('.intro').waitFor();
-    await configurePicker(page, picker, { model: 'deepseek-flash', effort: 'low' });
-    await input.fill('队列校验前置任务');
-    await input.press('Enter');
-    await page.getByText('模型回复(deepseek-flash/low)').waitFor();
-
-    // 排队一条 Flash + max 消息，随后在运行期间 /models 刷新为 Flash 仅支持 low/high
-    await input.fill('队列不支持档位消息');
-    await page.getByTitle('本轮成功后自动发送').click();
-    const qEffCard = page.locator('.queue-card');
-    await qEffCard.waitFor();
-    await configurePicker(page, qEffCard.locator('.model-picker-trigger'), { model: 'deepseek-flash', effort: 'max' });
-
+    // 3. Issue #6: 根据 /models effort.supported_levels 动态限制滑块档位，不静默替换用户选择
     await app.evaluate(() => {
       globalThis.m2Models = [
         { id: 'deepseek-flash', name: 'DeepSeek Flash', input_modalities: ['text', 'image'], effort: { supported_levels: ['low', 'high'] } },
@@ -352,16 +306,6 @@ export async function checkModelSelectionDesktop(page, app) {
     await settingsEff.getByRole('button', { name: '刷新余额', exact: true }).click();
     await settingsEff.getByText('已刷新 DeepSeek 模型与余额状态。').waitFor();
     await page.getByTitle('关闭设置').click();
-
-    // 结束前置任务：排队消息应转为「已保留待发」并明确提示不支持「最高」思考强度，不得自动外发或静默降级
-    await app.evaluate(() => { globalThis.m2Hold = false; globalThis.m2Finish?.(); });
-    await page.getByText('模型回复(deepseek-flash/low)。').waitFor();
-    await qEffCard.getByText('已保留待发').waitFor();
-    await qEffCard.getByText(/DeepSeek Flash 当前不支持「最高」思考强度/).waitFor();
-    assert.equal(await qEffCard.locator('.model-picker-trigger').getAttribute('data-effort'), 'max', '排队消息转为保留态时不得静默改动用户思考强度');
-    const queuedReqs = await app.evaluate(() => globalThis.m2Requests);
-    assert.equal(queuedReqs.some((r) => r.userText.includes('队列不支持档位消息')), false, '不支持档位的排队消息不得发出');
-    await qEffCard.getByRole('button', { name: '移除' }).click();
 
     await page.keyboard.press('Control+n');
     await page.locator('.intro').waitFor();

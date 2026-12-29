@@ -43,7 +43,10 @@ export function useDrafts() {
   const [drafts, set] = useState<Record<string, Draft>>(() => {
     try {
       const saved: Record<string, Draft> = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
-      for (const draft of Object.values(saved)) delete draft.mentions;
+      for (const draft of Object.values(saved)) {
+        delete draft.mentions;
+        draft.parts = [];
+      }
       return saved;
     }
     catch { return {}; }
@@ -51,10 +54,10 @@ export function useDrafts() {
   const [storageError, failed] = useState(false);
   useEffect(() => {
     try {
-      // 只有文字、选中的对话引用和会话模型/思考偏好跨重启保存。文件和授权必须由用户重新选择。
+      // 只有文字和会话模型/思考偏好跨重启保存。文件和授权必须由用户重新选择。
       const saved = Object.fromEntries(Object.entries(drafts).map(([id, d]) => [id, {
         text: d.text,
-        parts: d.parts.filter((p) => p.message),
+        parts: [],
         ...(d.model && d.model !== defaultModelId && { model: d.model }),
         ...(d.thinkingEffort && d.thinkingEffort !== 'off' && { thinkingEffort: d.thinkingEffort, thinking: true }),
       }]));

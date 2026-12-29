@@ -334,27 +334,28 @@ test('分组、置顶、归档、手动标题跨重启保留，导出只选定�
   assert.throws(() => restored.markdown('one'));
 });
 
-test('固定决定跨重启，原文校验、替换、撤销，编辑来源后失效', async (t) => {
-  const { core, open } = fixture(t);
+test('旧会话含历史固定决定与回滚元数据仍可正常读取，且不再作为固定决定带入模型请求', async (t) => {
+  const { core, path, open } = fixture(t);
   let last = '';
   core.register(generateText, ({ messages }) => {
     last = messages.at(-1)!.content;
-    return { model:'demo', text:'选项一走山路。选项二坐船。' };
+    return { model: 'demo', text: '已按常规上下文回答。' };
   });
-  let db = open();
-  const [q, a] = (await send(db, '讨论行程')).thread.messages;
-  assert.throws(() => db.annotate('A', q!.id, { type:'decision', text:'虚构内容' }));
-  db.annotate('A', a!.id, { type:'decision', text:'选项一走山路。' });
-  db = open();
-  const next = await send(db, '继续');
-  assert.match(last, /用户固定的本会话决定.*山路/);
-  assert.equal(next.thread.messages.at(-1)!.context?.decision, a!.id);
-  const changed = db.annotate('A', q!.id, { type:'decision', text:'讨论行程' });
-  assert.equal(changed.messages[1]?.decision, undefined);
-  db.annotate('A', q!.id, { type:'decision', text:'' });
-  await send(db, '再问');
-  assert.doesNotMatch(last, /用户固定的本会话决定/);
-  db.annotate('A', q!.id, { type:'decision', text:'讨论行程' });
-  await db.ask('A', { type:'edit', target:q!.id, question:'换话题' }, noop, noop);
-  assert.ok(!db.list()[0]!.messages.some((m) => m.decision));
+  const seed = new DatabaseSync(path);
+  const store = sqliteMemory(seed, 'chat');
+  store.change([
+    { put: { scope: 'legacy-dec', id: 'title', kind: 'thread', source: 'desktop', text: '旧决定会话', metadata: {} }, at: 10 },
+    { put: { scope: 'legacy-dec', id: 'q1', kind: 'message', source: 'desktop', text: '讨论行程',
+      metadata: { parent: null, role: 'user', created: 10, status: 'complete', decision: '旧版固定决定走山路' } }, at: 10 },
+    { put: { scope: 'legacy-dec', id: 'a1', kind: 'message', source: 'desktop', text: '选项一走山路。选项二坐船。',
+      metadata: { parent: 'q1', role: 'assistant', created: 11, status: 'complete',
+        rolledBackRevisions: [{ id: 'old-rb', created: 12, text: '旧回滚追加', submitted: true }] } }, at: 11 },
+  ]);
+  seed.close();
+  const db = open();
+  const loaded = db.list().find((x) => x.id === 'legacy-dec')!;
+  assert.equal(loaded.messages.length, 2);
+  assert.equal(loaded.messages[0]!.content, '讨论行程');
+  await send(db, '继续', 'legacy-dec');
+  assert.doesNotMatch(last, /用户固定的本会话决定|旧回滚追加/);
 });

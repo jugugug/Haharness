@@ -5,8 +5,8 @@ import { Prompt, Question } from './mentions.js';
 import { defaultModelId, draftEffort, draftModel, Materials, payload, type SelectParts, type Draft, type DraftMention } from './drafts.js';
 import { ModelEffortPicker } from './model-picker.js';
 import { SpeakControls, VoiceInputPanel } from './voice.js';
-import { ArrowDown, ArrowUp, Check, Copy, FileText, Globe, ListPlus,
-  Mic, Pencil, Play, Plus, Quote, RotateCcw, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Copy, FileText, Globe,
+  Mic, Pencil, Play, Plus, RotateCcw, Square } from 'lucide-react';
 import {
   publicUrl,
   revisionsOf,
@@ -19,7 +19,6 @@ import {
   type ModelOption,
   type ReasoningEffort,
   type Reference,
-  type Revision,
   type Segment,
 } from '../src/desktop/protocol.js';
 
@@ -38,15 +37,6 @@ function modelShortLabel(id?: string): string {
 
 type Change = Exclude<Action, { type: 'send' }>;
 type Run = (action: Action) => Promise<boolean>;
-
-export interface QueuedItem {
-  replyId: string;
-  runId: string;
-  draft: Draft;
-  web: boolean;
-  state: 'queued' | 'held';
-  reason?: string;
-}
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [state, setState] = useState('');
@@ -287,13 +277,11 @@ function MaterialList({ materials, idPrefix, target, revision, detached, busy, a
   </details>)}</>;
 }
 
-const Exchange = memo(function Exchange({ user, reply, busy, hasDraft, request, editor, confirm, detach, annotate, locate, recoverRollback, dismissRollback }: {
+const Exchange = memo(function Exchange({ user, reply, busy, request, editor, confirm, detach, annotate, locate }: {
   locate: Locate;
   annotate: Annotate;
   editor: React.ReactNode; confirm: React.ReactNode;
-  detach: Detach; user: Message; reply: Message; busy: boolean; hasDraft: boolean; request: (action: Change) => void;
-  recoverRollback: (replyId: string, rev: Revision) => void;
-  dismissRollback: (replyId: string, revId: string) => void;
+  detach: Detach; user: Message; reply: Message; busy: boolean; request: (action: Change) => void;
 }) {
   const target = user.id;
   const done = reply.status === 'complete';
@@ -365,33 +353,6 @@ const Exchange = memo(function Exchange({ user, reply, busy, hasDraft, request, 
           {answer.toggle}
         </div>}
     </div>
-    {!!reply.rolledBackRevisions?.length && <div className="rollback-recovered" role="region" aria-label="未完成的重新生成追加">
-      <div className="rollback-head">
-        <strong>未完成的重新生成追加</strong>
-        <small>原回答已保留，以下追加内容未并入历史，也不会自动发送</small>
-      </div>
-      {reply.rolledBackRevisions.map((rev) => <div key={rev.id} className="rollback-item">
-        <div className="rollback-meta">
-          <span className="rollback-badge">{rev.submitted ? '已提交给中断的重新生成' : '未提交'}</span>
-          {!!rev.materials?.length && <small>{rev.materials.length} 份资料</small>}
-        </div>
-        <p className="rollback-text">{rev.text}</p>
-        {!!rev.materials?.length && <div className="rollback-materials">
-          {rev.materials.map((part, idx) => <details key={idx} className="rollback-material">
-            <summary>{part.title}{part.location ? ' · ' + part.location : ''}</summary>
-            {part.imageUrl ? <img alt={part.title} src={part.imageUrl}/> : <pre>{part.text}</pre>}
-          </details>)}
-        </div>}
-        <div className="rollback-actions">
-          <CopyButton text={rev.text} label="复制追加内容"/>
-          <button type="button" disabled={busy || hasDraft}
-            title={hasDraft ? '请先清空或发送当前输入框中的草稿' : '将这条追加移入输入框'}
-            onClick={() => recoverRollback(reply.id, rev)}>移入草稿</button>
-          <button type="button" disabled={busy}
-            onClick={() => dismissRollback(reply.id, rev.id)}>移除</button>
-        </div>
-      </div>)}
-    </div>}
   </article>;
 });
 
@@ -446,18 +407,9 @@ function InlineAction({ action, count, cancel, run }: {
 
 const nearBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 64;
 
-export function Transcript({ thread, run, quote, detach, annotate, hasDraft, recoverRollback, dismissRollback }: {
-  annotate: Annotate; detach: Detach; thread: Thread; run: Run; quote: (part: Material) => void;
-  hasDraft: boolean;
-  recoverRollback: (replyId: string, rev: Revision) => void;
-  dismissRollback: (replyId: string, revId: string) => void;
+export function Transcript({ thread, run, detach, annotate }: {
+  annotate: Annotate; detach: Detach; thread: Thread; run: Run;
 }) {
-  const [selected, selection] = useState<Material>();
-  useEffect(() => {
-    const clear = () => { if (document.getSelection()?.isCollapsed) selection(undefined); };
-    document.addEventListener('selectionchange', clear);
-    return () => document.removeEventListener('selectionchange', clear);
-  }, []);
   const viewport = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
   // 展开长文会改变正文高度。先暂停自动跟随，等正文可见再定位到所选章节。
@@ -494,19 +446,7 @@ export function Transcript({ thread, run, quote, detach, annotate, hasDraft, rec
     return () => observer.disconnect();
   }, [pinned]);
   return <div className="transcript">
-    <div className="viewport" ref={viewport} onMouseUp={() => {
-      const range = window.getSelection();
-      const container = (node?: Node | null) =>
-        (node instanceof Element ? node : node?.parentElement)?.closest('.markdown, .question');
-      const start = container(range?.anchorNode);
-      const end = container(range?.focusNode);
-      const text = range?.toString().trim();
-      const message = start?.closest<HTMLElement>('[data-source]')?.dataset.source
-        ?? start?.closest<HTMLElement>('.reply[id], article[id]')?.id;
-      selection(text && message && start === end ? {
-        title: start?.classList.contains('question') ? '引用提问' : '引用回答', text, message,
-      } : undefined);
-    }} onScroll={({ currentTarget: el }) => setPinned(nearBottom(el))}>
+    <div className="viewport" ref={viewport} onScroll={({ currentTarget: el }) => setPinned(nearBottom(el))}>
       <div className="column">
         {messages.map((user, i) => {
           if (user.role !== 'user') return null;
@@ -514,82 +454,18 @@ export function Transcript({ thread, run, quote, detach, annotate, hasDraft, rec
             <InlineAction action={pending} run={run} cancel={() => setPending(undefined)}
               count={(messages.length - i - 2) / 2}/>;
           return <Exchange annotate={annotate} detach={detach} key={user.id} user={user} reply={messages[i + 1]!}
-            busy={busy || !!pending} hasDraft={hasDraft} request={request} locate={locate}
-            recoverRollback={recoverRollback} dismissRollback={dismissRollback}
+            busy={busy || !!pending} request={request} locate={locate}
             editor={pending?.type === 'edit' ? form : null}
             confirm={pending?.type !== 'edit' ? form : null}/>;
         })}
       </div>
     </div>
-    {selected && <div className="quote-selection" onMouseDown={(e) => e.preventDefault()}>
-      <button onClick={() => {
-        quote(selected); selection(undefined); window.getSelection()?.removeAllRanges();
-      }}><Quote/>引用选中内容</button>
-      <button disabled={busy || selected.text.length > 1200} title="替换当前决定，仅在本会话优先保留" onClick={() => {
-        annotate(selected.message!, { type: 'decision', text: selected.text });
-        selection(undefined); window.getSelection()?.removeAllRanges();
-      }}>固定为当前决定</button>
-    </div>}
     {!pinned && <button className="jump icon" title="回到底部" onClick={bottom}><ArrowDown/></button>}
   </div>;
 }
 
-export function QueueCard({ item, hasDraft, modelOptions, changeModel, changeEffort, withdraw, discard }: {
-  item: QueuedItem;
-  hasDraft: boolean;
-  modelOptions: readonly ModelOption[];
-  changeModel: (model: DeepSeekModelId) => void;
-  changeEffort: (effort: ReasoningEffort) => void;
-  withdraw: () => void;
-  discard: () => void;
-}) {
-  const { draft, web, state, reason } = item;
-  const queuedModel = draftModel(draft);
-  const queuedEffort = draftEffort(draft);
-  const partsCount = draft.parts.length;
-  const mentions = draft.mentions?.map((m) => '@' + m.choice.title) ?? [];
-  const meta = [
-    modelShortLabel(queuedModel),
-    queuedEffort !== 'off' && `思考:${effortLabels[queuedEffort]}`,
-    draft.assistVision && 'Flash辅助识图',
-    web && '联网',
-    partsCount > 0 && `${partsCount} 份资料`,
-    ...mentions,
-  ].filter(Boolean).join(' · ');
-  return <div className={'column queue-card' + (state === 'held' ? ' held' : '')} role="region" aria-label="排队消息">
-    <div className="queue-main">
-      <span className="queue-status">
-        <strong>{state === 'queued' ? '已排队' : '已保留待发'}</strong>
-        <span>{state === 'queued' ? '本轮成功后自动发送' : (reason ?? '原任务未完成，未自动发送')}</span>
-        {meta && <small className="queue-meta">{meta}</small>}
-      </span>
-      <p className="queue-preview" title={draft.text}>{draft.text}</p>
-    </div>
-    <div className="queue-actions">
-      <ModelEffortPicker
-        compact
-        model={queuedModel}
-        effort={queuedEffort}
-        modelOptions={modelOptions}
-        ariaLabel="排队消息模型与思考设置"
-        title="仅用于这条排队消息，不影响当前任务"
-        onChangeModel={changeModel}
-        onChangeEffort={changeEffort}
-      />
-      {state === 'queued' ? (
-        <button type="button" onClick={withdraw}>撤回到草稿</button>
-      ) : <>
-        <button type="button" disabled={hasDraft}
-          title={hasDraft ? '请先清空或发送当前输入框中的草稿' : '将待发消息移回输入框'}
-          onClick={withdraw}>移入草稿</button>
-        <button type="button" onClick={discard}>移除</button>
-      </>}
-    </div>
-  </div>;
-}
-
 export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscript, options, draft, change, submit, stop, generating, runningModel, runningThinking, runningEffort, runningSkipFiles, ready, input, empty, web, toggleWeb,
-  add, remove, select, applyOcr, addQuote, modelOptions, changeModel, changeEffort, last, hasQueued, enqueue, submitError, submitting }: {
+  add, remove, select, applyOcr, addQuote, modelOptions, changeModel, changeEffort, last, submitError, submitting }: {
   shared: number; sharedImages?: number | undefined; sendSeq?: number | undefined;
   appendTranscript?: ((spoken: string) => void) | undefined;
   options: (values: Pick<Draft, 'once' | 'skipFiles' | 'assistVision'>) => void;
@@ -604,7 +480,7 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
   modelOptions: readonly ModelOption[];
   changeModel: (model: DeepSeekModelId) => void;
   changeEffort: (effort: ReasoningEffort) => void;
-  last: string; hasQueued: boolean; enqueue: () => void;
+  last: string;
   submitError?: string | undefined; submitting?: boolean | undefined;
 }) {
   const { text: value, parts } = draft;
@@ -636,7 +512,7 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
   const supportsImage = activeModelOption ? activeModelOption.supportsImage : displayModel === 'deepseek-flash';
   const showAssistVision = !supportsImage && !web && (images > 0 || (sharedImages > 0 && !skipSessionFiles));
   const pickerTitle = generating
-    ? `本轮已固定使用 ${modelShortLabel(displayModel)}（思考：${effortLabels[displayEffort]}），追加将沿用当前配置；排队消息可在排队卡片单独设置`
+    ? `本轮已固定使用 ${modelShortLabel(displayModel)}（思考：${effortLabels[displayEffort]}），追加将沿用当前配置`
     : `选择模型与思考强度（当前：${modelShortLabel(displayModel)} · 思考${effortLabels[displayEffort]}）`;
   const [dragging, drag] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
@@ -710,8 +586,6 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
           onChangeModel={changeModel}
           onChangeEffort={changeEffort}
         />
-        {generating && !invalid && !submitting && !hasQueued &&
-          <button className="icon" title="本轮成功后自动发送" onClick={enqueue}><ListPlus/></button>}
         <button className="send" disabled={sendDisabled}
           title={showStop ? '停止生成' : generating ? '追加到当前任务 (Enter)' : '发送消息 (Enter)'}
           onClick={showStop ? stop : submit}>

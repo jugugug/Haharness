@@ -54,9 +54,6 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
   const materials: Background['materials'] = aboutSelection.text
     ? [{ id: ABOUT_PROFILE_ID, group: 'about', priority: 99, text: aboutSelection.text }]
     : [];
-  const decision = eligible.flat().find((m) => m.decision);
-  if (decision) materials.push({ id: 'decision', group: 'focus', priority: 100,
-    text: JSON.stringify({ 用户固定的本会话决定: decision.decision, 摘自: decision.role }) });
   const previous = eligible.at(-1)?.[1];
   const previousTask = normalizeTasks(previous?.run?.tasks, previous?.run?.plans, previous?.run?.planRevision ?? 0).at(-1);
   if (!options.hasTask && previousTask && previousTask.revision === (previous?.run?.applied ?? 0) && previousTask.status !== 'cancelled') {
@@ -112,7 +109,7 @@ export function chatBackground(state: NotebookState, answer: Message, tools: Rea
     },
     report(result, excerpts) {
     const omitted = result.omitted.filter((id) => id.startsWith('turn:')).map((id) => sources[Number(id.slice(5))]!.id);
-    answer.context = { ...(decision && result.included.includes('decision') && { decision: decision.id }),
+    answer.context = {
       ...(result.included.includes('plan') && { plan: true }), used: result.used, available: result.available, reserve: budget.reserve, factor, omitted,
       excerpts: [...excerpts].map(([i, text]) => ({ source: sources[i]!.id, text })) };
     answer.omitted = result.omitted.filter((s) => s.startsWith('turn:')).length;

@@ -19,13 +19,6 @@ const effortTriggerLabels: Record<ReasoningEffort, string> = {
   max: '思考最高',
 };
 
-const effortCompactLabels: Record<ReasoningEffort, string> = {
-  off: '关',
-  low: '低',
-  high: '高',
-  max: '最高',
-};
-
 function effortRangeSummary(efforts: readonly ReasoningEffort[]): string {
   const active = efforts.filter((e) => e !== 'off');
   if (!active.length) return '仅关闭思考';
@@ -37,7 +30,6 @@ export function ModelEffortPicker({
   effort,
   modelOptions,
   disabled = false,
-  compact = false,
   ariaLabel = '模型与思考设置',
   title,
   onChangeModel,
@@ -47,7 +39,6 @@ export function ModelEffortPicker({
   effort: ReasoningEffort;
   modelOptions: readonly ModelOption[];
   disabled?: boolean | undefined;
-  compact?: boolean | undefined;
   ariaLabel?: string | undefined;
   title?: string | undefined;
   onChangeModel: (model: DeepSeekModelId) => void;
@@ -242,8 +233,7 @@ export function ModelEffortPicker({
   const activeIdx = Math.max(0, effortOrder.indexOf(effort));
   const fillPercent = (activeIdx / (effortOrder.length - 1)) * 100;
   const fullLabel = currentOption?.label ?? (model === 'deepseek-v4-pro' ? 'DeepSeek Pro' : 'DeepSeek Flash');
-  const shortLabel = currentOption?.shortLabel ?? (model === 'deepseek-v4-pro' ? 'Pro' : 'Flash');
-  const triggerEffort = compact ? effortCompactLabels[effort] : effortTriggerLabels[effort];
+  const triggerEffort = effortTriggerLabels[effort];
 
   return <>
     <button
@@ -252,8 +242,7 @@ export function ModelEffortPicker({
       className={
         'model-picker-trigger' +
         (thinkingActive ? ' active' : '') +
-        (hasIssue ? ' warn' : '') +
-        (compact ? ' compact' : '')
+        (hasIssue ? ' warn' : '')
       }
       data-model={model}
       data-effort={effort}
@@ -264,7 +253,7 @@ export function ModelEffortPicker({
       title={title ?? `${fullLabel} · 思考${effortFullLabels[effort]}`}
       onClick={toggle}
     >
-      <span className="mp-trigger-model">{compact ? shortLabel : fullLabel}</span>
+      <span className="mp-trigger-model">{fullLabel}</span>
       <span className="mp-trigger-sep" aria-hidden="true">·</span>
       <span className={'mp-trigger-effort' + (thinkingActive ? ' on' : '') + (effortUnsupported ? ' warn' : '')}>
         {thinkingActive && <Lightbulb className="mp-trigger-bulb" aria-hidden="true"/>}

@@ -5,7 +5,7 @@ import { checkVisionDesktop } from './vision-desktop.mjs';
 import { checkMediaDesktop } from './media-desktop.mjs';
 import { checkStage5Desktop } from './stage5-desktop.mjs';
 import { checkMemory3Desktop } from './memory-desktop.mjs';
-import { checkAgent, checkDiagnostics, checkRecoveryAttachmentOrder, checkSecondRoundDesktop, checkThirdRoundDesktop } from './agent-desktop.mjs';
+import { checkAgent, checkDiagnostics, checkSecondRoundDesktop, checkThirdRoundDesktop } from './agent-desktop.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -146,9 +146,6 @@ try {
   } else if (process.argv.includes('--round3')) {
     await checkThirdRoundDesktop(page, app);
     console.log('Electron round3 desktop test passed');
-  } else if (process.argv.includes('--recovery-order')) {
-    ({ page, app } = await checkRecoveryAttachmentOrder(page, app, profile, restart));
-    console.log('Electron recovery-order desktop test passed');
   } else {
   assert.equal(await page.locator('.intro').innerText(), 'Haharness');
   assert.equal(await page.locator('.intro svg, .brand svg').count(), 0);
@@ -408,7 +405,6 @@ try {
   await checkDiagnostics(page, app, profile);
   await checkSecondRoundDesktop(page, app);
   await checkThirdRoundDesktop(page, app);
-  ({ page, app } = await checkRecoveryAttachmentOrder(page, app, profile, restart));
   await checkModelSelectionDesktop(page, app);
   await checkVisionDesktop(page, app);
   await checkMediaDesktop(page, app);
@@ -511,9 +507,10 @@ async function checkMentions(page,app) {
   await page.getByRole('option',{name:/深度研究/}).click();
   await input.locator('.mention').waitFor();
   assert.equal(await input.textContent(),'请深度研究核对');
-  await page.getByTitle('本轮成功后自动发送').click();
-  await page.getByText('撤回到草稿').waitFor();
+  assert.equal(await page.getByTitle('本轮成功后自动发送').count(), 0);
   await app.evaluate(()=>globalThis.finish());
+  await page.getByTitle('复制回复').nth(3).waitFor();
+  await input.press('Enter');
   await page.locator('.question .mention').nth(1).waitFor();
   await page.locator('.markdown strong').nth(4).waitFor();
   assert.ok(await app.evaluate(()=>globalThis.offeredWeb));

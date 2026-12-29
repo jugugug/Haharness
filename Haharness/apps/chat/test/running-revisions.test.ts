@@ -7,7 +7,7 @@ import { createHacore } from '@haharness/hacore';
 import { generateMessage, lookupWeb, ModelError, type MessageInput, type TextMessage } from '@haharness/model';
 import { boundedLoop, runLoop } from '@haharness/loop';
 import { summarizeTask } from '@haharness/ability';
-import { Conversations, restoreRecoveredParts, validateMaterials } from '@haharness/chat/conversations';
+import { Conversations, validateMaterials } from '@haharness/chat/conversations';
 import { DatabaseSync } from 'node:sqlite';
 import { sqliteMemory } from '@haharness/memory';
 
@@ -1197,21 +1197,19 @@ test('CHAT-011: 运行中取消可用会话资料立即排除自动附带与工�
   assert.doesNotMatch(turn3ReadPrompt, /NEVER-RESURRECT-999/, '仅本轮文件不得复活');
 });
 
-test('CHAT-013: 重新生成回滚返回真实运行终态并持久化保留新增追加（含首字前、已提交与异常）且不污染后续历史', async (t) => {
+test('CHAT-013: 重新生成中断或失败时完整恢复原回答与后续历史，不污染后续请求', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'chat013-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dbPath = join(dir, 'chats.sqlite');
   const { core, db } = createEnv(t, dbPath);
 
-  // 建立 2 轮完整历史
   let seed = 0;
   core.register(generateMessage, () => ({ model: 'mock', text: ++seed === 1 ? '原始完整回答一' : '后续第二轮回答' }));
   const t1 = await db.ask('t-rb', { type: 'send', question: '第一个问题' }, noop, noop);
   await db.ask('t-rb', { type: 'send', question: '第二个问题' }, noop, noop);
   const q1 = t1.thread.messages[0]!;
-  const origRunId = t1.thread.messages[1]!.run!.id;
 
-  // B1: 重新生成第一轮 -> 首字前直接追加 B1 -> 立刻停止（未提交给模型）
+  // 1. 重新生成中追加并停止 -> 恢复原完整回答及后续历史，不残留中断追加
   let regenRun1 = '';
   const b1Gate = Promise.withResolvers<void>();
   core.replace(generateMessage, async (input) => {
@@ -1222,50 +1220,14 @@ test('CHAT-013: 重新生成回滚返回真实运行终态并持久化保留新�
   const job1 = db.ask('t-rb', { type: 'regenerate', target: q1.id },
     (thread) => { regenRun1 = thread.messages[1]!.run!.id; }, noop);
   await b1Gate.promise;
-  assert.notEqual(regenRun1, origRunId);
   db.control('t-rb', regenRun1, { type: 'supplement', text: '首字前追加B1' });
   db.stop('t-rb');
   const res1 = await job1;
-  assert.equal(res1.outcome?.runId, regenRun1);
-  assert.equal(res1.outcome?.status, 'stopped');
-  assert.equal(res1.outcome?.rolledBack, true);
+  assert.match(res1.notice ?? '', /已保留原回答/);
   assert.equal(res1.thread.messages.length, 4, '回滚应保留后续历史');
   assert.equal(res1.thread.messages[1]!.content, '原始完整回答一');
-  assert.equal(res1.thread.messages[1]!.rolledBackRevisions?.at(-1)?.text, '首字前追加B1');
 
-  // B2: 重新生成第一轮 -> 流出部分正文后追加 B2 -> 模型确实收到 B2 后停止 -> 区分 submitted=true 并持久保存
-  let regenRun2 = '';
-  let b2Step = 0;
-  const b2Partial = Promise.withResolvers<void>();
-  const b2Received = Promise.withResolvers<void>();
-  core.replace(generateMessage, async (input) => {
-    b2Step++;
-    if (b2Step === 1) {
-      input.onDelta?.('重生成部分正文');
-      b2Partial.resolve();
-      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
-      return { model: 'mock', text: '' };
-    }
-    assert.match(JSON.stringify(input.messages), /已提交追加B2/);
-    b2Received.resolve();
-    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
-    return { model: 'mock', text: '' };
-  });
-  const job2 = db.ask('t-rb', { type: 'regenerate', target: q1.id },
-    (thread) => { regenRun2 = thread.messages[1]!.run!.id; }, noop);
-  await b2Partial.promise;
-  db.control('t-rb', regenRun2, { type: 'supplement', text: '已提交追加B2', web: true });
-  await b2Received.promise;
-  db.stop('t-rb');
-  const res2 = await job2;
-  assert.equal(res2.outcome?.rolledBack, true);
-  assert.equal(res2.outcome?.status, 'stopped');
-  const recB2 = res2.thread.messages[1]!.rolledBackRevisions?.find((r) => r.text === '已提交追加B2');
-  assert.ok(recB2, '已提交的追加 B2 回滚后必须可找回');
-  assert.equal(recB2!.submitted, true, '应区分已提交状态');
-  assert.equal(recB2!.web, undefined, '回滚保留记录不得携带持久化联网授权');
-
-  // B3: 重新生成失败（HTTP 429）同样回滚并保留追加 B3
+  // 2. 重新生成失败（HTTP 429）同样恢复原回答
   let regenRun3 = '';
   let b3Step = 0;
   const b3Gate = Promise.withResolvers<void>();
@@ -1283,25 +1245,35 @@ test('CHAT-013: 重新生成回滚返回真实运行终态并持久化保留新�
   await b3Gate.promise;
   db.control('t-rb', regenRun3, { type: 'supplement', text: '失败前追加B3' });
   const res3 = await job3;
-  assert.equal(res3.outcome?.rolledBack, true);
-  assert.equal(res3.outcome?.status, 'error');
-  assert.ok(res3.thread.messages[1]!.rolledBackRevisions?.some((r) => r.text === '失败前追加B3'));
+  assert.equal(res3.thread.messages[1]!.content, '原始完整回答一');
 
-  // 关闭重开后仍存在于 list()，但不得混入后续普通轮次的模型请求
+  // 3. 重新生成期间直接 close()，重开同一库后原完整回答恢复，不污染后续普通请求
+  let runClose = '';
+  const closeGate = Promise.withResolvers<void>();
+  core.replace(generateMessage, async (input) => {
+    closeGate.resolve();
+    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    return { model: 'mock', text: '' };
+  });
+  const jobClose = db.ask('t-rb', { type: 'regenerate', target: q1.id },
+    (thread) => { runClose = thread.messages[1]!.run!.id; }, noop);
+  await closeGate.promise;
+  db.control('t-rb', runClose, { type: 'supplement', text: '关闭前追加B4' });
   db.close();
+  await jobClose;
+
   const reopened = new Conversations(dbPath, () => core);
   try {
     const loaded = reopened.list().find((x) => x.id === 't-rb')!;
     assert.equal(loaded.messages.length, 4);
     assert.equal(loaded.messages[1]!.content, '原始完整回答一');
-    assert.ok(loaded.messages[1]!.rolledBackRevisions?.some((r) => r.text === '已提交追加B2' && r.submitted === true));
     let nextPrompt = '';
     core.replace(generateMessage, (input) => {
       nextPrompt = JSON.stringify(input.messages);
       return { model: 'mock', text: '第三轮回答' };
     });
     await reopened.ask('t-rb', { type: 'send', question: '第三个问题' }, noop, noop);
-    assert.doesNotMatch(nextPrompt, /首字前追加B1|已提交追加B2|失败前追加B3/, '回滚保留记录不得污染后续请求');
+    assert.doesNotMatch(nextPrompt, /首字前追加B1|失败前追加B3|关闭前追加B4/, '中断的重新生成追加不得污染后续请求');
   } finally {
     reopened.close();
   }
@@ -1673,118 +1645,6 @@ test('CHAT-011 (第三轮): 取消会话资料后，继续生成/继续任务/�
   }
 });
 
-test('CHAT-013 (第三轮): 未处理恢复卡在再次成功重新生成后保留；生成中直接关闭程序重开后保留已落库追加', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'chat013-r3-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const dbPath = join(dir, 'chats.sqlite');
-  const { core, db } = createEnv(t, dbPath);
-
-  // 建立 2 轮完整历史
-  let seed = 0;
-  core.register(generateMessage, () => ({ model: 'mock', text: ++seed === 1 ? '原回答一' : '原回答二' }));
-  const t1 = await db.ask('t-r3-rb', { type: 'send', question: '第一问' }, noop, noop);
-  await db.ask('t-r3-rb', { type: 'send', question: '第二问' }, noop, noop);
-  const q1 = t1.thread.messages[0]!;
-
-  // 路径 2: 重新生成第一轮 -> 追加 ROLLBACK-B -> 停止回滚产生恢复卡 -> 不处理该恢复卡，再次重新生成并正常完成
-  let runA = '';
-  const gateA = Promise.withResolvers<void>();
-  core.replace(generateMessage, async (input) => {
-    gateA.resolve();
-    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
-    return { model: 'mock', text: '' };
-  });
-  const jobA = db.ask('t-r3-rb', { type: 'regenerate', target: q1.id },
-    (thread) => { runA = thread.messages[1]!.run!.id; }, noop);
-  await gateA.promise;
-  db.control('t-r3-rb', runA, { type: 'supplement', text: 'ROLLBACK-B' });
-  db.stop('t-r3-rb');
-  const resA = await jobA;
-  assert.ok(resA.thread.messages[1]!.rolledBackRevisions?.some((r) => r.text === 'ROLLBACK-B'));
-
-  // 再次对同一回答重新生成并正常完成：恢复卡仍必须保留，且 ROLLBACK-B 不得进入这次模型请求
-  let secondRegenPrompt = '';
-  core.replace(generateMessage, (input) => {
-    secondRegenPrompt = JSON.stringify(input.messages);
-    return { model: 'mock', text: '二次重新生成成功回答' };
-  });
-  const resSuccess = await db.ask('t-r3-rb', { type: 'regenerate', target: q1.id }, noop, noop);
-  assert.equal(resSuccess.thread.messages[1]!.status, 'complete');
-  assert.equal(resSuccess.thread.messages[1]!.content, '二次重新生成成功回答');
-  assert.doesNotMatch(secondRegenPrompt, /ROLLBACK-B/, '未处理恢复卡不得自动并入再次重新生成的模型请求');
-  assert.ok(resSuccess.thread.messages[1]!.rolledBackRevisions?.some((r) => r.text === 'ROLLBACK-B'),
-    'CHAT-013 路径2: 未处理恢复卡在再次成功重新生成后不得消失');
-  assert.ok(db.list().find((x) => x.id === 't-r3-rb')!.messages[1]!.rolledBackRevisions?.some((r) => r.text === 'ROLLBACK-B'));
-
-  // 路径 3: 重新生成期间追加 lost-01（含文件+图片+引用+联网）并确认模型收到且已落库，随后直接调用 close()，重开同一库
-  let runClose = '';
-  let closeStep = 0;
-  const gStart = Promise.withResolvers<void>();
-  const gSubmitted = Promise.withResolvers<void>();
-  core.replace(generateMessage, async (input) => {
-    closeStep++;
-    if (closeStep === 1) {
-      gStart.resolve();
-      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
-      return { model: 'mock', text: '' };
-    }
-    if (closeStep === 2) {
-      gSubmitted.resolve();
-      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
-      return { model: 'mock', text: '' };
-    }
-    return { model: 'mock', text: '' };
-  });
-  const jobClose = db.ask('t-r3-rb', { type: 'regenerate', target: q1.id },
-    (thread) => { runClose = thread.messages[1]!.run!.id; }, noop);
-  await gStart.promise;
-  db.control('t-r3-rb', runClose, {
-    type: 'supplement',
-    text: 'lost-01',
-    materials: [
-      { title: 'sample.txt', location: '第 1 行', text: 'LOST-FILE-01', reusable: true },
-      { title: 'snap.png', location: '首帧', text: '图片', imageUrl: tinyPng, reusable: true },
-      { title: '引用提问', text: '引用原文', message: q1.id },
-    ],
-  });
-  await gSubmitted.promise;
-  // 再追加一条尚未提交给模型的 lost-02，随后直接 close()（模拟运行中直接关闭程序）
-  db.control('t-r3-rb', runClose, { type: 'supplement', text: 'lost-02-unsubmitted' });
-  db.close();
-  await jobClose;
-
-  // 重开同一 SQLite：原完整回答恢复，已有 ROLLBACK-B 与新追加 lost-01(submitted=true) / lost-02(submitted=false) 全部保留且脱权
-  const reopened1 = new Conversations(dbPath, () => core);
-  try {
-    const loaded1 = reopened1.list().find((x) => x.id === 't-r3-rb')!;
-    const ans1 = loaded1.messages[1]!;
-    assert.equal(ans1.status, 'complete');
-    assert.equal(ans1.content, '二次重新生成成功回答');
-    const rb = ans1.rolledBackRevisions ?? [];
-    assert.ok(rb.some((r) => r.text === 'ROLLBACK-B'), '原有未处理恢复卡应保留');
-    const rec1 = rb.find((r) => r.text === 'lost-01');
-    const rec2 = rb.find((r) => r.text === 'lost-02-unsubmitted');
-    assert.ok(rec1 && rec1.submitted === true, 'CHAT-013 路径3: close() 重开后应保留已提交的 lost-01');
-    assert.equal(rec1!.materials?.length, 3, 'close() 重开后应保留文件、图片与引用资料');
-    assert.equal(rec1!.materials?.[0]?.reusable, false, '恢复资料不得自动保留会话复用授权');
-    assert.equal(rec1!.materials?.[1]?.imageUrl, tinyPng, '恢复资料应保留图片数据');
-    assert.equal(rec1!.web, undefined);
-    assert.ok(rec2 && rec2.submitted === false, 'CHAT-013 路径3: close() 重开后应保留未提交的 lost-02 真实状态');
-  } finally {
-    reopened1.close();
-  }
-
-  // 二次重开确认不重复、不自动发送
-  const reopened2 = new Conversations(dbPath, () => core);
-  try {
-    const rb2 = reopened2.list().find((x) => x.id === 't-r3-rb')!.messages[1]!.rolledBackRevisions ?? [];
-    assert.equal(rb2.filter((r) => r.text === 'lost-01').length, 1, '多次重开不得重复记录');
-    assert.equal(rb2.filter((r) => r.text === 'ROLLBACK-B').length, 1);
-  } finally {
-    reopened2.close();
-  }
-});
-
 test('CHAT-014 (第三轮): 等待 tools.request 工具授权期间动态临界探测，预检与下一真实请求保持严格一致', async (t) => {
   // 构造统一的等待授权场景辅助函数
   async function startWaitingApproval(label: string) {
@@ -1991,16 +1851,10 @@ test('CHAT-014 (第三轮): 等待 tools.request 工具授权期间动态临界�
   assert.equal(ctEdge.getCalls(), 2);
 });
 
-test('CHAT-013 (专项): 同名附件身份、多片段分组、交错顺序、关闭重开与旧记录保守恢复', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'chat013-attach-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const dbPath = join(dir, 'chats.sqlite');
-  const { core, db } = createEnv(t, dbPath);
-
-  // 1. validateMaterials 严格模式校验内部 attachment 必须为 UUID，绝不允许绝对路径或任意字符串
+test('validateMaterials: 严格校验内部 attachment 必须为 UUID 且不泄露给模型', async (t) => {
+  const { core, db } = createEnv(t);
   const uuid1 = crypto.randomUUID();
   const uuid2 = crypto.randomUUID();
-  const uuid3 = crypto.randomUUID();
   const validStrict = validateMaterials([
     { title: 'alpha.txt', location: '第 1 行', text: 'F-Review-000', attachment: uuid1, reusable: true },
     { title: '引用提问', text: '原文', message: uuid2 },
@@ -2014,181 +1868,15 @@ test('CHAT-013 (专项): 同名附件身份、多片段分组、交错顺序、�
     { title: 'alpha.txt', location: '第 1 行', text: 'x', attachment: '/etc/passwd' },
   ], { strictImage: true, strictMessageId: true }), /无效附件标识/);
 
-  // 辅助：模拟前端 payload(draft) 从恢复后的 RecoveredPart[] 重新组装发送材料（默认 once=true -> reusable:false）
-  const rebuildPayload = (parts: ReturnType<typeof restoreRecoveredParts>['parts']) =>
-    parts.flatMap<ReturnType<typeof validateMaterials>[number]>((p) => p.segments
-      ? (p.selected ?? p.segments.map((_, i) => i)).map((n) => ({
-          title: p.title, ...p.segments![n]!, attachment: p.key, reusable: false,
-        }))
-      : [{ title: p.title, text: p.text, ...(p.message && { message: p.message }) }]);
-
-  // 2. 场景 A & B（停止回滚 + 失败回滚 + close() 重开）：同名文本 A->B->A、同名图片 A->B->C 与内部标识零泄露
-  const imgA = 'data:image/png;base64,QUFBQUFB';
-  const imgB = 'data:image/png;base64,QkJCQkJC';
-  const imgC = 'data:image/png;base64,Q0NDQ0ND';
-  core.register(generateMessage, () => ({ model: 'mock', text: '原完整回答-ORDER' }));
-  const base = await db.ask('t-order', { type: 'send', question: '基准问题' }, noop, noop);
-  const qId = base.thread.messages[0]!.id;
-
-  // 2a. 重新生成中追加同名文本 alpha(000) -> beta(001) -> alpha(002) -> 停止回滚 -> 恢复 -> 核对实际模型请求
-  let runA = '';
-  let stepA = 0;
-  let origReqA: MessageInput | undefined;
-  const gA1 = Promise.withResolvers<void>();
-  const gA2 = Promise.withResolvers<void>();
-  core.replace(generateMessage, async (input) => {
-    stepA++;
-    if (stepA === 1) {
-      gA1.resolve();
-      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
-      return { model: 'mock', text: '' };
-    }
-    origReqA = input;
-    gA2.resolve();
-    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
-    return { model: 'mock', text: '' };
+  let seenPrompt = '';
+  core.register(generateMessage, (input) => {
+    seenPrompt = JSON.stringify(input.messages);
+    return { model: 'mock', text: '完成' };
   });
-  const jobA = db.ask('t-order', { type: 'regenerate', target: qId }, (th) => { runA = th.messages[1]!.run!.id; }, noop);
-  await gA1.promise;
-  db.control('t-order', runA, {
-    type: 'supplement',
-    text: '请按顺序比较这三份资料',
-    materials: [
-      { title: 'alpha.txt', location: '第 1 行', text: 'F-Review-000', attachment: uuid1, reusable: true },
-      { title: 'beta.txt', location: '第 1 行', text: 'F-Review-001', attachment: uuid2, reusable: true },
-      { title: 'alpha.txt', location: '第 1 行', text: 'F-Review-002', attachment: uuid3, reusable: true },
-    ],
-  });
-  await gA2.promise;
-  db.stop('t-order');
-  const resA = await jobA;
-  assert.doesNotMatch(JSON.stringify(origReqA!.messages), /"attachment"\s*:/, '模型请求不得包含内部 attachment 字段');
-  const rbA = resA.thread.messages[1]!.rolledBackRevisions!.at(-1)!;
-  assert.equal(rbA.materials!.length, 3);
-  assert.deepEqual(rbA.materials!.map((m) => m.attachment), [uuid1, uuid2, uuid3]);
-  assert.deepEqual(rbA.materials!.map((m) => m.reusable), [false, false, false], '回滚恢复不得保留会话复用授权');
-
-  const restoredA = restoreRecoveredParts(rbA.materials);
-  assert.equal(restoredA.hasLocalFiles, true);
-  assert.equal(restoredA.parts.length, 3, '同名文本 A->B->A 必须恢复为 3 个独立附件');
-  assert.equal(new Set(restoredA.parts.map((p) => p.key)).size, 3);
-  assert.deepEqual(restoredA.parts.map((p) => [p.title, p.segments![0]!.text]), [
-    ['alpha.txt', 'F-Review-000'],
-    ['beta.txt', 'F-Review-001'],
-    ['alpha.txt', 'F-Review-002'],
-  ]);
-
-  // 单独删除第一个同名附件不影响第二个同名附件
-  const afterDeleteFirst = restoredA.parts.filter((p) => p.key !== restoredA.parts[0]!.key);
-  assert.equal(afterDeleteFirst.length, 2);
-  assert.deepEqual(afterDeleteFirst.map((p) => [p.title, p.segments![0]!.text]), [
-    ['beta.txt', 'F-Review-001'],
-    ['alpha.txt', 'F-Review-002'],
-  ]);
-
-  // 将完整恢复的 3 份资料重新发送，核对实际模型请求顺序与编号对应完全一致
-  let resentReqA: MessageInput | undefined;
-  core.replace(generateMessage, (input) => { resentReqA = input; return { model: 'mock', text: '重发完成' }; });
-  await db.ask('t-order', { type: 'send', question: rbA.text, materials: rebuildPayload(restoredA.parts) }, noop, noop);
-  const resentUserA = (resentReqA!.messages.at(-1) as TextMessage).content;
-  assert.ok(resentUserA.indexOf('F-Review-000') < resentUserA.indexOf('F-Review-001'));
-  assert.ok(resentUserA.indexOf('F-Review-001') < resentUserA.indexOf('F-Review-002'));
-  assert.doesNotMatch(resentUserA, /"attachment"\s*:/);
-
-  // 2b. 同名图片 image.png(A) -> ref.png(B) -> image.png(C) + close() 重开持久化 -> 重发核对 images 数组精确一致
-  let runImg = '';
-  let stepImg = 0;
-  const gI1 = Promise.withResolvers<void>();
-  const gI2 = Promise.withResolvers<void>();
-  core.replace(generateMessage, async (input) => {
-    stepImg++;
-    if (stepImg === 1) {
-      gI1.resolve();
-      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
-      return { model: 'mock', text: '' };
-    }
-    gI2.resolve();
-    await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
-    return { model: 'mock', text: '' };
-  });
-  const jobImg = db.ask('t-order', { type: 'regenerate', target: qId }, (th) => { runImg = th.messages[1]!.run!.id; }, noop);
-  await gI1.promise;
-  db.control('t-order', runImg, {
-    type: 'supplement',
-    text: '比较第一张和第二张图片',
-    materials: [
-      { title: 'image.png', location: '首帧', text: '图片', imageUrl: imgA, attachment: crypto.randomUUID(), reusable: true },
-      { title: 'ref.png', location: '首帧', text: '图片', imageUrl: imgB, attachment: crypto.randomUUID(), reusable: true },
-      { title: 'image.png', location: '首帧', text: '图片', imageUrl: imgC, attachment: crypto.randomUUID(), reusable: true },
-    ],
-  });
-  await gI2.promise;
-  db.close();
-  await jobImg;
-
-  const reopened = new Conversations(dbPath, () => core);
-  try {
-    const loaded = reopened.list().find((x) => x.id === 't-order')!;
-    const rbImg = loaded.messages[1]!.rolledBackRevisions!.find((r) => r.text === '比较第一张和第二张图片')!;
-    assert.ok(rbImg && rbImg.materials?.length === 3);
-    const restoredImg = restoreRecoveredParts(rbImg.materials);
-    assert.equal(restoredImg.parts.length, 3, 'close() 重开后三张同名图片必须恢复为 3 个独立附件');
-    let resentImgReq: MessageInput | undefined;
-    core.replace(generateMessage, (input) => { resentImgReq = input; return { model: 'mock', text: '图片重发完成' }; });
-    await reopened.ask('t-order', { type: 'send', question: rbImg.text, materials: rebuildPayload(restoredImg.parts) }, noop, noop);
-    const sentMsg = resentImgReq!.messages.at(-1) as TextMessage;
-    assert.deepEqual(sentMsg.images, [imgA, imgB, imgC], '重发后图片二进制顺序必须与原始顺序 A->B->C 逐项一致');
-  } finally {
-    reopened.close();
-  }
-
-  // 3. 纯恢复边界矩阵：相邻同名、三份同名不同内容、单多片段、双同名多片段、交错混合、旧版无 attachment 保守恢复
-  const gSingle = crypto.randomUUID();
-  const gMulti1 = crypto.randomUUID();
-  const gMulti2 = crypto.randomUUID();
-
-  // 3a. 相邻两个同名文件 + 三个同名不同内容文件
-  const adj = restoreRecoveredParts([
-    { title: 'same.txt', location: '第 1 行', text: 'S-1', attachment: crypto.randomUUID() },
-    { title: 'same.txt', location: '第 1 行', text: 'S-2', attachment: crypto.randomUUID() },
-    { title: 'same.txt', location: '第 1 行', text: 'S-3', attachment: crypto.randomUUID() },
-  ]);
-  assert.equal(adj.parts.length, 3);
-  assert.deepEqual(adj.parts.map((p) => p.segments![0]!.text), ['S-1', 'S-2', 'S-3']);
-
-  // 3b. 单个多片段文件
-  const soloMulti = restoreRecoveredParts([
-    { title: 'solo.txt', location: '第 1–50 行', text: 'P1', attachment: gSingle },
-    { title: 'solo.txt', location: '第 51–100 行', text: 'P2', attachment: gSingle },
-  ]);
-  assert.equal(soloMulti.parts.length, 1);
-  assert.deepEqual(soloMulti.parts[0]!.selected, [0, 1]);
-  assert.deepEqual(soloMulti.parts[0]!.segments!.map((s) => s.text), ['P1', 'P2']);
-
-  // 3c. 两个相邻同名多片段文件 + 引用 + 图片交错排列
-  const complex = restoreRecoveredParts([
-    { title: 'report.txt', location: '第 1 行', text: 'M1-A', attachment: gMulti1 },
-    { title: 'report.txt', location: '第 2 行', text: 'M1-B', attachment: gMulti1 },
-    { title: 'report.txt', location: '第 1 行', text: 'M2-A', attachment: gMulti2 },
-    { title: 'report.txt', location: '第 2 行', text: 'M2-B', attachment: gMulti2 },
-    { title: '引用回答', text: 'Q-MID', message: 'msg-ref-1' },
-    { title: 'pic.png', location: '首帧', text: '图片', imageUrl: imgB, attachment: crypto.randomUUID() },
-    { title: 'report.txt', location: '第 1 行', text: 'M3-SINGLE', attachment: crypto.randomUUID() },
-  ]);
-  assert.equal(complex.parts.length, 5);
-  assert.deepEqual(complex.parts[0]!.segments!.map((s) => s.text), ['M1-A', 'M1-B']);
-  assert.deepEqual(complex.parts[1]!.segments!.map((s) => s.text), ['M2-A', 'M2-B']);
-  assert.equal(complex.parts[2]!.message, 'msg-ref-1');
-  assert.equal(complex.parts[3]!.segments![0]!.imageUrl, imgB);
-  assert.deepEqual(complex.parts[4]!.segments!.map((s) => s.text), ['M3-SINGLE']);
-
-  // 3d. 旧版缺少 attachment 字段的恢复记录：采取保守恢复，绝不按文件名合并或重排
-  const legacy = restoreRecoveredParts([
-    { title: 'alpha.txt', location: '第 1 行', text: 'OLD-000', reusable: false },
-    { title: 'beta.txt', location: '第 1 行', text: 'OLD-001', reusable: false },
-    { title: 'alpha.txt', location: '第 1 行', text: 'OLD-002', reusable: false },
-    { title: 'alpha.txt', location: '第 2 行', text: 'OLD-003', reusable: false },
-  ]);
-  assert.equal(legacy.parts.length, 4, '旧版缺少 attachment 字段不得按文件名或相邻位置静默合并');
-  assert.deepEqual(legacy.parts.map((p) => p.segments![0]!.text), ['OLD-000', 'OLD-001', 'OLD-002', 'OLD-003']);
+  await db.ask('t-attach-strip', {
+    type: 'send',
+    question: '检查资料',
+    materials: [{ title: 'alpha.txt', location: '第 1 行', text: 'F-Review-000', attachment: uuid1, reusable: true }],
+  }, noop, noop);
+  assert.doesNotMatch(seenPrompt, /"attachment"\s*:/, '模型请求不得包含内部 attachment 字段');
 });

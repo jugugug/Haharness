@@ -22,12 +22,6 @@ export interface Material {
   message?: string;
 }
 
-export interface RecoveredPart extends Material {
-  key: string;
-  segments?: Segment[];
-  selected?: number[];
-}
-
 export interface Revision {
   id: string;
   created: number;
@@ -97,13 +91,10 @@ export interface Message {
   run?: Progress;
   additions?: string[];
   revisions?: Revision[];
-  /** 重新生成回滚时保留的新增追加记录（仅供查看与找回，不作为已完成回答的历史正文、不自动发送、不恢复授权）。 */
-  rolledBackRevisions?: Revision[];
   evidence?: Evidence[];
   materials?: Material[];
   skipFiles?: boolean;
   reused?: { source: string; revision?: string; index: number; title: string; location?: string }[];
-  decision?: string;
   thinking?: boolean;
   thinkingEffort?: ReasoningEffort;
   thinkingConfirmed?: boolean;
@@ -121,7 +112,7 @@ export interface Message {
   detached?: boolean;
   localOnly?: boolean;
   context?: {
-    decision?: string; plan?: boolean;
+    plan?: boolean;
     used: number; available: number; reserve: number; actual?: number; factor: number;
     omitted: string[]; excerpts: { source: string; text: string }[];
   };
@@ -161,23 +152,12 @@ export type Action =
   | { type: 'edit'; target: string; question: string }
   | { type: 'regenerate' | 'resume' | 'retry' | 'continue'; target: string };
 
-export interface RunOutcome {
-  runId: string;
-  replyId: string;
-  status: Message['status'];
-  rolledBack?: boolean;
-  recoveredRevisions?: Revision[];
-}
-
 export interface Result {
   thread: Thread;
   notice?: string;
-  outcome?: RunOutcome;
 }
 
-export type Annotation = { type: 'reuse'; index: number; enabled: boolean; revision?: string } |
-  { type: 'decision'; text: string } |
-  { type: 'clearRollback'; revision?: string };
+export type Annotation = { type: 'reuse'; index: number; enabled: boolean; revision?: string };
 
 export type CredentialSource = 'saved' | 'env' | 'dotenv' | 'none';
 
@@ -381,66 +361,4 @@ export function effectiveSkipFiles(
     if (typeof revs[i]!.skipFiles === 'boolean') return revs[i]!.skipFiles!;
   }
   return !!user?.skipFiles;
-}
-
-/** 将中断/回滚的重新生成期间新增的修订脱权合并到原完整回答的 rolledBackRevisions，去重并保留真实提交状态。 */
-export function mergeRolledBackRevisions(previous: Message, interrupted: Message): Message {
-  const baseCount = revisionsOf(previous).length;
-  const added = revisionsOf(interrupted).slice(baseCount);
-  if (!added.length) return previous;
-  const existing = previous.rolledBackRevisions ?? [];
-  const seen = new Set(existing.map((r) => r.id));
-  const recovered: Revision[] = [];
-  for (const r of added) {
-    if (seen.has(r.id)) continue;
-    seen.add(r.id);
-    recovered.push({
-      id: r.id,
-      created: r.created,
-      text: r.text,
-      submitted: !!r.submitted,
-      ...(!r.beforeDetached && r.before?.trim() && { before: r.before }),
-      ...(r.materials?.length && {
-        materials: r.materials.map((m) => m.message ? { ...m } : { ...m, reusable: false }),
-      }),
-    });
-  }
-  if (!recovered.length) return previous;
-  return { ...previous, rolledBackRevisions: [...existing, ...recovered] };
-}
-
-/**
- * 将回滚恢复记录中的扁平资料还原为草稿附件列表：
- * - 严格保持原始排列顺序，绝不按文件名、内容或相邻位置静默合并或重排。
- * - 仅将相邻且携带相同非空内部 attachment 分组标识（且标题一致）的非引用片段归属为同一多片段文件附件。
- * - 对缺少 attachment 的旧版记录采取保守策略：每项非引用资料作为独立附件按原序恢复，确保顺序与内容完整。
- */
-export function restoreRecoveredParts(materials: readonly Material[] = []): { parts: RecoveredPart[]; hasLocalFiles: boolean } {
-  const parts: RecoveredPart[] = [];
-  let lastFile: { attachment: string; title: string; segments: Segment[] } | undefined;
-  let hasLocalFiles = false;
-  for (const m of materials) {
-    if (m.message) {
-      lastFile = undefined;
-      parts.push({ title: m.title, text: m.text, message: m.message, key: crypto.randomUUID() });
-      continue;
-    }
-    hasLocalFiles = true;
-    const seg: Segment = {
-      location: m.location ?? (m.imageUrl ? '图片' : '已选片段'),
-      text: m.text,
-      ...(m.imageUrl && { imageUrl: m.imageUrl }),
-    };
-    if (m.attachment && lastFile && lastFile.attachment === m.attachment && lastFile.title === m.title) {
-      lastFile.segments.push(seg);
-    } else {
-      const segments: Segment[] = [seg];
-      parts.push({ key: crypto.randomUUID(), title: m.title, text: '', segments });
-      lastFile = m.attachment ? { attachment: m.attachment, title: m.title, segments } : undefined;
-    }
-  }
-  for (const part of parts) {
-    if (part.segments) part.selected = part.segments.map((_, idx) => idx);
-  }
-  return { parts, hasLocalFiles };
 }

@@ -90,7 +90,7 @@ test('缺少可选任务和研究来源仍可聊天，不暴露缺失操作或�
   t.after(() => db.close());
   assert.deepEqual(db.choices(), []);
   const result = await db.ask('ordinary', { type: 'send', question: '你好' }, noop, noop);
-  assert.equal(result.outcome?.status, 'complete');
+  assert.equal(result.thread.messages.at(-1)?.status, 'complete');
   assert.deepEqual(requests[0]!.tools.map(t => t.id), [...direct.slice(0, -1), 'agent.find']);
   await assert.rejects(db.ask('m', { type: 'send', question: '@Task',
     mentions: [{ id: 'manage.task', offset: 0 }] }, noop, noop));

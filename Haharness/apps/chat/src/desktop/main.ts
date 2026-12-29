@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DeepSeekAccountManager } from './account.js';
 import { runHostAsr, runHostImageSearch, runHostOcr, runHostTts } from './media-services.js';
-import type { Action, Annotation, Mutation } from './protocol.js';
+import type { Action, Mutation } from './protocol.js';
 import { publicUrl } from './protocol.js';
 import { Conversations } from './conversations.js';
 import { maxQuestionLength, requireText, requireUuid, validateEffortField, validateMaterials, validateMentionsField, validateModelField } from './validate.js';
@@ -266,18 +266,13 @@ function openWindow() {
   handle('chat:annotate', (id, source, change) => {
     if (!change || typeof change !== 'object') throw new Error('无效标记');
     const c = change as Record<string, unknown>;
-    if (c.type === 'reuse' && c.revision !== undefined) {
-      return chats.annotate(threadId(id), threadId(source), {
-        type: 'reuse', index: Number(c.index), enabled: Boolean(c.enabled), revision: threadId(c.revision),
-      });
-    }
-    if (c.type === 'clearRollback') {
-      return chats.annotate(threadId(id), threadId(source), {
-        type: 'clearRollback',
-        ...(c.revision !== undefined && { revision: text(c.revision, 128) }),
-      });
-    }
-    return chats.annotate(threadId(id), threadId(source), change as Annotation);
+    if (c.type !== 'reuse') throw new Error('无效标记');
+    return chats.annotate(threadId(id), threadId(source), {
+      type: 'reuse',
+      index: Number(c.index),
+      enabled: Boolean(c.enabled),
+      ...(c.revision !== undefined && { revision: threadId(c.revision) }),
+    });
   });
   handle('chat:detach', (id, source, index, revision) =>
     chats.detach(threadId(id), threadId(source), Number(index), revision !== undefined ? threadId(revision) : undefined));

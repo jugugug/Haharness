@@ -123,6 +123,7 @@ export async function checkWorkspace(page, app, profile) {
   await page.locator('.hit').click();
   await page.locator('.markdown:visible').waitFor();
   await page.waitForFunction(() => CSS.highlights.get('search-hit')?.size);
+  // CHAT-018: 选中文字保留原生选择，不出现引用浮层或固定决定入口
   await page.locator('.markdown h2').first().evaluate((node) => {
     const r = document.createRange();
     r.selectNodeContents(node);
@@ -130,29 +131,20 @@ export async function checkWorkspace(page, app, profile) {
     document.getSelection().addRange(r);
     node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
-  await tool('引用选中内容').click();
-  await page.getByTitle('移除 引用回答').waitFor();
+  assert.equal(await page.locator('.quote-selection').count(), 0);
+  assert.equal(await page.getByText('引用选中内容').count(), 0);
+  assert.equal(await page.getByText('固定为当前决定').count(), 0);
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  await input.click();
   await input.press('ArrowUp');
   assert.equal(await input.textContent(), '给我一份阅读示例');
   await input.fill('解释一下');
   await input.press('Enter');
   await page.locator('article').nth(1).locator('.markdown strong').waitFor();
-  assert.match((await app.evaluate(() => globalThis.questions)).at(-1), /引用回答.*计算示例/);
   assert.equal(await app.evaluate(() => globalThis.thinking), 'disabled');
-  await input.fill('排队的问题');
-  await page.getByTitle('本轮成功后自动发送').click();
-  await tool('撤回到草稿').click();
-  assert.equal(await input.textContent(), '排队的问题');
-  await page.getByTitle('本轮成功后自动发送').click();
   await app.evaluate(() => globalThis.finish());
-  await page.locator('article').nth(2).locator('.markdown strong').waitFor();
-  assert.match((await app.evaluate(() => globalThis.questions)).at(-1), /排队的问题$/);
+  await page.locator('article').nth(1).getByTitle('复制回复').waitFor();
   await input.fill('保留的草稿');
-  await page.getByTitle('本轮成功后自动发送').click();
-  await page.locator('.queue-card').waitFor();
-  await page.getByTitle('停止生成').click();
-  await page.getByText('已停止生成').waitFor();
-  await page.getByRole('button', { name: '移入草稿', exact: true }).click();
   assert.equal(await input.textContent(), '保留的草稿');
   await page.getByTitle('对话选项').click();
   await page.getByLabel('对话名称').fill('阅读笔记');
@@ -265,11 +257,8 @@ export async function checkDocuments(page, app) {
     document.getSelection().addRange(range);
     node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
-  await page.getByText('固定为当前决定').click();
-  await page.locator('.pinned-decision').waitFor();
-  await page.screenshot({ path: 'build/desktop-decision.png', scale: 'css' });
-  await page.getByText('取消固定').click();
-  await page.locator('.pinned-decision').waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('.quote-selection, .pinned-decision').count(), 0);
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
 
   // 原生 Skia / Worker 生命周期压力回归：通过真实 chat:parse IPC 连续并发提交多份图片与扫描 PDF
   const pngBytes = Array.from(card());
@@ -381,7 +370,7 @@ export async function checkUnifiedComposerAndQueue(page, app) {
     await app.evaluate(() => { globalThis.fetch = globalThis.prevFetchBeforeFirst; });
   }
 
-  // 3. 冲突提示不触发停止 & 排队 A（含附件）+ 追加 B + 草稿 C 三方完全隔离
+  // 3. 冲突提示不触发停止 & 直接追加 + 切会话草稿隔离 + 完成/停止后迟到追加拦截（无排队功能）
   await page.keyboard.press('Control+n');
   await page.locator('h1').waitFor();
   await page.locator('input[type=file]').setInputFiles({
@@ -401,86 +390,34 @@ export async function checkUnifiedComposerAndQueue(page, app) {
   await page.locator('.write-area > .error').filter({ hasText: /已包含本地文件/ }).waitFor();
   assert.ok((await input.textContent()).includes('深度研究'));
   await page.getByTitle('追加到当前任务 (Enter)').waitFor();
+  assert.equal(await page.getByTitle('本轮成功后自动发送').count(), 0);
   await input.fill('');
-
-  // 排队含附件的 A，主框立即释放 -> 追加 B -> 输入草稿 C
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'queue-a.txt', mimeType: 'text/plain', buffer: Buffer.from('排队A专属附件内容'),
-  });
-  await page.getByText(/将发送/).waitFor();
-  await input.fill('排队消息A');
-  await page.getByTitle('本轮成功后自动发送').click();
-  await page.locator('.queue-card').getByText('排队消息A').waitFor();
-  await page.locator('.queue-card').getByText(/1 份资料/).waitFor();
-  assert.equal(await input.textContent(), '');
 
   await app.evaluate(() => { globalThis.rich = '收到追加B后的回复'; });
   await input.fill('追加消息B');
   await input.press('Enter');
   await page.locator('.revision-user .question').getByText('追加消息B').waitFor();
   await page.getByText('收到追加B后的回复').waitFor();
-  // 排队 A 依然保持不动
-  await page.locator('.queue-card').getByText('排队消息A').waitFor();
 
-  // 输入草稿 C，然后点击撤回 A -> 不得覆盖草稿 C，A 转为已保留待发且不再自动发送
+  // 输入未提交草稿 C，切换会话再切回，确认草稿保留且绝不自动发送
   await input.fill('独立草稿C');
-  await page.locator('.queue-card').getByRole('button', { name: '撤回到草稿', exact: true }).click();
-  assert.equal(await input.textContent(), '独立草稿C');
-  await page.locator('.queue-card.held').waitFor();
-  assert.ok(await page.locator('.queue-card').getByRole('button', { name: '移入草稿', exact: true }).isDisabled());
-  await app.evaluate(() => globalThis.finish());
-  await page.getByTitle('复制回复').waitFor();
-  assert.equal(await page.locator('article').count(), 1, '撤回为保留态后原任务完成不得自动发送 A');
-  assert.equal(await input.textContent(), '独立草稿C');
-  await page.locator('.queue-card').getByRole('button', { name: '移除', exact: true }).click();
-  await page.locator('.queue-card').waitFor({ state: 'detached' });
-  assert.equal(await input.textContent(), '独立草稿C');
-
-  // 重新验证：排队含附件的 A2 + 追加 B2 + 草稿 C2 -> 原任务正常完成时 A2 自动发送一次，草稿 C2 完好无损
-  await input.fill('第二轮测试任务');
-  await input.press('Enter');
-  await page.locator('article').nth(1).locator('.markdown strong').waitFor();
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'queue-a2.txt', mimeType: 'text/plain', buffer: Buffer.from('A2专属资料内容'),
-  });
-  await page.getByText(/将发送/).waitFor();
-  await input.fill('自动发送A2');
-  await page.getByTitle('本轮成功后自动发送').click();
-  await page.locator('.queue-card').getByText('自动发送A2').waitFor();
-  await input.fill('主框草稿C2');
-  await app.evaluate(() => globalThis.finish());
-  // A2 自动发出成为第 3 轮，携带 A2 专属附件，而主框草稿 C2 不被覆盖
-  await page.locator('article').nth(2).locator('.markdown strong').waitFor();
-  assert.match(await app.evaluate(() => globalThis.questions.at(-1)), /A2专属资料内容[\s\S]*自动发送A2/);
-  assert.equal(await input.textContent(), '主框草稿C2');
-
-  // 4. 切换会话隔离、停止保留待发与完成瞬间提交保护（不得擅自转为下一轮发送）
-  // 4a. 在当前运行中排队 A3、保留草稿 C3，切换到新会话再切回，确认互不串用
-  await input.fill('跨会话排队A3');
-  await page.getByTitle('本轮成功后自动发送').click();
-  await page.locator('.queue-card').getByText('跨会话排队A3').waitFor();
-  await input.fill('跨会话草稿C3');
   await page.keyboard.press('Control+n');
   await page.locator('h1').waitFor();
-  assert.equal(await page.locator('.queue-card').count(), 0);
   assert.equal(await input.textContent(), '');
   await page.getByTitle('分析本轮本地文件').click();
-  await page.locator('.queue-card').getByText('跨会话排队A3').waitFor();
-  assert.equal(await input.textContent(), '跨会话草稿C3');
+  assert.equal(await input.textContent(), '独立草稿C');
 
-  // 4b. 停止原任务：待发 A3 转为保留态（不自动发送），草稿 C3 不被覆盖
   const raceMeta = await page.evaluate(async () => {
     const list = await window.chat.list();
     const t = list.find((item) => item.messages.at(-1)?.status === 'generating');
     return { thread: t.id, run: t.messages.at(-1).run.id };
   });
   await page.evaluate((tid) => window.chat.stop(tid), raceMeta.thread);
-  await page.locator('article').nth(2).getByText('已停止生成').waitFor();
-  await page.locator('.queue-card.held').waitFor();
-  assert.equal(await page.locator('article').count(), 3, '停止后排队消息不得自动发送');
-  assert.equal(await input.textContent(), '跨会话草稿C3');
+  await page.locator('article').first().getByText('已停止生成').waitFor();
+  assert.equal(await page.locator('article').count(), 1, '停止后未提交草稿不得自动发送');
+  assert.equal(await input.textContent(), '独立草稿C');
 
-  // 4c. 完成/停止后向旧 runId 提交追加必须被主进程拒绝，且不得擅自转为下一轮发送
+  // 完成/停止后向旧 runId 提交追加必须被主进程拒绝，且不得擅自转为下一轮发送
   const rejected = await page.evaluate(async ({ thread, run }) => {
     try {
       await window.chat.control(thread, run, { type: 'supplement', text: '迟到追加' });
@@ -488,7 +425,6 @@ export async function checkUnifiedComposerAndQueue(page, app) {
     } catch { return true; }
   }, raceMeta);
   assert.equal(rejected, true);
-  assert.equal(await page.locator('article').count(), 3);
-  await page.locator('.queue-card').getByRole('button', { name: '移除', exact: true }).click();
+  assert.equal(await page.locator('article').count(), 1);
   await input.fill('');
 }

@@ -14,8 +14,6 @@ import { chatTaskLimits, stepHint, stepRoom } from '../budget.js';
 import { chatBackground, hasLocalFileDerivation, type UnfinishedTurn } from './recall.js';
 import { History, message } from './history.js';
 import {
-  mergeRolledBackRevisions,
-  restoreRecoveredParts,
   revisionsOf,
   type Action,
   type Annotation,
@@ -29,7 +27,7 @@ import {
   type Thread,
 } from './protocol.js';
 import { maxQuestionLength, requireText, validateEffortField, validateMaterials, validateMentionsField, validateModelField } from './validate.js';
-export { restoreRecoveredParts, validateMaterials };
+export { validateMaterials };
 export { chatSources } from './sources.js';
 export { instructionVersion } from './instructions.js';
 export { DeepSeekAccountManager, maskApiKey, type SafeCipher } from './account.js';
@@ -194,7 +192,6 @@ function prepare(
     if (action.skipFiles || action.web) user.skipFiles = true;
   }
   if (action.type === 'edit') {
-    delete user.decision;
     delete user.mentions;
     delete user.choices;
     user.content = requireText(action.question, maxQuestionLength);
@@ -243,9 +240,6 @@ function prepare(
     if (prior.references) answer.references = [...prior.references];
     if (prior.usedNotes) answer.usedNotes = [...prior.usedNotes];
     if (prior.actions) answer.actions = structuredClone(prior.actions);
-  }
-  if (action.type !== 'send' && prior?.rolledBackRevisions?.length) {
-    answer.rolledBackRevisions = structuredClone(prior.rolledBackRevisions);
   }
   if (action.type !== 'send' && action.type !== 'edit' && prior) {
     const rawRevs = revisionsOf(prior);
@@ -507,28 +501,6 @@ export class Conversations {
         if (!part || part.message) throw new Error('资料不可用');
         part.reusable = change.enabled;
       }
-    } else if (change.type === 'decision') {
-      const inRevisions = revisionsOf(target).some((r) => r.text.includes(change.text) || (!r.beforeDetached && (r.before?.includes(change.text) ?? false)));
-      if (typeof change.text !== 'string' || change.text.length > 1200 ||
-          (!target.content.includes(change.text) && !inRevisions) || target.status !== 'complete' || target.detached)
-        throw new Error('请选取原消息中连续的文字');
-      for (const item of thread.messages) if (item.decision) {
-        delete item.decision;
-        if (item !== target) changed.push(item);
-      }
-      if (change.text.trim()) target.decision = change.text.trim();
-    } else if (change.type === 'clearRollback') {
-      const reply = target.role === 'user' ? thread.messages[idx + 1] : target;
-      if (!reply) throw new Error('消息不可用');
-      if (reply.rolledBackRevisions?.length) {
-        if (change.revision) {
-          reply.rolledBackRevisions = reply.rolledBackRevisions.filter((r) => r.id !== change.revision);
-          if (!reply.rolledBackRevisions.length) delete reply.rolledBackRevisions;
-        } else {
-          delete reply.rolledBackRevisions;
-        }
-        if (!changed.includes(reply)) changed.push(reply);
-      }
     } else throw new Error('无效操作');
     this.history.save(thread, changed);
     return thread;
@@ -556,7 +528,6 @@ export class Conversations {
     user.updated = thread.updated = Date.now();
     // 旧回复与派生旧稿可能已复述附件。本地保留可见记录供查看，但从此不回放或跨会话检索。
     const changed = thread.messages.slice(start);
-    for (const m of changed) delete m.decision;
     for (const m of changed) if (m.role === 'assistant') {
       m.detached = true;
       m.localOnly = true;
@@ -1041,40 +1012,23 @@ export class Conversations {
       }
     }
     thread.updated = answer.updated = Date.now();
-    const outcome = { runId: execution.progress.id, replyId: answer.id, status: answer.status };
-    if (this.closed) return { thread, outcome };
+    if (this.closed) return { thread };
     if (execution.progress.failure === 'MODEL_PROTOCOL_INVALID' && execution.progress.recovery)
       answer.error = '自动恢复未能生成有效回答。';
     if (!answer.content.trim()) answer.content = '';
     try { this.history.archive(id, answer); } catch { /* 诊断写入失败不影响回答 */ }
     try {
       if (rollback && previous && answer.status !== 'complete') {
-        const savedRollback = mergeRolledBackRevisions(rollback, answer);
-        const addedCount = (savedRollback.rolledBackRevisions?.length ?? 0) - (rollback.rolledBackRevisions?.length ?? 0);
-        if (addedCount > 0) {
-          const recovered = savedRollback.rolledBackRevisions!.slice(-addedCount);
-          const savedPrevious: Thread = {
-            ...previous,
-            messages: previous.messages.map((m) => m.id === rollback.id ? savedRollback : m),
-          };
-          this.history.save(savedPrevious, [savedRollback]);
-          return {
-            thread: savedPrevious,
-            notice: (answer.error ?? '已停止生成。') + '已保留原回答，本次追加内容可在原回答下方找回。',
-            outcome: { ...outcome, rolledBack: true, recoveredRevisions: recovered },
-          };
-        }
         this.history.save(previous, [rollback]);
         return {
           thread: previous,
           notice: (answer.error ?? '已停止生成。') + '已保留原回答。',
-          outcome: { ...outcome, rolledBack: true },
         };
       }
       this.history.save(thread, [answer], rollback ? discarded : []);
-      return { thread, outcome };
+      return { thread };
     } catch {
-      return { thread, notice: '最新内容未能保存，请先复制回答，再检查本地存储。', outcome };
+      return { thread, notice: '最新内容未能保存，请先复制回答，再检查本地存储。' };
     }
   }
 

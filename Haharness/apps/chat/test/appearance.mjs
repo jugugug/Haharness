@@ -142,12 +142,12 @@ export async function checkWhileWriting(page, app) {
       return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     }));
   }
-  // 将含附件长草稿显式排队，清空主框后露出停止方块并停止生成，待发卡片保留
-  await page.getByTitle('本轮成功后自动发送').click();
-  await page.locator('.queue-card').waitFor();
-  await page.getByTitle('停止生成').click();
+  // CHAT-018: 已删除排队发送功能，停止生成后草稿与附件保留不被覆盖
+  assert.equal(await page.getByTitle('本轮成功后自动发送').count(), 0);
+  assert.equal(await page.locator('.queue-card').count(), 0);
+  const runningTid = await page.evaluate(async () => (await window.chat.list()).find((t) => t.messages.at(-1)?.status === 'generating').id);
+  await page.evaluate((tid) => window.chat.stop(tid), runningTid);
   await page.getByText('已停止生成').waitFor();
-  await page.getByRole('button', { name: '移入草稿', exact: true }).click();
   assert.equal(await input.textContent(), draft);
   await page.getByLabel('新文件使用范围').waitFor();
   const firstHeadingVisible = () => page.waitForFunction(() => {
@@ -386,27 +386,13 @@ export async function checkComposerStability(page, app) {
     assertStable(base, await composerMetrics(page), tag + ' 关闭联网');
   }
 
-  // 4. 生成中状态切换（停止↔发送、联网、深度思考、提及）与独立排队撤回稳定性
+  // 4. 生成中状态切换（停止↔发送、联网、深度思考、提及）稳定性（无排队按钮）
   await page.setViewportSize({ width: 1220, height: 810 });
   await app.evaluate((_, text) => { globalThis.rich = text; }, longReply);
   await input.click();
-  await input.fill('开启生成检查排队');
+  await input.fill('开启生成检查稳定性');
   await input.press('Enter');
   await page.locator('article').nth(1).getByRole('heading', { name: '长文稳定性测试' }).waitFor();
-
-  const checkQueueCycle = async (label) => {
-    await settle();
-    const before = await composerMetrics(page);
-    await page.getByTitle('本轮成功后自动发送').click();
-    await page.locator('.queue-card').waitFor();
-    assert.equal(await input.textContent(), '');
-    await page.getByTitle('停止生成').waitFor();
-    await page.getByRole('button', { name: '撤回到草稿', exact: true }).click();
-    await page.locator('.queue-card').waitFor({ state: 'detached' });
-    await settle();
-    assertStable(before, await composerMetrics(page), label + ' 撤回恢复');
-    return before;
-  };
 
   // 生成中切换停止↔发送按钮（输入/清空单行文本）及联网/思考开关均不跳动
   for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
@@ -417,6 +403,7 @@ export async function checkComposerStability(page, app) {
     const emptyBase = await composerMetrics(page);
     await input.fill('单行追加文本');
     await page.getByTitle('追加到当前任务 (Enter)').waitFor();
+    assert.equal(await page.getByTitle('本轮成功后自动发送').count(), 0);
     assertStable(emptyBase, await composerMetrics(page), tag + ' 停止切换发送');
     await web.click();
     assertStable(emptyBase, await composerMetrics(page), tag + ' 运行中开启联网');
@@ -431,105 +418,6 @@ export async function checkComposerStability(page, app) {
     assertStable(emptyBase, await composerMetrics(page), tag + ' 清空恢复停止');
   }
 
-  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
-    const tag = `排队 ${size.width}x${size.height}`;
-    await page.setViewportSize(size);
-    await input.click();
-    await input.fill('排队草稿');
-    await checkQueueCycle(tag + ' 普通');
-    assert.equal(await input.textContent(), '排队草稿');
-
-    await input.click();
-    await input.fill('请用');
-    await page.keyboard.insertText('@深度');
-    await page.getByRole('option', { name: /深度研究/ }).waitFor();
-    await input.press('Enter');
-    await input.locator('.mention').waitFor();
-    await page.keyboard.insertText('核对');
-    await checkQueueCycle(tag + ' 研究提及');
-    assert.equal(await input.locator('.mention').count(), 1);
-  }
-
-  // 4a. 长文件名附件（收起与展开预览，验证排入独立卡片再撤回恢复原布局）
-  await page.setViewportSize({ width: 1220, height: 810 });
-  await input.click();
-  await input.fill('检查附件排队');
-  const longFileName = '2026年度桌面端输入区布局稳定性与长文件名换行行为边界回归测试验证文档_第一阶段修订归档_最终定稿版.txt';
-  await page.locator('input[type=file]').setInputFiles({
-    name: longFileName, mimeType: 'text/plain',
-    buffer: Buffer.from('一二三四五六七八九十'.repeat(5) + '这是一行在展开预览时验证换行稳定性的正文内容。'),
-  });
-  await page.getByText(/将发送/).waitFor();
-  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
-    await page.setViewportSize(size);
-    await settle();
-    if (size.width === 1220) {
-      assert.ok(await page.locator('.material summary').first().evaluate((el) => el.getBoundingClientRect().height >= 55));
-    }
-    await checkQueueCycle(`长文件名收起 ${size.width}x${size.height}`);
-  }
-  await page.setViewportSize({ width: 1220, height: 810 });
-  await page.getByTitle('移除 ' + longFileName).click();
-
-  // 4b. 多个附件跨行排布
-  const multiFiles = [
-    { name: '架构评审记录_第一阶段.txt', mimeType: 'text/plain', buffer: Buffer.from('附件一') },
-    { name: '性能基准测试_第二阶段.txt', mimeType: 'text/plain', buffer: Buffer.from('附件二') },
-    { name: '界面交互走查_第三阶段.txt', mimeType: 'text/plain', buffer: Buffer.from('附件三') },
-  ];
-  await page.locator('input[type=file]').setInputFiles(multiFiles);
-  await page.getByText(/将发送/).waitFor();
-  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
-    await page.setViewportSize(size);
-    const snap = await checkQueueCycle(`多附件 ${size.width}x${size.height}`);
-    assert.equal(snap.materialBoxes.length, 3);
-    assert.ok(snap.materialBoxes[2].y > snap.materialBoxes[0].y, '多附件应真实跨行');
-  }
-  await page.setViewportSize({ width: 1220, height: 810 });
-  for (const f of multiFiles) await page.getByTitle('移除 ' + f.name).click();
-
-  // 4c. 多段 PDF
-  await page.locator('input[type=file]').setInputFiles({
-    name: '区域简报.pdf', mimeType: 'application/pdf', buffer: report(),
-  });
-  await page.getByText(/自动选取 3/).waitFor({ timeout: 15000 });
-  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
-    await page.setViewportSize(size);
-    await checkQueueCycle(`多段PDF ${size.width}x${size.height}`);
-  }
-  await page.setViewportSize({ width: 1220, height: 810 });
-  await page.getByTitle('移除 区域简报.pdf').click();
-
-  // 4d. 引用（单条 + 多条跨行）
-  const addQuote = async () => {
-    await page.locator('article').nth(1).locator('.markdown p').first().evaluate((node) => {
-      const r = document.createRange();
-      r.selectNodeContents(node);
-      document.getSelection().removeAllRanges();
-      document.getSelection().addRange(r);
-      node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    });
-    await page.getByRole('button', { name: '引用选中内容', exact: true }).click();
-  };
-  await addQuote();
-  await page.locator('.material').first().waitFor();
-  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
-    await page.setViewportSize(size);
-    await checkQueueCycle(`单引用 ${size.width}x${size.height}`);
-  }
-  await page.setViewportSize({ width: 1220, height: 810 });
-  for (let i = 0; i < 4; i++) await addQuote();
-  for (const size of [{ width: 1220, height: 810 }, { width: 600, height: 480 }]) {
-    await page.setViewportSize(size);
-    const snap = await checkQueueCycle(`多引用 ${size.width}x${size.height}`);
-    assert.equal(snap.materialBoxes.length, 5);
-    assert.ok(snap.materialBoxes[4].y > snap.materialBoxes[0].y, '多引用应真实跨行');
-  }
-
-  await input.fill('');
-  while (await page.locator('.material button[title^="移除"]').count() > 0) {
-    await page.locator('.material button[title^="移除"]').first().click();
-  }
   await page.getByTitle('停止生成').click();
   await page.getByText('已停止生成').waitFor();
   await page.setViewportSize({ width: 1220, height: 810 });
