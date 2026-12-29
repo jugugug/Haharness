@@ -366,6 +366,7 @@ export async function checkComposerStability(page, app) {
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();
 
+  // 3. 会话已有可复用资料：CHAT-019 普通联网与会话文件独立可控且零位移；@深度研究仍排除旧文件
   for (const size of [{ width: 1220, height: 810 }, { width: 761, height: 480 }, { width: 600, height: 480 }]) {
     const tag = `可复用资料 ${size.width}x${size.height}`;
     await page.setViewportSize(size);
@@ -376,14 +377,32 @@ export async function checkComposerStability(page, app) {
     assert.ok(!await reuseBtn.isDisabled());
     const base = await composerMetrics(page);
     await web.click();
+    assert.equal(await web.getAttribute('aria-pressed'), 'true');
+    assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(!await reuseBtn.isDisabled());
+    assertStable(base, await composerMetrics(page), tag + ' 开启普通联网保持会话文件可用');
+    await reuseBtn.click();
     assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'false');
-    assert.ok(await reuseBtn.isDisabled());
-    assert.match(await reuseBtn.getAttribute('title') ?? '', /联网时不附带会话文件/);
-    assertStable(base, await composerMetrics(page), tag + ' 开启联网');
+    assertStable(base, await composerMetrics(page), tag + ' 联网状态下独立排除旧文件');
+    await reuseBtn.click();
+    assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true');
     await web.click();
+    assert.equal(await web.getAttribute('aria-pressed'), 'false');
     assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true');
     assert.ok(!await reuseBtn.isDisabled());
     assertStable(base, await composerMetrics(page), tag + ' 关闭联网');
+    // @深度研究 仍保持排除会话文件的既有规则
+    await input.click();
+    await page.keyboard.insertText('@深度');
+    await page.getByRole('option', { name: /深度研究/ }).waitFor();
+    await input.press('Enter');
+    await input.locator('.mention').waitFor();
+    assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'false');
+    assert.ok(await reuseBtn.isDisabled());
+    assert.match(await reuseBtn.getAttribute('title') ?? '', /使用联网提及时不附带会话文件/);
+    await input.press('Backspace');
+    assert.equal(await reuseBtn.getAttribute('aria-pressed'), 'true');
+    assert.ok(!await reuseBtn.isDisabled());
   }
 
   // 4. 生成中状态切换（停止↔发送、联网、深度思考、提及）稳定性（无排队按钮）

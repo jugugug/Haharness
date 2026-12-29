@@ -355,13 +355,14 @@ function App() {
       if (createdId && chosenModel !== defaultModelId) patch(createdId, () => keepModel);
     }
     clearSubmitError(destination);
+    const linked = !!data.mentions?.some((m) => m.choice.network);
     const ok = await chat.run({
       type: 'send',
       question: data.text.trim(),
       mentions: normalizedMentions(data),
       web: network,
       skipFiles: !!data.skipFiles,
-      ...(data.assistVision && !network && { assistVision: true }),
+      ...(data.assistVision && !linked && { assistVision: true }),
       model: chosenModel,
       thinkingEffort: chosenEffort,
       thinking: chosenEffort !== 'off',
@@ -390,14 +391,14 @@ function App() {
       const mentions = normalizedMentions(snapshot);
       const materials = payload(snapshot).materials;
       const linked = !!snapshot.mentions?.some((m) => m.choice.network);
-      const effectiveSkip = (snapshotWeb || linked) ? true : (snapshot.skipFiles ?? runningSkipFiles);
+      const effectiveSkip = linked ? true : (snapshot.skipFiles ?? runningSkipFiles);
       await window.chat.control(destination, targetRun, {
         type: 'supplement',
         text: snapshot.text.trim(),
         ...(materials.length && { materials }),
         ...(mentions.length && { mentions }),
         ...(snapshotWeb && { web: true }),
-        ...(snapshot.assistVision && !snapshotWeb && !linked && { assistVision: true }),
+        ...(snapshot.assistVision && !linked && { assistVision: true }),
         ...(shared.length > 0 && effectiveSkip !== undefined ? { skipFiles: effectiveSkip } : effectiveSkip ? { skipFiles: true } : {}),
       });
       // 提交仅清除已确认的那份内容，避免覆盖用户刚写入的新内容，保留会话模型选择。

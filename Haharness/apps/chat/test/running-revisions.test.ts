@@ -402,40 +402,82 @@ test('CHAT-006: 运行中选中 @深度研究 vs 粘贴同名文本、拒绝后�
   await db.ask('ability-mid', { type: 'regenerate', target: r1.thread.messages[0]!.id }, noop, noop);
   assert.ok(!regenTools.includes('web.search') && !regenTools.includes('research.record'));
 
-  // 2. 双向文件 <-> 联网冲突校验（生效前拒绝，不中断原任务、不丢原权限）
-  const onlineGate = Promise.withResolvers<void>();
-  const onlineDone = Promise.withResolvers<void>();
-  let onlineRun = '';
+  // 2. 双向文件 <-> @深度研究 冲突校验（保持既有规则），同时普通联网与文件可在运行中追加共存
+  const researchGate = Promise.withResolvers<void>();
+  const researchDone = Promise.withResolvers<void>();
+  let researchRun = '';
   core.replace(generateMessage, async () => {
-    onlineGate.resolve();
-    await onlineDone.promise;
-    return { model: 'mock', text: '联网任务继续完成' };
+    researchGate.resolve();
+    await researchDone.promise;
+    return { model: 'mock', text: '研究任务继续完成' };
   });
-  const onlineJob = db.ask('conflict-net', { type: 'send', question: '联网查资料', web: true },
-    (thread) => { onlineRun = thread.messages.at(-1)!.run!.id; }, noop);
-  await onlineGate.promise;
-  assert.throws(() => db.control('conflict-net', onlineRun, {
+  const researchPrompt = '请用 @深度研究 查资料';
+  const researchJob = db.ask('conflict-research', {
+    type: 'send',
+    question: researchPrompt,
+    mentions: [{ id: 'deep_research', offset: researchPrompt.indexOf('@深度研究') }],
+  }, (thread) => { researchRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await researchGate.promise;
+  assert.throws(() => db.control('conflict-research', researchRun, {
     type: 'supplement',
     text: '补充本地文件',
     materials: [{ title: 'local.txt', text: '私有本地内容' }],
-  }), /已启用联网/);
-  onlineDone.resolve();
+  }), /已启用联网能力/);
+  researchDone.resolve();
+  const researchAns = (await researchJob).thread.messages.at(-1)!;
+  assert.equal(researchAns.status, 'complete');
+  assert.equal(researchAns.revisions, undefined);
+
+  // 普通联网任务运行中追加本地文件 -> 允许共存，保留 web.search 并禁用 memory.save
+  const onlineGate = Promise.withResolvers<void>();
+  let onlineRun = '';
+  let onlineStep = 0;
+  let onlineAfterTools: string[] = [];
+  let onlineAfterUser = '';
+  core.replace(generateMessage, async (input) => {
+    onlineStep++;
+    if (onlineStep === 1) {
+      onlineGate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    }
+    onlineAfterTools = input.tools.map((d) => d.id);
+    onlineAfterUser = input.messages.findLast((m) => m.role === 'user')?.content ?? '';
+    return { model: 'mock', text: '联网加文件完成' };
+  });
+  const onlineJob = db.ask('coexist-net-file', { type: 'send', question: '联网查资料', web: true },
+    (thread) => { onlineRun = thread.messages.at(-1)!.run!.id; }, noop);
+  await onlineGate.promise;
+  db.control('coexist-net-file', onlineRun, {
+    type: 'supplement',
+    text: '顺便对照这份本地文档',
+    materials: [{ title: 'local.txt', text: '本地对照片段-COEXIST' }],
+  });
   const onlineAns = (await onlineJob).thread.messages.at(-1)!;
   assert.equal(onlineAns.status, 'complete');
-  assert.equal(onlineAns.revisions, undefined);
+  assert.match(onlineAfterUser, /本地对照片段-COEXIST/);
+  assert.ok(onlineAfterTools.includes('web.search'));
+  assert.ok(!onlineAfterTools.includes('memory.save') && !onlineAfterTools.includes('tools.request'));
 
+  // 文件任务运行中追加 @深度研究 仍被拒绝，而追加普通 web: true 允许共存
   const fileGate = Promise.withResolvers<void>();
-  const fileDone = Promise.withResolvers<void>();
   let fileRun = '';
-  core.replace(generateMessage, async () => {
-    fileGate.resolve();
-    await fileDone.promise;
-    return { model: 'mock', text: '文件任务继续完成' };
+  let fileStep = 0;
+  let fileAfterTools: string[] = [];
+  let fileAfterUser = '';
+  core.replace(generateMessage, async (input) => {
+    fileStep++;
+    if (fileStep === 1) {
+      fileGate.resolve();
+      await new Promise((_, reject) => input.signal?.addEventListener('abort', () => reject(input.signal!.reason)));
+    }
+    fileAfterTools = input.tools.map((d) => d.id);
+    fileAfterUser = input.messages.findLast((m) => m.role === 'user')?.content ?? '';
+    return { model: 'mock', text: '文件加联网完成' };
   });
   const fileJob = db.ask('conflict-file', {
     type: 'send',
     question: '分析这份文档',
-    materials: [{ title: 'doc.txt', text: '机密正文' }],
+    materials: [{ title: 'doc.txt', text: '机密正文-FILEWEB' }],
   }, (thread) => { fileRun = thread.messages.at(-1)!.run!.id; }, noop);
   await fileGate.promise;
   const badMentionText = '请用 @深度研究 查证';
@@ -444,15 +486,16 @@ test('CHAT-006: 运行中选中 @深度研究 vs 粘贴同名文本、拒绝后�
     text: badMentionText,
     mentions: [{ id: 'deep_research', offset: badMentionText.indexOf('@深度研究') }],
   }), /已包含本地文件/);
-  assert.throws(() => db.control('conflict-file', fileRun, {
+  db.control('conflict-file', fileRun, {
     type: 'supplement',
-    text: '顺便联网查一下',
+    text: '顺便联网核实一下',
     web: true,
-  }), /已包含本地文件/);
-  fileDone.resolve();
+  });
   const fileAns = (await fileJob).thread.messages.at(-1)!;
   assert.equal(fileAns.status, 'complete');
-  assert.equal(fileAns.revisions, undefined);
+  assert.match(fileAfterUser, /机密正文-FILEWEB/);
+  assert.ok(fileAfterTools.includes('web.search') && fileAfterTools.includes('web.read'));
+  assert.ok(!fileAfterTools.includes('memory.save') && !fileAfterTools.includes('tools.request'));
 
   // 3. 等待审批期间修订使旧票据失效，且不误判为用户永久拒绝
   let pendingTicket = '';

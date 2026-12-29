@@ -6,7 +6,7 @@
 
 ## CHAT-019 联网与附件共存
 
-**待开发 · v0.1.0 · Chat 桌面**　承接 [CHAT-018](completed.md#chat-018-桌面对话体验与前端精简)。用户上传商品截图后能直接联网查价格，发过文档后也能联网核实其中的说法，无需重新上传或手抄关键词。
+**待最终验收 · v0.1.0 · Chat 桌面**　分支 `dev/chat-019`（基于 `dev/chat-018` 的 `310e881`），承接 [CHAT-018](completed.md#chat-018-桌面对话体验与前端精简)。用户上传商品截图后能直接联网查价格，发过文档后也能联网核实其中的说法，无需重新上传或手抄关键词。已完成前后端普通联网与附件共存改造、权限边界核验及全量离线与 Electron 桌面回归，保留待最终验收。
 
 **现状**　在 `fa9683c` 用合成图片和文本文件核对模拟模型请求。新附件会关闭普通联网，联网追问则排除旧附件并撤掉重读工具。旧规则的动机见[决定 0009](../Haharness/docs/decisions/0009-context-files.md)。从[输入框](../Haharness/apps/chat/ui/conversation.tsx)、[对话运行时](../Haharness/apps/chat/src/desktop/conversations.ts)和[工具权限](../Haharness/apps/chat/src/desktop/tools.ts)核对实际请求。
 

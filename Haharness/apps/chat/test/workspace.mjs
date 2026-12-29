@@ -214,7 +214,7 @@ export async function checkDocuments(page, app) {
   await page.getByTitle('关闭预览').click();
   await page.locator('.attachment-preview-dialog').waitFor({ state: 'detached' });
   await page.getByText('发送 2 / 3 部分', { exact: true }).waitFor();
-  assert.ok(await page.getByRole('button', { name: '联网', exact: true }).isDisabled());
+  assert.ok(!await page.getByRole('button', { name: '联网', exact: true }).isDisabled());
   await page.screenshot({ path: 'build/desktop-documents.png', scale: 'css' });
   await app.evaluate(() => { globalThis.rich = '南区为 **716**（第 2 页【资料1】）。第 3 页是绿色长方形【资料2】。'; });
   await input.press('Enter');

@@ -189,7 +189,7 @@ function prepare(
       }
     }
     if (sendMaterials.length) user.materials = sendMaterials;
-    if (action.skipFiles || action.web) user.skipFiles = true;
+    if (action.skipFiles) user.skipFiles = true;
   }
   if (action.type === 'edit') {
     delete user.mentions;
@@ -622,19 +622,19 @@ export class Conversations {
       const incomingMaterials = validateMaterials(command.materials, { strictImage: false, strictMessageId: false });
       const { mentions, choices } = resolveMentions(abilities, cleanText, validateMentionsField(command.mentions));
 
-      // 2. 双向核对文件与联网能力冲突（生效前拒绝，不改变原任务）
+      // 2. 核对联网能力提及（如 @深度研究）与本地文件的既有互斥边界（普通联网可与附件共存）
       const wantsWeb = command.web === true;
       if (wantsWeb && !modules.hasWeb) throw new Error('当前没有联网实现');
-      const wantsNetwork = wantsWeb || choices.some((c) => c.network);
+      const wantsNetworkAbility = choices.some((c) => c.network);
       const newLocalFiles = incomingMaterials.some((m) => !m.message);
-      if (newLocalFiles && wantsNetwork) {
-        throw new Error('附带本地文件时不能启用联网或联网能力，请移除文件或取消联网提及。');
+      if (newLocalFiles && wantsNetworkAbility) {
+        throw new Error('附带本地文件时不能启用联网能力，请移除文件或取消联网提及。');
       }
-      if (newLocalFiles && tools.online()) {
-        throw new Error('当前任务已启用联网，不能再附带本地文件。');
+      if (newLocalFiles && tools.hasNetworkAbility()) {
+        throw new Error('当前任务已启用联网能力，不能再附带本地文件。');
       }
-      if (wantsNetwork && tools.hasTaskFiles()) {
-        throw new Error('当前任务已包含本地文件，不能在运行中开启联网或联网能力。');
+      if (wantsNetworkAbility && tools.hasTaskFiles()) {
+        throw new Error('当前任务已包含本地文件，不能在运行中开启联网能力。');
       }
 
       // 3. 核对提及项当前可用性及权限范围
@@ -643,7 +643,7 @@ export class Conversations {
         const item = abilities.resolve(mid);
         if (!item?.mentionable) throw new Error('请重新选择提及');
         if ((newLocalFiles || tools.hasTaskFiles()) && item.network) {
-          throw new Error('当前任务已包含本地文件，不能在运行中开启联网或联网能力。');
+          throw new Error('当前任务已包含本地文件，不能在运行中开启联网能力。');
         }
       }
 
@@ -654,7 +654,7 @@ export class Conversations {
         throw new Error('任务总步数已用尽，无法继续追加，请等待完成或停止后继续任务。');
       }
 
-      const effectiveSkip = command.skipFiles === true || wantsNetwork ? true : command.skipFiles;
+      const effectiveSkip = command.skipFiles === true || wantsNetworkAbility ? true : command.skipFiles;
 
       // 5. 核对累计资料容量（原资料 + 仍启用的复用资料 + 历史追加 + 新增资料）
       if (incomingMaterials.length) shelf.checkAdd(incomingMaterials, effectiveSkip === true);
@@ -786,7 +786,7 @@ export class Conversations {
     }
 
     const initialFiles = shelf.hasAttachedFiles();
-    const network = action.type === 'send' && !!action.web && !initialFiles;
+    const network = action.type === 'send' && !!action.web;
     const writable = action.type === 'send' || action.type === 'edit';
     tools = chatTools(modules, this.history, id, user, answer, network, writable && !initialFiles, execution, eligible, shelf.tools,
       action.type === 'send' ? user.mentions?.map((m) => m.id) : [], unfinishedTurns, shelf.hasAvailable, shelf.hadAttachedFiles,
@@ -801,7 +801,7 @@ export class Conversations {
       const simHasAvailable = preview
         ? (preview.skipFiles === true ? false : preview.skipFiles === false ? shelf.hasAnyReusable() : shelf.hasAvailable())
         : shelf.hasAvailable();
-      const simBlockNet = simHasFiles || (!simOnline && simHasAvailable);
+      const simBlockNet = simHasFiles || simHasAvailable;
       const previewAnswer = preview ? { ...answer, ...(preview.extraPrivate && { privateTurn: true }),
         revisions: [...revisionsOf(answer), { id: 'preview', created: 0, text: '', ...(preview.hasVisibleDraft && { before: 'draft' }) }] } : answer;
       const visible = stepTools

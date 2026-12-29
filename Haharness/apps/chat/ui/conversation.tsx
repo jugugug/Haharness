@@ -519,14 +519,14 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
   const displayModel: DeepSeekModelId = generating ? (runningModel ?? defaultModelId) : currentModel;
   const activeModelOption = modelOptions.find((m) => m.id === displayModel);
   const supportsImage = activeModelOption ? activeModelOption.supportsImage : displayModel === 'deepseek-flash';
-  const showAssistVision = !supportsImage && !web && (images > 0 || (sharedImages > 0 && !skipSessionFiles));
+  const showAssistVision = !supportsImage && !linked && (images > 0 || (sharedImages > 0 && !skipSessionFiles));
   const pickerTitle = generating
     ? `本轮已固定使用 ${modelShortLabel(displayModel)}（思考：${effortLabels[displayEffort]}），追加将沿用当前配置`
     : `选择模型与思考强度（当前：${modelShortLabel(displayModel)} · 思考${effortLabels[displayEffort]}）`;
   const [dragging, drag] = useState(false);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const hasDraftPanel = parts.length > 0 || voiceOpen || showAssistVision;
-  const includeOldFiles = !skipSessionFiles && !web;
+  const includeOldFiles = !skipSessionFiles && !linked;
 
   return <div className="column write-area">
     <div className={'composer' + (dragging ? ' dragging' : '')}
@@ -551,7 +551,7 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
         {!!parts.length && <Materials parts={parts} selected={selected} select={select} remove={remove} disabled={!!submitting}/>}
         {!!parts.length && <div className="attachment-bar">
           {issue ? <small className="error">{issue}</small> :
-            !parts.some((p) => p.issue) && <small className="file-hint">将发送至 DeepSeek，本轮关闭联网与记忆写入</small>}
+            !parts.some((p) => p.issue) && <small className="file-hint">将发送至 DeepSeek，本轮不写入个人记忆</small>}
           {files && <label className="once-toggle">
             <input type="checkbox" aria-label="仅本轮使用" checked={!!draft.once} disabled={!!submitting}
               onChange={(e) => options({ once: e.target.checked })}/>
@@ -579,13 +579,13 @@ export function Composer({ shared, sharedImages = 0, sendSeq = 0, appendTranscri
         <button type="button" className="icon voice-btn" disabled={!!submitting} title="语音输入"
           aria-pressed={voiceOpen} onClick={() => setVoiceOpen((v) => !v)}><Mic/></button>
         {shared > 0 && <button type="button" className="session-files-toggle"
-          aria-label="包含会话文件" aria-pressed={includeOldFiles} disabled={!!submitting || web}
-          title={web ? '联网时不附带会话文件' : includeOldFiles ? '本轮包含先前会话文件（点击可排除）' : '本轮已排除先前会话文件（点击恢复）'}
+          aria-label="包含会话文件" aria-pressed={includeOldFiles} disabled={!!submitting || linked}
+          title={linked ? '使用联网提及时不附带会话文件' : includeOldFiles ? '本轮包含先前会话文件（点击可排除）' : '本轮已排除先前会话文件（点击恢复）'}
           onClick={() => options({ skipFiles: includeOldFiles })}>
           <Paperclip/><span>会话文件</span>
         </button>}
-        <button className="web-option" aria-pressed={web && !files} disabled={!!submitting || linked || files}
-          title={files ? '带文件时关闭联网' : linked ? '已由联网提及启用，仅本次发送可搜索和阅读网页，可能额外计费' : '仅本次发送可搜索和阅读网页，可能额外计费'}
+        <button className="web-option" aria-pressed={web} disabled={!!submitting || linked}
+          title={linked ? '已由联网提及启用，仅本次发送可搜索和阅读网页，可能额外计费' : '仅本次发送可搜索和阅读网页，可能额外计费'}
           onClick={toggleWeb}><Globe/>联网</button>
         <ModelEffortPicker
           model={displayModel}

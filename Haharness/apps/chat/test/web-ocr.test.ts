@@ -183,7 +183,7 @@ test('双模型（Flash 与 Pro）均通过独立 Search/Fetch 完成检索、�
   }
 });
 
-test('以文搜图仅在无本地文件的联网任务可见，拦截私人信息与图片数据 URL；附带文件时不可见', async (t) => {
+test('以文搜图在授权联网时可见（含普通联网与附件共存），严格拦截私人信息、本地路径与图片数据 URL；未授权联网不可见', async (t) => {
   let imageSearchCalls = 0;
   t.mock.method(globalThis, 'fetch', async (url: unknown, init: RequestInit) => {
     assert.equal(String(url), 'https://api.deepseek.com/v1/tools/search');
@@ -222,6 +222,7 @@ test('以文搜图仅在无本地文件的联网任务可见，拦截私人信�
             toolCalls: [
               { id: 'img-private', name: 'web.image_search', arguments: JSON.stringify({ query: 'alice@example.com 照片' }) },
               { id: 'img-dataurl', name: 'web.image_search', arguments: JSON.stringify({ query: tinyPngDataUrl.slice(0, 80) }) },
+              { id: 'img-path', name: 'web.image_search', arguments: JSON.stringify({ query: 'C:\\Users\\alice\\photo.png' }) },
               { id: 'img-public', name: 'web.image_search', arguments: JSON.stringify({ query: '传统木刻版画' }) },
             ],
           };
@@ -234,21 +235,31 @@ test('以文搜图仅在无本地文件的联网任务可见，拦截私人信�
   const db = new Conversations(':memory:', () => runtime);
   t.after(() => db.close());
 
-  // 1. 联网无文件 -> 可见 web.image_search，拦截邮箱和 data:image/，仅放行公开词
+  // 1. 联网无文件 -> 可见 web.image_search，拦截邮箱、本地路径和 data:image/，仅放行公开词
   const onlineRes = await db.ask('t-online', { type: 'send', question: '帮我找木刻版画公开参考图', web: true }, noop, noop);
   assert.ok(offeredToolsByTurn[0]?.includes('web.image_search'));
   assert.match(toolReplies['img-private'] ?? '', /"denied"/);
   assert.match(toolReplies['img-dataurl'] ?? '', /"denied"/);
+  assert.match(toolReplies['img-path'] ?? '', /"denied"/);
   assert.match(toolReplies['img-public'] ?? '', /museum\.example\.org\/woodcut/);
   assert.equal(imageSearchCalls, 1);
   assert.ok(onlineRes.thread.messages.at(-1)?.actions?.some((a) => a.title === '以文搜图' && a.auxiliary === 'DeepSeek Search'));
 
-  // 2. 附带本地文件 -> web.image_search 彻底不可见
+  // 2. 附带本地文件 + 开启普通联网 -> 共存可用且仍严控私人信息/路径/data URL；未开启联网 -> 彻底不可见
   offeredToolsByTurn.length = 0;
-  await db.ask('t-file', {
+  await db.ask('t-file-online', {
+    type: 'send',
+    question: '对照这份文档找公开参考图',
+    web: true,
+    materials: [{ title: 'local.txt', location: '第 1 行', text: '本地机密内容' }],
+  }, noop, noop);
+  assert.ok(offeredToolsByTurn[0]?.includes('web.image_search'));
+  assert.equal(imageSearchCalls, 2);
+
+  offeredToolsByTurn.length = 0;
+  await db.ask('t-file-offline', {
     type: 'send',
     question: '看看这份文档',
-    web: true,
     materials: [{ title: 'local.txt', location: '第 1 行', text: '本地机密内容' }],
   }, noop, noop);
   assert.ok(!offeredToolsByTurn[0]?.includes('web.image_search'));

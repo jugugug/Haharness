@@ -76,9 +76,9 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     revisionsOf(answer).some((r) => r.materials?.some((m) => !m.message));
   const { abilities } = modules;
   const host: AccessHost = {
-    blocksNetworkRequest: () => hasTaskFiles() || (!online() && hasAvailableFiles()),
+    blocksNetworkRequest: () => hasTaskFiles() || hasAvailableFiles(),
     validateSelection(item) {
-      if (hasTaskFiles() && item.network) throw new Error('当前任务已包含本地文件，不能在运行中开启联网或联网能力。');
+      if (hasTaskFiles() && item.network) throw new Error('当前任务已包含本地文件，不能在运行中开启联网能力。');
     },
   };
   const access = taskAccess(abilities, selected, host);
@@ -86,7 +86,8 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   const research = modules.workspace?.(() => grants.has(researchAbility.id), state => {
     if (answer.run) answer.run.research = state;
   });
-  const online = () => networkEnabled || grants.permits('web.search') || grants.permits('web.read');
+  const hasNetworkAbility = () => grants.permits('web.search') || grants.permits('web.read');
+  const online = () => networkEnabled || hasNetworkAbility();
   if (noRetention(question)) answer.privateTurn = true;
   // 只接受本次检索签发的引用。真正读取时重新过滤当前库中的记录。
   const refs = new Map<string, string>();
@@ -199,8 +200,8 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
       // 停止或撤权后拦截迟到结果，避免绕过权限或污染上下文。
       if (signal.aborted) throw signal.reason;
       const stillAllowed = visionHost.allowedImages().some((item) => item.key === target.key);
-      if (!stillAllowed || online()) {
-        throw new ToolError('图片授权已变化或任务已切换联网，已拦截迟到的辅助识图结果');
+      if (!stillAllowed || hasNetworkAbility()) {
+        throw new ToolError('图片授权已变化或任务已切换联网能力，已拦截迟到的辅助识图结果');
       }
       answer.localOnly = true;
       const data = {
@@ -401,24 +402,24 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     const extra = p?.mentions.map(id => abilities.resolve(id)).filter(a => a?.mentionable) ?? [];
     const permits = (id: string) => grants.permits(id) || extra.some(a => a?.tools?.includes(id));
     const direct = networkEnabled || !!p?.web;
-    const onlineNow = direct || permits('web.search') || permits('web.read');
+    const abilityNet = permits('web.search') || permits('web.read');
     const attached = p?.attached ?? hasTaskFiles();
     const available = p?.available ?? hasAvailableFiles();
     const privateTurn = !!answer.privateTurn || !!answer.additions?.some(noRetention) || !!p?.private;
     let current: ReturnType<typeof db.notebook.read> | undefined;
     const state = () => current ??= db.notebook.read();
     const scope = {
-      canAsk: () => p ? access.previewAskable(p.mentions, attached || (!onlineNow && available)).length > 0 : !!access.policy(),
+      canAsk: () => p ? access.previewAskable(p.mentions, attached || available).length > 0 : !!access.policy(),
       permits,
-      attachments: !onlineNow && available,
-      vision: !visionHost.nativeVision && !onlineNow && modules.hasVision && !assistVisionRefused &&
+      attachments: !abilityNet && available,
+      vision: !visionHost.nativeVision && !abilityNet && modules.hasVision && !assistVisionRefused &&
         (p ? (p.attached || visionHost.allowedImages().some((img) => !img.fromSession || p.available)) : visionHost.allowedImages().length > 0),
-      imageSearch: !attached && onlineNow && modules.hasImageSearch,
+      imageSearch: (direct || (!attached && abilityNet)) && modules.hasImageSearch,
       history: () => state().history,
       recall: () => !!earlier.length || !!unfinished.length || state().history || state().enabled,
       personal: (id: string) => state().enabled && memory.available(id, writable && !attached && !answer.localOnly && !privateTurn &&
         (!!p || !answer.run?.recovery || !answer.memoryChanges?.length)),
-      web: (id: string) => !attached && (direct || permits(id)),
+      web: (id: string) => direct || (!attached && permits(id)),
     };
     return (tool: ToolInfo) => tool.available !== false && groups.visible(scope, tool.id);
   }
@@ -437,10 +438,10 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
     }
     if (tool.id === 'web.read' && args) return urls.has(pages.get(String(args.text)) ?? pageUrl(String(args.text)));
     if (tool.id === 'web.search' && args) {
-      return !/https?:\/\/|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
+      return !/https?:\/\/|file:\/\/|(?:^|[\s"'`])[a-z]:[\\/]|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.text));
     }
     if (tool.id === 'web.image_search' && args) {
-      return !/https?:\/\/|data:image\/|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.query));
+      return !/https?:\/\/|file:\/\/|data:image\/|(?:^|[\s"'`])[a-z]:[\\/]|sk-[\w-]{10,}|\S+@\S+\.\S+|\d{10,}|[\r\n]/i.test(String(args.query));
     }
     return true;
   }, {
@@ -630,6 +631,6 @@ export function chatTools(modules: ChatModules, db: History, thread: string, use
   function setAboutComplete(complete: boolean) {
     aboutComplete = complete;
   }
-  return { access, research, task, online, hasTaskFiles, enableNetwork, excludeSessionFiles, approveAssistVision, allowUrls, previewTools,
+  return { access, research, task, online, hasNetworkAbility, hasTaskFiles, enableNetwork, excludeSessionFiles, approveAssistVision, allowUrls, previewTools,
     setAboutComplete, select: agent.select, previewTask, revise, restore, catalog, report, snapshot, projectSteps };
 }
