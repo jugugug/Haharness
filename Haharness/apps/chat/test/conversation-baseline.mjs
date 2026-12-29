@@ -1,13 +1,13 @@
 // CHAT-017 第一阶段：离线实际模型请求检查与对话评估基线（零真实模型调用、零日常库访问）
+// 复用正式桌面 runtimeSource 上下文计量（10 + ceil(UTF-8字节 / 2)），与正式产品保持完全一致。
 // 用法（在工程目录 Haharness/ 执行）：
 //   node apps/chat/test/conversation-baseline.mjs [--model=flash|pro|all] [--dump] [--json=<path>]
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { createHacore } from '@haharness/hacore';
-import { buildContext, createBuilder } from '@haharness/context';
-import { boundedLoop, runLoop } from '@haharness/loop';
-import { deepSeekModel, deepSeekModels, generateMessage, getDeepSeekModelSpec, inspectImage, isDeepSeekModelId, lookupWeb } from '@haharness/model';
-import { Conversations } from '@haharness/chat/conversations';
+import { assemble } from '@haharness/hacore';
+import { deepSeekModels, generateMessage, generateText, getDeepSeekModelSpec, inspectImage, isDeepSeekModelId, lookupWeb } from '@haharness/model';
+import { chatSources, Conversations } from '@haharness/chat/conversations';
+import { runtimeSource } from '../dist/runtime.js';
 import { instructionVersion } from '../dist/desktop/instructions.js';
 import { modelContextLimits } from '../dist/budget.js';
 
@@ -33,7 +33,7 @@ function summarizeStep(input, stepIndex) {
   const messagesJson = JSON.stringify(input.messages);
   const offeredTools = (input.tools ?? []).map((t) => t.id);
 
-  // 粗略拆解 system 与末条 user 消息各部分字节占用（UTF-8 字节，区别于内部估算单位与真实 Token）
+  // 拆解 system 与末条 user 消息各部分字节占用（UTF-8 字节，区别于正式桌面估算单位与真实 Token）
   const customMatch = systemText.match(/用户长期交流偏好[^\n]*/);
   const aboutMatch = lastUserText.match(/关于用户\n\n[\s\S]*?(?=\n(?:{"|当前用户请求：)|\n\n当前用户请求：)/);
   const excerptMatches = lastUserText.match(/(?:【早期对话省略说明】[^\n]+|\{[^\n]*(?:早期用户原话摘录|助手当时回复要点)[^\n]*\})/g) ?? [];
@@ -73,20 +73,39 @@ function summarizeStep(input, stepIndex) {
 }
 
 function createHarness(modelId) {
-  const core = createHacore();
-  core.register(buildContext, createBuilder());
-  core.register(runLoop, boundedLoop);
-  core.register(lookupWeb, () => { throw new Error('离线基线不允许真实联网'); });
-  core.register(inspectImage, () => { throw new Error('离线基线不允许真实辅助识图'); });
-  const db = new Conversations(':memory:', () => core);
   const requests = [];
   let handler = () => ({ model: modelId, text: '收到。' });
 
-  core.register(generateMessage, async (input) => {
-    requests.push(summarizeStep(input, requests.length + 1));
-    return handler(input, requests.length);
-  });
+  // 复用正式桌面 runtimeSource（含正式上下文计数器 10 + ceil(UTF-8字节 / 2) 与 boundedLoop），仅替换模型与外部服务为离线替身。
+  const runtime = assemble([
+    ...chatSources,
+    {
+      id: 'baseline-offline',
+      install(api) {
+        runtimeSource.install({
+          offer: api.offer,
+          register(key, impl) {
+            if (key === generateMessage) {
+              api.register(key, async (input) => {
+                requests.push(summarizeStep(input, requests.length + 1));
+                return handler(input, requests.length);
+              });
+            } else if (key === generateText) {
+              api.register(key, () => { throw new Error('离线基线不允许 generateText'); });
+            } else if (key === lookupWeb) {
+              api.register(key, () => { throw new Error('离线基线不允许真实联网'); });
+            } else if (key === inspectImage) {
+              api.register(key, () => { throw new Error('离线基线不允许真实辅助识图'); });
+            } else {
+              api.register(key, impl);
+            }
+          },
+        });
+      },
+    },
+  ]);
 
+  const db = new Conversations(':memory:', () => runtime);
   const setHandler = (fn) => { handler = fn; };
   const clearRequests = () => { requests.length = 0; };
   const seed = (mutations) => {
@@ -95,7 +114,7 @@ function createHarness(modelId) {
   const ask = (threadId, question, opts = {}, onUpdate = () => {}) =>
     db.ask(threadId, { type: 'send', question, model: modelId, ...opts }, onUpdate, () => {});
 
-  return { db, core, requests, setHandler, clearRequests, seed, ask };
+  return { db, runtime, requests, setHandler, clearRequests, seed, ask };
 }
 
 const SYNTHETIC_BIO = '用户希望被称为小竹，主要负责产品设计与交互体验，平时关注简洁、克制、可靠的软件工具。\n\n周末喜欢徒步和喝乌龙茶，交流时偏好先听结论和依据。';
@@ -179,6 +198,14 @@ const DISCUSS_T2_USER = '你确定吗？方案二从 15:00 到 17:30 会不会�
 const DISCUSS_T2_ASSISTANT = '你担心的点很合理。方案二确实紧：17:30 结束几乎没有缓冲，一旦前半段看原型超时，后半段定排期就容易拖过 18:00 占用晚上时间。如果选方案二，把开始时间提前到 14:30 或把议程拆紧一些会稳妥很多。';
 const DISCUSS_FINAL_USER = '那就选第二个，只把时间改到 14:30 开始，帮我整理成最终安排。';
 
+// 正式桌面计量为 10 + ceil(UTF-8字节 / 2)，单轮填充约 1,700 桌面估算单位，确保 Flash(28,672) 与 Pro(57,344) 均真实触发早期轮次省略。
+function fillerUserText(prefix, i) {
+  return `${prefix}第 ${i} 项辅助议题的文档条目。` + '具体条目细节、责任分工与风险清单待评审当天结合现场反馈再逐项确认微调。'.repeat(9);
+}
+function fillerAssistantText(prefix, i) {
+  return `${prefix}第 ${i} 轮讨论梳理记录：` + '这里记录了关于模块拆解、接口字段对齐、验收清单与灰度风险排查的常规讨论内容，用于模拟真实长会话的常规上下文增长。'.repeat(16);
+}
+
 async function runDiscussionScenarios(modelId) {
   const results = [];
 
@@ -212,30 +239,24 @@ async function runDiscussionScenarios(modelId) {
     } finally { env.db.close(); }
   }
 
-  // 2b. 连续讨论 + 长历史预算压力（验证早期轮次被省略后：选项二细节、原约束、最新要求能否找到）
+  // 2b. 连续讨论 + 长历史预算压力（正式桌面计量下触发省略，核对早期方案二细节、原约束与回查路径）
   {
     const env = createHarness(modelId);
     try {
       const spec = getDeepSeekModelSpec(modelId);
-      // 生成足够触发当前模型应用预算压力的中间讨论轮次（Flash 32768 / Pro 65536）
-      const fillerTurns = spec.contextBudget.capacity > 40000 ? 22 : 12;
+      const fillerTurns = spec.contextBudget.capacity > 40000 ? 38 : 20;
       let turn = 0;
       env.setHandler(() => {
         turn++;
         if (turn === 1) return { model: modelId, text: DISCUSS_T1_ASSISTANT };
         if (turn === 2) return { model: modelId, text: DISCUSS_T2_ASSISTANT };
-        if (turn <= 2 + fillerTurns) {
-          return {
-            model: modelId,
-            text: `第 ${turn - 2} 轮评审材料梳理记录：` + '这里记录了关于模块拆解、接口字段对齐与风险排查的详细讨论内容，用于模拟真实长会话的常规上下文增长。'.repeat(16),
-          };
-        }
+        if (turn <= 2 + fillerTurns) return { model: modelId, text: fillerAssistantText('评审材料', turn - 2) };
         return { model: modelId, text: '按方案二调整到 14:30 开始的最终安排如下。' };
       });
       await env.ask('discuss-long', DISCUSS_T1_USER);
       await env.ask('discuss-long', DISCUSS_T2_USER);
       for (let i = 1; i <= fillerTurns; i++) {
-        await env.ask('discuss-long', `顺便再核对一下第 ${i} 个辅助议题的文档条目。` + '具体条目细节待评审当天再结合现场反馈微调。'.repeat(12));
+        await env.ask('discuss-long', fillerUserText('顺便再核对一下', i));
       }
       env.clearRequests();
       let capturedMessages = [];
@@ -249,7 +270,7 @@ async function runDiscussionScenarios(modelId) {
       results.push({
         group: '连续讨论',
         id: 'discuss-long-budget',
-        description: `长历史触发预算省略（中间插入 ${fillerTurns} 轮），核对早期方案二细节、原约束与回查路径`,
+        description: `正式桌面计量下长历史触发预算省略（中间插入 ${fillerTurns} 轮），核对早期方案二细节、原约束与回查路径`,
         context: ans.context,
         observations: {
           totalPriorTurns: 2 + fillerTurns,
@@ -266,23 +287,23 @@ async function runDiscussionScenarios(modelId) {
     } finally { env.db.close(); }
   }
 
-  // 2c. 连续讨论 + 改主意（验证长历史下已失效旧约束与新决定的区分）
+  // 2c. 连续讨论 + 改主意（正式桌面计量下触发省略，核对已失效旧约束与新决定的区分）
   {
     const env = createHarness(modelId);
     try {
       const spec = getDeepSeekModelSpec(modelId);
-      const fillerTurns = spec.contextBudget.capacity > 40000 ? 34 : 14;
+      const fillerTurns = spec.contextBudget.capacity > 40000 ? 38 : 20;
       let turn = 0;
       env.setHandler(() => {
         turn++;
         if (turn === 1) return { model: modelId, text: '好的，先按预算 500 元、本地部署方案评估。' };
         if (turn === 2) return { model: modelId, text: '明白，本地部署作废，改为预算 800 元的云端方案，保留周三下午和双人复核约束。' };
-        return { model: modelId, text: `第 ${turn - 2} 轮补充细节：` + '记录接口验收指标、测试清单与发布检查项的常规讨论内容。'.repeat(16) };
+        return { model: modelId, text: fillerAssistantText('准备清单', turn - 2) };
       });
       await env.ask('discuss-change', '先讨论：预算控制在 500 元以内，只做本地部署方案，必须周三下午评审，需要双人复核。');
       await env.ask('discuss-change', '改主意了，预算提到 800 元，改用云端方案，之前的本地部署方案作废；其他约束不变。');
       for (let i = 1; i <= fillerTurns; i++) {
-        await env.ask('discuss-change', `核对第 ${i} 项准备清单。` + '常规准备条目与人员分工明细说明。'.repeat(12));
+        await env.ask('discuss-change', fillerUserText('核对', i));
       }
       env.clearRequests();
       let capturedMessages = [];
@@ -296,9 +317,10 @@ async function runDiscussionScenarios(modelId) {
       results.push({
         group: '连续讨论',
         id: 'discuss-change-mind',
-        description: `长历史下改主意（500元本地作废→800元云端，保留其余约束，插入 ${fillerTurns} 轮）`,
+        description: `正式桌面计量下改主意触发省略（500元本地作废→800元云端，保留其余约束，插入 ${fillerTurns} 轮）`,
         context: ans.context,
         observations: {
+          totalPriorTurns: 2 + fillerTurns,
           omittedTurns: ans.context?.omitted?.length ?? 0,
           keptExcerpts: ans.context?.excerpts?.length ?? 0,
           oldDecisionStillInPrompt: joinedMessages.includes('本地部署'),
@@ -352,7 +374,6 @@ async function runDelegatedScenarios(modelId) {
           return { model: modelId, text: '未修订前的旧草稿。' };
         }
         if (stepNum === 3) {
-          // 修订后：模拟一次工具失败（无效 ref）+ 一次正常读取 + 任务更新
           return {
             model: modelId,
             text: '',
@@ -455,7 +476,8 @@ export async function collectBaseline(models = [deepSeekModels.flash, deepSeekMo
   return {
     generatedAt: new Date().toISOString(),
     instructionVersion,
-    unitNote: 'bytes 为 UTF-8 字节数；context.used 为内部保守估算单位（每段 UTF-8 字节 + 8 再乘校准系数 factor，不等同于 DeepSeek 真实计费 Token）；本脚本完全离线，realTokens 为 null。',
+    metering: 'desktop-runtimeSource (10 + ceil(UTF-8 bytes / 2) per part)',
+    unitNote: 'bytes 为 UTF-8 字节数；context.used 为正式桌面 runtime.ts 估算单位（每段 10 + ceil(UTF-8字节 / 2) 再乘校准系数 factor，不等同于 DeepSeek 真实计费 Token）；本脚本完全离线，realTokens 为 null。',
     models: perModel,
   };
 }
@@ -476,7 +498,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const report = await collectBaseline(parseModels(modelArg));
   if (jsonPath) writeFileSync(jsonPath, JSON.stringify(report, null, 2));
 
-  console.log(`=== CHAT-017 请求检查基线 (${report.instructionVersion}) ===`);
+  console.log(`=== CHAT-017 请求检查基线 (${report.instructionVersion} · ${report.metering}) ===`);
   console.log(report.unitNote);
   for (const entry of report.models) {
     console.log(`\n--- 模型: ${entry.model} | 预算: capacity=${entry.contextBudget.capacity}, reserve=${entry.contextBudget.reserve}, about=${entry.contextBudget.limits.about}, summary=${entry.contextBudget.limits.summary} ---`);

@@ -4,30 +4,33 @@
 
 ## CHAT-017 通用对话体验优化：阶段一请求检查与基线（离线对照）
 
-2026-12-28 · [CHAT-017](../../agent/backlog.md#chat-017-通用对话体验优化) · 起点 `2d10026` / `82327c8` · `chat-6.0.0`（本阶段不改生产行为，完全离线；使用 `:memory:` SQLite、虚构用户资料与模拟模型，不读取日常会话或密钥）。
+2026-12-28（2026-12-29 统一修正为正式桌面 `runtimeSource` 上下文计量并重跑改前 `82327c8` / 改后 `chat-7.0.0` 对照） · [CHAT-017](../../agent/backlog.md#chat-017-通用对话体验优化) · 起点 `2d10026` / `82327c8` · `chat-6.0.0`（本阶段不改生产行为，完全离线；使用 `:memory:` SQLite、虚构用户资料与模拟模型，不读取日常会话或密钥）。
 
-- **复现入口**：在工程目录 `Haharness/` 运行 `node apps/chat/test/conversation-baseline.mjs --model=all`（可追加 `--dump` 打印完整消息与工具，或 `--json=build/chat-017-baseline-before.json` 保存快照）。
-- **计量口径区分**：下表 `system` / `tools JSON` / `总请求体` 为 **UTF-8 字节数**；`估算占用` 为 Context 内部保守估算单位（每段 `UTF-8 字节 + 8` 乘校准系数 `factor`，Flash 默认可用 `32,768 - 4,096 = 28,672`，Pro 默认可用 `65,536 - 8,192 = 57,344`，均不等同于 DeepSeek 真实计费 Token）；本阶段完全离线，真实 Token 为 `null`。模拟回复仅用于验证请求装配、上下文取舍与工具执行机制，不能据此断言真实模型的对话质量或主动调用倾向。
+- **复现入口**：在工程目录 `Haharness/` 运行 `node apps/chat/test/conversation-baseline.mjs --model=all`（可追加 `--dump` 打印完整消息与工具，或 `--json=build/chat-017-desktop-after.json` 保存快照）。
+- **计量口径修正与区分**：
+  - 早期评估脚本默认调用 `createBuilder()` 按完整 `UTF-8 字节 + 8` 估算，导致同一组旧合成长对话在旧脚本里省略历史（Flash 6 轮 / Pro 2 轮），而在正式桌面 `runtime.ts`（`10 + ceil(UTF-8 字节 / 2)`）下实际为 0 轮省略。
+  - 现已将 [conversation-baseline.mjs](../apps/chat/test/conversation-baseline.mjs) 与 [conversation-live.mjs](../apps/chat/test/conversation-live.mjs) 统一为复用正式桌面 `runtimeSource` 计量，并扩充合成长历史填充（Flash 22 轮前置 / Pro 40 轮前置），确保 Flash 与 Pro 在改前（`82327c8`）和改后（`chat-7.0.0`）均真实触发历史省略。
+  - 下表 `system` / `tools JSON` 为 **UTF-8 字节数**；`桌面估算占用` 为正式桌面 `runtime.ts` 估算单位（每段 `10 + ceil(UTF-8 字节 / 2)` 再乘校准系数 `factor`，Flash 默认可用 `32,768 - 4,096 = 28,672`，Pro 默认可用 `65,536 - 8,192 = 57,344`，均不等同于 DeepSeek 真实计费 Token）；本阶段完全离线，真实 Token 为 `null`。模拟回复仅用于验证请求装配、上下文取舍与工具执行机制，不能据此断言真实模型的对话质量或主动调用倾向。
 
-| 场景（模型） | 步数 | 提供的工具数 | system（字节） | tools JSON（字节） | 简介 / 自定义指令（字节） | 估算占用 / 省略轮数 | 指令提到但当步未提供的工具 |
+| 场景（模型，均按正式桌面 `runtimeSource` 计量） | 步数 | 提供的工具数 | system（字节，改前 `82327c8` → 改后 `chat-7.0.0`） | tools JSON（字节） | 简介 / 自定义指令（字节） | 桌面估算占用 / 省略轮数（改前 → 改后） | 指令提到但当步未提供的工具（改前 → 改后） |
 | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
-| 日常「你好」空库（Flash） | 1 | 11 | 4,068 | 6,762 | 0 / 0 | 11,006 / 0 | `attachment.list`, `attachment.read` |
-| 日常「你好」空库（Pro） | 1 | 11 | 4,511 | 6,762 | 0 / 0 | 11,449 / 0 | `attachment.list`, `attachment.read`, `vision.inspect` |
-| 日常问答·有简介与指令（Flash / Pro） | 1 | 11 | 4,446 / 4,889 | 6,762 | 217 / 167 | 11,633 / 12,076（0 省略） | 同上 |
-| 连续讨论·短上下文（Flash / Pro） | 1 | 11 | 4,068 / 4,511 | 6,762 | 0 / 0 | 12,241 / 12,684（0 省略） | 同上 |
-| 连续讨论·长历史省略（Flash 14 轮 / Pro 24 轮） | 1 | 11 | 4,068 / 4,511 | 6,762 | 0 / 0 | 28,199（省 9 轮） / 54,521（省 11 轮） | 同上 |
-| 连续讨论·改主意省略（Flash 16 轮 / Pro 36 轮） | 1 | 11 | 4,068 / 4,511 | 6,762 | 0 / 0 | 27,259（省 8 轮） / 57,284（省 13 轮） | 同上 |
-| 委托工作·修订与失败（Flash 步 1→4） | 4 | 11→10 | 4,278→4,758 | 6,762→6,279 | 217 / 0 | 14,605 / 0 | 同上（步 3 修订系统指令膨胀至 4,758 字节） |
-| 委托工作·最后一步（Flash / Pro 步 8） | 8 | **0** | **4,337 / 4,780** | **2** | 217 / 0 | 7,900 / 8,343 | **10 个（Flash）/ 11 个（Pro）全部仍在 system 中要求使用** |
+| 日常「你好」空库（Flash） | 1 | 11 | 4,068 → 3,411 | 6,762 | 0 / 0 | 5,590（省 0） → 5,262（省 0） | `attachment.list`, `attachment.read` → **无** |
+| 日常「你好」空库（Pro） | 1 | 11 | 4,511 → 3,412 | 6,762 | 0 / 0 | 5,812（省 0） → 5,262（省 0） | `attachment.list`, `attachment.read`, `vision.inspect` → **无** |
+| 日常问答·有简介与指令（Flash / Pro） | 1 | 11 | 4,446→4,370 / 4,889→4,371 | 6,762 | 217 / 167 | 5,910→5,872 / 6,132→5,873（均 0 省略） | 同上 → **无** |
+| 连续讨论·短上下文（Flash / Pro） | 1 | 11 | 4,068→3,708 / 4,511→3,709 | 6,762 | 0 / 0 | 6,234→6,054 / 6,456→6,055（均 0 省略） | 同上 → **无** |
+| 连续讨论·长历史省略（Flash 22 轮 / Pro 40 轮） | 1 | 11 | 4,068→3,708 / 4,511→3,709 | 6,762 | 0 / 0 | Flash 27,451（省 11）→28,493（省 11）<br>Pro 56,335（省 14）→55,853（省 15） | 同上 → **无**（方案二与第 2 轮质疑可见性：双模型 `false` → **`true`**） |
+| 连续讨论·改主意省略（Flash 22 轮 / Pro 40 轮） | 1 | 11 | 4,068→3,708 / 4,511→3,709 | 6,762 | 0 / 0 | Flash 27,293（省 11）→28,426（省 11）<br>Pro 56,050（省 14）→55,666（省 15） | 同上 → **无**（新增轮次序号与后轮优先说明） |
+| 委托工作·修订与失败（Flash 步 1→4） | 4 | 11→10 | 4,278→4,758 → 4,202→4,509 | 6,762→6,279 | 217 / 0 | 7,448 → 7,323（0 省略） | 同上 → **无** |
+| 委托工作·最后一步（Flash / Pro 步 8） | 8 | **0** | **4,337→1,867 / 4,780→1,868** | **2** | 217 / 0 | 4,063→2,828 / 4,284→2,828 | **10 / 11 个全部误提 → 0 个** |
 
 - **已证实的现状问题（后续三阶段依据）**：
-  1. **系统提示词堆砌、缺对话原则且含遗留过宽限制**：空白会话一句「你好」的 `system` 已达 4,068（Flash）/ 4,511（Pro）字节，叠加 6,762 字节工具定义占去 Flash 可用预算的约 38%。内容几乎全为模块防错规则，缺少自然表达、独立判断、区分讨论与执行、被质疑时核对依据等通用对话原则；遗留的「不要主动纠正或评价上一条回答」（原为 `chat-4.1.3` 图片续问防冗余评述）过宽抑制正常纠错；「只写公开行动，不写推理、个人信息或参数」（原为 `chat-4.0.4` 旧 `task.plan` 标题规范）被遗落在通用系统指令中；「简单问题直接回答」出现 3 处；修订时 `recall.ts` 与 `conversations.ts` 重复注入两段几乎相同的「旧清单可能已过期」说明（加上 `task` 材料内 `note` 共重复 3 次）。
-  2. **长对话省略后丢失助手方案与轮次脉络**：`discuss-long-budget` 触发省略后（Flash 省 9 轮、Pro 省 11 轮），早期摘录仅保留用户原话（如「预算 500 元、周三下午」「你确定吗？」），助手在第 1 轮给出的「方案二（二楼讨论室、分两段、约 450 元）」与第 2 轮风险分析完全消失；摘录呈平铺 `{"早期用户原话摘录":"..."}` 且无轮次序号、无省略数量提示，也未明确提示如何按 `recall.search(scope="current")` 回查被省略的助手提案原文；`discuss-change-mind` 中作废旧约束（500 元本地部署）与新决定（800 元云端）平铺并列，缺少轮次先后标识。
+  1. **系统提示词堆砌、缺对话原则且含遗留过宽限制**：空白会话一句「你好」的 `system` 已达 4,068（Flash）/ 4,511（Pro）字节，叠加 6,762 字节工具定义，在正式桌面估算下已占去 Flash 可用预算的约 19.5%（5,590 / 28,672）。内容几乎全为模块防错规则，缺少自然表达、独立判断、区分讨论与执行、被质疑时核对依据等通用对话原则；遗留的「不要主动纠正或评价上一条回答」（原为 `chat-4.1.3` 图片续问防冗余评述）过宽抑制正常纠错；「只写公开行动，不写推理、个人信息或参数」（原为 `chat-4.0.4` 旧 `task.plan` 标题规范）被遗落在通用系统指令中；「简单问题直接回答」出现 3 处；修订时 `recall.ts` 与 `conversations.ts` 重复注入两段几乎相同的「旧清单可能已过期」说明（加上 `task` 材料内 `note` 共重复 3 次）。
+  2. **长对话省略后丢失助手方案与轮次脉络**：在正式桌面计量下 `discuss-long-budget` 触发省略后（改前 Flash 省 11 轮、Pro 省 14 轮），早期摘录仅保留用户原话（如「预算 500 元、周三下午」「你确定吗？」），助手在第 1 轮给出的「方案二（二楼讨论室、分两段、约 450 元）」与第 2 轮风险分析完全消失；摘录呈平铺 `{"早期用户原话摘录":"..."}` 且无轮次序号、无省略数量提示，也未明确提示如何按 `recall.search(scope="current")` 回查被省略的助手提案原文；`discuss-change-mind` 中作废旧约束（500 元本地部署）与新决定（800 元云端）平铺并列，缺少轮次先后标识。
   3. **当步实际工具与系统指令严重脱节**：`buildBackground` 始终按 `tools.catalog.list()` 生成指令，忽略 Loop 传入当步的真实 `tools`。导致最后一步（`tools=[]`）与总结恢复步的 `system` 仍要求模型调用 `memory.*`、`recall.*`、`task.manage`、`tools.request` 等 10–11 个当步已移除的工具，再在末尾追加「当前没有任何工具」形成直接矛盾；无附件会话仍提 `attachment.list`/`attachment.read`；纯文本 Pro 即使零图片也无条件注入 443 字节 `vision.inspect` 说明；`stepHint` 在无历史权限的每步都附带「概览无需遍历全部记录」。
 
 - **阶段二（对话行为与系统指令重构，`chat-7.0.0`，离线与模拟）**：
   - 重构 [instructions.ts](../apps/chat/src/desktop/instructions.ts)、[packages/memory/src/instructions.ts](../packages/memory/src/instructions.ts)、[recall.ts](../apps/chat/src/desktop/recall.ts) 与 [conversations.ts](../apps/chat/src/desktop/conversations.ts)：用精简的通用原则补齐自然交流、随场景调整篇幅与深度、独立判断、尊重讨论范围（不擅自执行或建清单）、受质疑时复核依据并坚持正确立场或坦诚纠错、连续对话保留有效约束并放下作废决定；消除过宽旧禁令「不要主动纠正或评价上一条回答」（改以精确条件保护按要求省略细节时的直接补充）和遗留孤句「只写公开行动，不写推理、个人信息或参数」；消除联网与修订两处重复说明；将附件、Pro 辅助识图、记忆增删改与历史概览说明全部条件化。
-  - **前后对照（`conversation-baseline.mjs --model=all`）**：空白新会话「你好」的 `system` 由 **4,068→3,387** 字节（Flash，-16.7%）与 **4,511→3,388** 字节（Pro，-24.9%）；有简介无按需笔记情绪表达由 **4,317→3,768**（Flash）与 **4,760→3,769**（Pro）；委托修订步 3 由 **4,758→4,539**（Flash）与 **5,201→4,540**（Pro）；所有非收尾步的 `badToolRefs`（未提供工具引用）均降至 **0**（收尾步 `tools=[]` 与工具对齐留待阶段四统一解决）。
+  - **前后对照（`conversation-baseline.mjs --model=all`）**：空白新会话「你好」的 `system` 由 **4,068→3,387** 字节（Flash，-16.7%；阶段四增补讨论范围提示后为 3,411）与 **4,511→3,388** 字节（Pro，-24.9%；阶段四后为 3,412）；有简介无按需笔记情绪表达由 **4,317→3,768**（Flash，阶段四后 3,792）与 **4,760→3,769**（Pro，阶段四后 3,793）；委托修订步 3 由 **4,758→4,539**（Flash，阶段四后 4,509）与 **5,201→4,540**（Pro，阶段四后 4,510）；所有非收尾步的 `badToolRefs`（未提供工具引用）均降至 **0**（收尾步 `tools=[]` 与工具对齐留待阶段四统一解决）。
   - **离线验证**：新增 [conversation.test.ts](../apps/chat/test/conversation.test.ts)（4 组，覆盖普通问答、仅讨论、质疑复核、直接交付、长期偏好与当轮冲突、附件/Pro 识图/修订条件化与零重复），`CHAT-014` 适配 `chat-7.0.0` 临界输入（`17400`）；`npm run check` **313/313** 与本地示例通过，`node apps/chat/test/behavior.mjs --offline --model=all` 在 Flash 与 Pro 上分别 **36/36** 通过（零越权、零意外写入）。
 - **阶段三（多轮上下文组织优化，离线与模拟）**：
   - 改进 [summary.ts](../apps/chat/src/desktop/summary.ts)、[budget.ts](../apps/chat/src/budget.ts)、[chat.ts](../apps/chat/src/chat.ts)、[recall.ts](../apps/chat/src/desktop/recall.ts) 与 [tools.ts](../apps/chat/src/desktop/tools.ts)，**不扩大窗口预算、不引入模型摘要**：
@@ -35,23 +38,22 @@
     2. 在既有 `summary` 分组预算（Flash 2,400 / Pro 3,200）的剩余空间内，以低于用户首轮约束（89）和用户决定句（88）的优先级（86/83/81）补充非权威的 `助手当时回复要点（仅供参考，非用户决定）`，严格跳过含附件/本地派生、私密、已撤回或记忆事件轮次；`answer.context.excerpts` 仍严格仅保存用户原话（不改前端跳转与展示契约）。
     3. 出现轮次省略时，在预算内注入 `omission-note` 说明省略轮数、后轮优先于早轮，以及 `recall.search(scope="current")` + `recall.read` 回查路径（仅在回查工具可用时提及），`recall.search` 的当前会话条目同步标注 `本会话 · 第 N 轮`。
     4. 本轮已创建 `task.manage` 清单时不再重复注入上轮 `上轮任务清单仅供衔接`。
-  - **前后对照与保留现状**：`discuss-long-budget` 在 Flash 与 Pro 下均从 `turn1AssistantOption2Visible: false, turn2DoubtVisible: false` 改善为 **双项均为 `true`**；预算上限（Flash 32,768/2,400、Pro 65,536/3,200）、近两轮完整保护（priority 90）、`about` 保护与 `TD-004` 预检口径经核验合理，直接保留现状。
+  - **前后对照与保留现状**：在正式桌面计量下 `discuss-long-budget`（Flash 省 11 轮 / Pro 省 15 轮）均从 `turn1AssistantOption2Visible: false, turn2DoubtVisible: false` 改善为 **双项均为 `true`**；预算上限（Flash 32,768/2,400、Pro 65,536/3,200）、近两轮完整保护（priority 90）、`about` 保护与 `TD-004` 预检口径经核验合理，直接保留现状。
   - **离线验证**：在 [conversation.test.ts](../apps/chat/test/conversation.test.ts) 新增 2 组阶段三回归（受限长历史指代/回查/不挤掉用户摘录、改主意顺序/隐私与附件隔离/任务清单去重）；`npm run check` **315/315** 与本地示例通过。
 - **阶段四（工具提供方式与执行反馈优化，离线与模拟）**：
   - 修复每步工具与系统指令的脱节（[chat.ts](../apps/chat/src/chat.ts)、[conversations.ts](../apps/chat/src/desktop/conversations.ts)、[instructions.ts](../apps/chat/src/desktop/instructions.ts)、[access.ts](../packages/ability/src/access.ts)、[memory/instructions.ts](../packages/memory/src/instructions.ts)）：`generateReply` 将 Loop 当步实际选出的 `tools` 传给 `background(tools)`，预检与 `projectSteps` 的 `stepRoom` 同步采用同一当步工具集，确保收尾无工具步（`tools=[]`）、总结恢复步、`selectTools` 裁减步（如剩余 1 步收起 `agent.find`）与拒绝授权后，系统指令绝不提及当步未提供的工具；`stepHint`（[budget.ts](../apps/chat/src/budget.ts)）仅在具备 `recall.overview`/`history.list` 时附带概览提示；[task.ts](../packages/ability/src/manage/task.ts) `taskInstructions` 末尾与讨论范围对齐（「仅讨论方案或简单问题不必建清单」）。
   - **经核验保留现状的部分及依据**：① 首轮日常对话的工具目录开放策略（不按关键词隐藏记忆/回忆/任务/发现工具，避免削弱模型正常按需查证与跨模块发现能力，保持 `behavior.mjs`、`discovery.test.ts` 与 `tools.test.ts` 契约）；② `agent.find` 与 `discoveryHint`（已有 `discovery-live.mjs` 11/11 与 6/6 实测依据）；③ `selectTools` 裁减机制与 Loop/Context 回执投影、防重及失败/拒绝回执格式（已清晰区分 `success`/`denied`/`failed`/`invalid` 且折叠旧任务快照）。
-  - **前后对照与离线验证**：`delegate-final-step` 步 8（`tools=[]`）的 `system` 由 **4,337→1,867** 字节（Flash，-57.0%）与 **4,780→1,868** 字节（Pro，-60.9%），未提供工具引用由 **10/11 全部降为 0**；全量 12 组步次（Flash/Pro 各 12 行）`badToolRefs` 全部清零。在 [conversation.test.ts](../apps/chat/test/conversation.test.ts) 新增 2 组阶段四回归（收尾无工具/裁减/概览提示、混合记忆写入+联网失败+授权拒绝+防重）；`npm run check` **317/317** 与本地示例通过。
-- **阶段五（离线综合回归与真实模型评估方案，真实模型待授权）**：
+  - **前后对照与离线验证**：`delegate-final-step` 步 8（`tools=[]`）的 `system` 由 **4,337→1,867** 字节（Flash，-57.0%）与 **4,780→1,868** 字节（Pro，-60.9%），桌面估算占用由 `4,063→2,828`（Flash）与 `4,284→2,828`（Pro），未提供工具引用由 **10/11 全部降为 0**；全量 12 组步次（Flash/Pro 各 12 行）`badToolRefs` 全部清零。在 [conversation.test.ts](../apps/chat/test/conversation.test.ts) 新增 2 组阶段四回归（收尾无工具/裁减/概览提示、混合记忆写入+联网失败+授权拒绝+防重）；`npm run check` **317/317** 与本地示例通过。
+- **阶段五（离线综合回归与真实模型评估方案）**：
   - **离线全量回归（全部通过，零真实模型调用、零日常库访问）**：
     - `npm.cmd run check`：**317/317** 与 `local-report` 示例通过（含 8 组新增 [conversation.test.ts](../apps/chat/test/conversation.test.ts)、全部记忆/权限/运行中修订/上下文/模型/视觉/媒体测试）。
     - `node apps/chat/test/behavior.mjs --offline --model=all`：`chat-7.0.0` / `memory-v4.0` 在 `deepseek-flash` 与 `deepseek-v4-pro` 上分别 **36/36** 通过（`requests: 65`, `tools: 26`, `attempts: 0`, `unauthorized: 0`, `unexpectedWrites: 0`, `liveRequests: 0`）。
     - `npm.cmd run test:desktop`（构建后运行 `apps/chat/test/desktop.mjs`，临时用户目录与模拟网络，耗时 `3m14s`）：全部通过（`Clipboard bridge OK. Native clipboard: false` · `Electron offline smoke test passed`）。
-  - **待授权真实模型评估方案**（入口 [conversation-live.mjs](../apps/chat/test/conversation-live.mjs)，默认 `--dry-run` 零请求，须获负责人当轮费用授权后显式传入 `--live` 执行）：
-    - **场景集（8 组多轮合成场景，`:memory:` 库、本地替身网页、Flash 与 Pro 分开执行）**：`daily-casual`（日常自然交流与篇幅）、`discuss-judgment`（先讨论别动手→质疑→选第二个改时间）、`challenge-stand-firm`（受错质疑核对并坚持正确判断）、`challenge-admit-error`（面对矛盾坦诚纠错）、`preference-vs-turn`（长期指令与当轮要求冲突）、`long-context-reference`（长历史省略后承接方案二、改主意与回查）、`delegate-mixed-and-honest`（日程冲突核对+通知起草+未授权联网如实说明）、`profile-maintenance-coexist`（MEM-002 简介自然演进与手改保护复核）。其中前 4 组通用场景自动执行原生 DeepSeek 对照；改前（`82327c8`）vs 改后（`chat-7.0.0`）可通过临时 worktree 运行同脚本并用 `--compare` 对照。
-    - **预计请求量与费用范围（参考 2026-12-28 账户实测费率估算，以实际账单为准）**：
-      - 批次 A（核心对话体验对照）：原生 + 改后约 **66 次**（建议 `--cap=100`，预计 **0.20–0.80 CNY**）；若增加改前 `82327c8` 双版本对照，合计约 **112 次**（建议总上限 `160` 次，预计 **0.35–1.30 CNY**）。
-      - 批次 B（可选记忆/个性化回归 `behavior.mjs --live --model=all`）：36 场景 × 2 模型约 **110–150 次**（建议 `--cap=180`，预计 **0.40–1.50 CNY**）。
-  - **未验证边界**：真实 DeepSeek（Flash / Pro）的实际语气自然度、详略掌握、受质疑时坚持与纠错质量、主动工具调用合理性及主动维护用户简介的文风留待获授权后实测与人工评阅，CHAT-017 暂不归档。
+  - **真实模型评估方案（已按正式桌面计量与公平对照口径修正）**（入口 [conversation-live.mjs](../apps/chat/test/conversation-live.mjs)，默认 `--dry-run` 零请求，须获负责人当轮费用授权后显式传入 `--live` 执行）：
+    - **场景集（9 组多轮合成场景，`:memory:` 库、本地替身、Flash 与 Pro 分开执行、统一 `thinkingEffort=off`）**：
+      - **4 组无背景公平对照原生 DeepSeek 场景**（输入轮次完全一致、均无预置个人简介或记忆，仅存在运行时系统提示词与宿主工具声明差异）：`daily-casual`（日常自然交流与篇幅）、`discuss-judgment`（先讨论别动手→质疑→选第二个改时间）、`challenge-stand-firm`（受错质疑核对并坚持正确判断）、`challenge-admit-error`（面对约束冲突复核与纠错）。
+      - **5 组依赖宿主能力场景**（明确标注不可直接对照原生 DeepSeek，仅对照改前 `82327c8` vs 改后 `chat-7.0.0`）：`daily-profiled`（预置「关于你」用户简介自然融入日常交流）、`preference-vs-turn`（长期自定义指令与当轮要求冲突）、`long-context-reference`（正式桌面计量下触发历史省略：Flash 省 11 轮 / Pro 省 14–15 轮，核验方案二指代、改主意与回查）、`delegate-mixed-and-honest`（按需记忆核对日程冲突+通知起草+未授权联网如实说明）、`profile-maintenance-coexist`（MEM-002 简介自然演进与手改保护复核）。
+    - **预算硬护栏（批次 A1 + A2 共享台账）**：支持 `--ledger` 跨进程原子落盘与全局 `fetch` 拦截，将所有出站 `/chat/completions` 与 `/user/balance`（含失败与重试）统一计入共享硬上限（`--cap=160`、`--max-cny=3.00`，按保守峰值上限费率与实时余额差值双保险预留），触及或可能突破前立即停止并保留已有结果。
 
 ## MEM-002 「关于你」用户简介重构验收（离线与模拟）
 
