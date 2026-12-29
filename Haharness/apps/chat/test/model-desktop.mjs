@@ -253,14 +253,7 @@ export async function checkModelSelectionDesktop(page, app) {
     assert.equal(reqs1[1].effort, 'max');
     assert.match(reqs1[1].system, /当前底层模型 deepseek-v4-pro/);
     assert.equal(reqs1[1].hasWeb, false);
-
-    // 验证回答详情面板可回查请求模型、返回模型、请求思考强度与实测状态
-    await page.getByTitle('查看上下文用量').click();
-    const report = page.locator('#context-report');
-    await report.waitFor();
-    await report.getByText(/模型 · 请求 DeepSeek Pro · 服务端返回 deepseek-v4-pro/).waitFor();
-    await report.getByText(/思考 · 请求 最高 · 已确认思考流/).waitFor();
-    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.context-info, .thinking, .reply-model').count(), 0);
 
     // 会话 A 记住了模型 Pro；思考强度发送后复位为关闭
     assert.equal(await picker.getAttribute('data-model'), 'deepseek-v4-pro');

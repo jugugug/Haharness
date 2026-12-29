@@ -97,10 +97,10 @@ export async function checkWorkspace(page, app, profile) {
   const toc = page.locator('.reading');
   assert.equal(await fold.innerText(), '');
   assert.ok(await actions.locator('.icon svg').evaluateAll((icons) =>
-    icons.length === 5 && icons.every((icon) => icon.getBoundingClientRect().width <= 13)));
+    icons.length === 4 && icons.every((icon) => icon.getBoundingClientRect().width <= 13)));
   const replyTitles = await actions.locator('> button').evaluateAll((btns) => btns.map((b) => b.title));
   assert.match(replyTitles[0] ?? '', /^(?:复制回复|已复制)$/);
-  assert.deepEqual(replyTitles.slice(1), ['朗读回答', '重新生成', '更多操作', '收起回答']);
+  assert.deepEqual(replyTitles.slice(1), ['朗读回答', '重新生成', '收起回答']);
   assert.ok(await toc.locator('summary').evaluate((e) => {
     const style = getComputedStyle(e);
     return e.textContent === '目录' && style.fontFamily.includes('Noto Serif SC') &&
@@ -214,6 +214,9 @@ export async function checkDocuments(page, app) {
   assert.match(data[1].image_url.url, /^data:image\/jpeg;base64,/);
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();
+  assert.doesNotMatch(await page.locator('.markdown').first().innerText(), /【资料\d+】/);
+  assert.equal(await page.locator('.source-links, .context-info').count(), 0);
+  await page.locator('.inline-cite').first().waitFor();
   await input.fill('再看一下最后一页，图形是什么颜色？');
   await app.evaluate(() => { globalThis.rich = '是**绿色**。'; });
   await input.press('Enter');
@@ -221,21 +224,10 @@ export async function checkDocuments(page, app) {
   assert.match((await app.evaluate(() => globalThis.questions.at(-1)))[1].image_url.url, /^data:image\/jpeg/);
   await app.evaluate(() => globalThis.finish());
   await page.locator('article').last().getByTitle('复制回复').waitFor();
-  await page.getByText('已重新附带').waitFor();
+  assert.equal(await page.locator('.source-links, .context-info').count(), 0);
   await page.screenshot({ path: 'build/desktop-reuse.png', scale: 'css' });
-  const usage = page.getByTitle('查看上下文用量');
-  assert.equal(await usage.count(), 1);
-  assert.match(await usage.innerText(), /上下文 · 预计 .+ \/ .+/);
-  assert.ok(await usage.evaluate((el) => el.getBoundingClientRect().top >= document.querySelector('.composer').getBoundingClientRect().bottom));
-  await usage.click();
-  const rounds = page.getByLabel('查看轮次');
-  await rounds.waitFor();
-  assert.match(await rounds.locator('option:checked').innerText(), /第 2 轮/);
-  await rounds.selectOption({ index: 0 });
-  assert.match(await rounds.locator('option:checked').innerText(), /第 1 轮/);
-  await page.keyboard.press('Escape');
-  await page.locator('#context-report').waitFor({ state: 'hidden' });
-  await page.locator('.source-links button').last().click();
+  await page.locator('article').first().locator('.sources-panel summary', { hasText: /来源 · 2/ }).click();
+  await page.locator('article').first().locator('.sources-panel .source-jump').last().click();
   await page.locator('.reference[open] img').waitFor();
   await page.locator('.reference[open]').evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
   await page.screenshot({ path: 'build/desktop-sources.png', scale: 'css' });
@@ -264,14 +256,8 @@ export async function checkDocuments(page, app) {
     await app.evaluate(() => globalThis.finish());
     await last.getByTitle('复制回复').waitFor();
   }
-  const summary = page.locator('#context-report');
-  await usage.click();
-  await summary.getByText(/原话摘录.*只做本地版/).waitFor();
-  await summary.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: 'build/desktop-context.png', scale: 'css' });
-  await summary.getByText(/原话摘录.*只做本地版/).click();
-  await summary.waitFor({ state: 'hidden' });
-  assert.ok(await page.locator('article').first().evaluate((el) => el.getBoundingClientRect().bottom > 0));
+  assert.equal(await page.locator('.context-info, #context-report').count(), 0);
+  await page.locator('.question').first().scrollIntoViewIfNeeded();
   await page.locator('.question').first().evaluate((node) => {
     const range = document.createRange();
     range.selectNodeContents(node);

@@ -157,7 +157,8 @@ aside + main:not([inert]) { margin-left: 0; }
 .column { width: min(744px, calc(100% - 68px)); margin-inline: auto; }
 .start .column { width: min(700px, calc(100% - 68px)); }
 .intro { margin: 0 0 24px; font: 500 30px/1.2 var(--wordmark); letter-spacing: -.56px; color: var(--accent); user-select: none; }
-.write-area { flex: none; padding-top: 8px; }
+.write-area { flex: none; padding: 8px 0 14px; }
+.start .write-area { padding-bottom: 0; }
 .composer {
   padding: 11px 11px 10px; border: 1px solid var(--rule); border-radius: 17px;
   background: linear-gradient(175deg, color-mix(in srgb, var(--paper) 16%, transparent), transparent 64%), var(--well);
@@ -306,14 +307,9 @@ textarea::placeholder { color: var(--muted); }
 .mp-option-text small { font-size: 11px; color: var(--secondary); line-height: 1.35; }
 .mp-option-check { width: 15px; height: 15px; flex: none; color: var(--accent); }
 
-.reply-model {
-  display: inline-block; margin-right: 8px; padding: 0 6px; border-radius: 5px;
-  background: var(--tint); color: var(--secondary); font: 11.5px/18px var(--sans);
-}
 button.send { flex: none; width: 29px; height: 29px; border-radius: 50%; color: var(--paper); background: var(--accent); }
 button.send:hover:not(:disabled) { background: var(--secondary); }
 button.send:disabled { opacity: .44; }
-footer { margin: 5px auto 9px; min-height: 22px; font-size: 11.5px; line-height: 17px; color: var(--muted); }
 .transcript { flex: 1; min-height: 80px; position: relative; }
 .viewport { overflow-y: auto; height: 100%; padding: clamp(22px, 4.25vh, 56px) 0 18px; scrollbar-gutter: stable both-edges; }
 .question {
@@ -321,21 +317,8 @@ footer { margin: 5px auto 9px; min-height: 22px; font-size: 11.5px; line-height:
   white-space: pre-wrap; width: fit-content; max-width: 86%; overflow-wrap: anywhere;
 }
 article + article { margin-top: clamp(23px, 3.7vh, 41px); }
-.tool-log { display: block; font-size: 13px; color: var(--secondary); margin: 8px 0; line-height: 1.65; }
-.tool-log summary { cursor: pointer; width: fit-content; }
-.tool-step, .tool-source { display: flex; align-items: center; gap: 9px; margin: 8px 0 8px 12px; overflow-wrap: anywhere; }
-.tool-step { padding: 4px 10px; margin-left: 4px; border-left: 1px solid var(--border); }
-.tool-step strong { font-weight: 500; color: var(--text); flex-shrink: 0; }
-.tool-step span { margin-left: 4px; color: var(--secondary); }
-.tool-step time { margin-left: auto; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 12px; }
-.tool-log .lucide, .web-option .lucide { width: 15px; height: 15px; }
-.tool-ok { color: var(--secondary); }
-.tool-spin { animation: tool-spin 1s linear infinite; }
-@keyframes tool-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .tool-spin { animation: none; } }
-.tool-source { padding: 8px 10px; background: var(--side); border-radius: 10px; }
-.tool-source strong { color: var(--text); font-weight: 500; }
-.tool-source .icon { margin-left: auto; }
+.web-option .lucide { width: 15px; height: 15px; }
+.reply-effect { display: block; margin-top: 8px; font-size: 12px; line-height: 18px; color: var(--secondary); }
 .markdown { overflow-wrap: anywhere; }
 .markdown :is(h1,h2,h3,h4,h5,h6) { color: var(--accent); margin: 1.25em 0 .52em; font: 600 1.09em/1.5 var(--sans); }
 .markdown :is(h1,h2) { margin: 1em 0 .48em; font: 650 1.48em/1.42 var(--serif); letter-spacing: .015em; }
@@ -427,16 +410,6 @@ dialog p { color: var(--secondary); overflow-wrap: anywhere; }
   border: 1px solid var(--border); background: var(--paper); color: var(--text);
 }
 .rollback-actions button:not(.icon):hover:enabled { background: var(--tint); }
-.reply-menu {
-  position: fixed; z-index: 30; min-width: 152px; padding: 4px;
-  background: var(--float); color: var(--text); border: 1px solid var(--rule);
-  border-radius: 10px; box-shadow: 0 6px 24px #0002;
-}
-.reply-menu button {
-  width: 100%; justify-content: flex-start; gap: 8px; padding: 6px 10px;
-  font-size: 12.5px; color: var(--text); border-radius: 7px; white-space: nowrap;
-}
-.reply-menu .lucide { width: 14px; height: 14px; color: var(--secondary); }
 .action-feedback { font-size: 12px; color: var(--secondary); margin-left: 6px; }
 .action-feedback.error { color: var(--error); }
 article button:disabled, .reply-actions .icon:disabled, .message-dialog button:disabled { opacity: .38; }

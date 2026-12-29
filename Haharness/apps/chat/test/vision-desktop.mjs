@@ -114,11 +114,7 @@ export async function checkVisionDesktop(page, app) {
     assert.equal(proReqs[2].model, 'deepseek-v4-pro');
     assert.equal(proReqs[2].hasImageContent, false);
 
-    await page.locator('.run-log summary').click();
-    await page.locator('.aux-badge').getByText(/辅助 · DeepSeek Flash/).waitFor();
-    await page.getByTitle('查看上下文用量').click();
-    await page.locator('#context-report').getByText(/辅助服务 · DeepSeek Flash/).waitFor();
-    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('.run-log, .aux-badge, .context-info, #context-report').count(), 0);
   } finally {
     await app.evaluate(() => {
       if (globalThis.v3OriginalFetch) {

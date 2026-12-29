@@ -289,22 +289,7 @@ try {
   await page.getByTitle('替换后的问题').click();
   await page.getByText('上次生成已中断').waitFor();
   assert.equal(await page.locator('article').count(), 3);
-  // CHAT-008: 意外中断重开后 run_trace 缺失，通过更多菜单回退复制脱敏诊断摘要
-  await app.evaluate(({ clipboard }) => {
-    const saved = clipboard.writeText;
-    clipboard.writeText = async (s) => { globalThis.interruptedDiag = s; };
-    globalThis.restoreInterruptedDiag = () => { clipboard.writeText = saved; };
-  });
-  try {
-    const interruptedArt = page.locator('article').last();
-    await interruptedArt.locator('.reply-actions .more-actions').click();
-    await page.getByRole('menuitem', { name: '复制诊断信息' }).click();
-    await interruptedArt.locator('.reply-actions .action-feedback').filter({ hasText: '已复制诊断摘要' }).waitFor();
-    const parsed = JSON.parse(await app.evaluate(() => globalThis.interruptedDiag));
-    assert.equal(parsed.summaryOnly, true);
-    assert.equal(parsed.phase, 'cancelled');
-    assert.doesNotMatch(JSON.stringify(parsed), /中断测试|流式回复/);
-  } finally { await app.evaluate(() => globalThis.restoreInterruptedDiag()); }
+  assert.equal(await page.locator('.reply-actions .more-actions').count(), 0);
   await page.getByText('继续生成', { exact: true }).click();
   await page.locator('article').last().locator('.markdown strong').nth(1).waitFor();
   await page.keyboard.press('Control+n');
@@ -326,13 +311,13 @@ try {
   assert.equal(await page.locator('.web-hint').count(), 0);
   await page.getByLabel('消息', { exact: true }).fill('联网查询工具设计');
   await page.getByTitle('发送消息 (Enter)').click();
-  await page.getByText('获得 1 个网页来源').waitFor();
   await page.locator('.markdown strong').waitFor();
   assert.equal(await web.getAttribute('aria-pressed'), 'false');
   await app.evaluate(() => globalThis.finish());
-  await page.getByText(/工具调用 · 1 次/).click();
-  await page.getByText(/网页来源 · 1/).click();
-  await page.getByText(/example.org\/haharness/).waitFor();
+  await page.getByTitle('复制回复').waitFor();
+  assert.equal(await page.locator('.tool-log, .run-log, .evidence, .memory-event, .context-info').count(), 0);
+  await page.locator('.sources-panel summary', { hasText: /参考网页 · 1/ }).click();
+  await page.locator('.sources-panel').getByText(/example\.org/).waitFor();
   await page.getByTitle('复制网址').waitFor();
   await app.evaluate(({ clipboard }) => {
     const saved = clipboard.writeText;
@@ -356,27 +341,25 @@ try {
   await page.getByLabel('消息', { exact: true }).fill('联网查询工具设计');
   await page.getByTitle('发送消息 (Enter)').click();
   const last = page.locator('article').last();
-  await last.getByText('执行中').waitFor();
+  await page.getByTitle('停止生成').waitFor();
+  await page.waitForTimeout(150);
   await page.getByTitle('停止生成').click();
   await last.getByText('已停止生成').waitFor();
   assert.equal(await app.evaluate(() => globalThis.webStopped), true);
-  await last.locator('.tool-log summary').click();
-  await last.getByText('未完成', { exact: true }).waitFor();
+  assert.equal(await last.locator('.tool-log, .run-log').count(), 0);
   await app.evaluate(() => { globalThis.pauseWeb = false; });
   await page.keyboard.press('Control+n');
   await page.locator('h1').waitFor();
   await web.click();
   await page.getByLabel('消息', { exact: true }).fill('大家都喊我青禾，查一下工具设计。');
   await page.getByTitle('发送消息 (Enter)').click();
-  await page.getByText('获得 1 个网页来源').waitFor();
   await page.locator('.markdown strong').waitFor();
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();
-  await page.getByText(/工具调用 · 2 次/).click();
-  await page.getByText(/网页来源 · 1/).click();
-  await page.locator('.memory-event').getByText('查看').waitFor();
+  assert.equal(await page.locator('.tool-log, .run-log, .memory-event, .memory-info').count(), 0);
+  await page.locator('.sources-panel summary', { hasText: /参考网页 · 1/ }).click();
   await page.screenshot({ path: 'build/desktop-memory-tools.png', scale: 'css' });
-  await page.locator('.memory-event').getByText('查看').click();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.locator('.about-bio', { hasText: /青禾/ }).waitFor();
   await page.getByRole('button', { name: '编辑', exact: true }).click();
   await page.getByLabel('关于你', { exact: true }).fill('用户希望被称为小竹。');
@@ -416,7 +399,8 @@ try {
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await page.getByLabel('搜索对话').fill('找出花灯展台');
   await page.locator('.hit').first().click();
-  await page.getByText('候选 5 · 已读 2 · 明确引用 1').waitFor();
+  assert.equal(await page.locator('.evidence, .run-log, .task-panel').count(), 0);
+  await page.locator('.sources-panel summary', { hasText: /来源 · 1/ }).waitFor();
   await page.locator('.revision-user .question').getByText('仅报告第一条号码，标明出处。').waitFor();
   await checkWhileWriting(page, app);
   await checkMentions(page,app);
@@ -542,9 +526,10 @@ async function checkMentions(page,app) {
   await page.keyboard.insertText('联网查询工具设计');
   await input.press('Enter');
   await page.locator('.markdown strong').nth(5).waitFor();
-  await page.locator('.research-progress').getByText(/网页来源 1/).waitFor();
+  assert.equal(await page.locator('.research-progress').count(), 0);
   await app.evaluate(()=>globalThis.finish());
   await page.getByTitle('复制回复').nth(5).waitFor();
+  await page.locator('article').nth(5).locator('.sources-panel summary', { hasText: /参考网页 · 1/ }).waitFor();
   await input.fill('下一条');
   await input.press('Shift+Enter');
   await page.keyboard.insertText('@深度');

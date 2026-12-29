@@ -116,9 +116,9 @@ export async function checkMediaDesktop(page, app) {
     assert.ok(webCalls.some((c) => c.kind === 'search:text'));
     assert.ok(webCalls.some((c) => c.kind === 'fetch'));
     assert.ok(webCalls.filter((c) => c.kind === 'chat').every((c) => c.model === 'deepseek-v4-pro'));
-    await page.locator('.run-log summary').click();
-    await page.locator('.aux-badge').getByText(/DeepSeek Search/).waitFor();
-    await page.locator('.aux-badge').getByText(/DeepSeek Fetch/).waitFor();
+    assert.equal(await page.locator('.run-log, .aux-badge').count(), 0);
+    await page.locator('.sources-panel summary', { hasText: /来源 · 1/ }).click();
+    await page.locator('.sources-panel').getByText('独立搜索结果页').waitFor();
 
     // 2. 以图搜图：显式确认（先取消确认无外发 -> 再确认搜图 -> 零第三方 <img> -> 添为文字引用）
     await app.evaluate(() => { globalThis.s4Calls = []; });

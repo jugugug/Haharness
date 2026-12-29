@@ -336,11 +336,7 @@ export async function checkComposerStability(page, app) {
       const atBottom = await composerMetrics(page);
       await web.click();
       assertStable(atBottom, await composerMetrics(page), tag + ' 底部开启联网');
-      const usage = page.getByTitle('查看上下文用量');
-      await usage.click();
-      await page.locator('#context-report:popover-open').waitFor();
-      await page.keyboard.press('Escape');
-      await page.locator('#context-report').waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('.context-info, #context-report').count(), 0);
       await web.click();
       assertStable(atBottom, await composerMetrics(page), tag + ' 底部关闭联网');
 

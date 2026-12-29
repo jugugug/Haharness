@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Bookmark, ChevronRight, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import type { Category, ClearScope, Message, Mutation, Note, NotebookState, Reference, Section, Thread } from '../src/desktop/protocol.js';
+import { BookOpen, ChevronRight, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import type { Category, ClearScope, Mutation, Note, NotebookState, Reference, Thread } from '../src/desktop/protocol.js';
 import { categories, memoryCategories } from '../src/desktop/protocol.js';
 import { ModelSettings } from './model-settings.js';
 import './memory.css';
@@ -32,39 +32,6 @@ export function Source({ source }: { source: Reference }) {
   return <button className="source" title={(revText ?? question.content).slice(0, 140)} onClick={() => nav.visit(source)}>
     <BookOpen/><span>{thread.title}</span><ChevronRight/>
   </button>;
-}
-
-export function MemoryInfo({ reply }: { reply: Message }) {
-  const nav = useContext(MemoryNavigation)!;
-  const [undo, setUndo] = useState<Record<string, string>>({});
-  const changes: { label: string; added?: string; section?: Section; forgotten?: boolean }[] =
-    reply.memoryChanges ?? (reply.memoryEvent ? [{ label: reply.memoryEvent, ...(reply.addedNote && { added: reply.addedNote }) }] : []);
-  const references = reply.evidence ? [] : reply.references ?? [];
-  async function revert(id: string) {
-    const feedback = (message: string) => setUndo((previous) => ({ ...previous, [id]: message }));
-    try {
-      const state = await window.chat.notebook();
-      const note = state.notes.find((n) => n.id === id);
-      if (!note || note.source?.message !== reply.parent || note.updated > reply.updated) {
-        feedback('记忆已变化');
-        return;
-      }
-      await window.chat.change(state.revision, { type: 'delete', id });
-      feedback('已撤销');
-    } catch { feedback('未能撤销'); }
-  }
-  if (!reply.memoryEvent && !references.length) return null;
-  return <div className="memory-info">
-    {changes.map(({ label, added, section }, i) => <div key={i} className="memory-event">
-      <Bookmark/>{(added && undo[added]) || label}
-      <button onClick={() => nav.open(section === 'about' || label.includes('关于你') ? '个性化' : '记忆')}>查看</button>
-      {added && !undo[added] && <button disabled={reply.status === 'generating'} onClick={() => void revert(added)}>撤销</button>}
-    </div>)}
-    {!!references.length && <details>
-      <summary>历史关联记录 · {new Set(references.map((r) => r.thread)).size} 个历史对话</summary>
-      {references.map((r) => <Source key={r.message} source={r}/>)}
-    </details>}
-  </div>;
 }
 
 const tabs: Tab[] = ['个性化', '记忆', '模型', '通用'];

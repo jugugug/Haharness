@@ -141,10 +141,8 @@ export async function checkStage5Desktop(page, app) {
     assert.equal(chatCall?.offeredWeb, false);
     assert.equal(chatCall?.hasResponseFormat, false);
 
-    // 2. 上下文报告展示 KV Cache 命中/未命中统计
-    await page.getByTitle('查看上下文用量').click();
-    await page.locator('#context-report').getByText(/服务端缓存 · 命中 128 · 未命中 52 tokens/).waitFor();
-    await page.keyboard.press('Escape');
+    // 2. Chat 中不展示上下文用量或缓存统计面板
+    assert.equal(await page.locator('.context-info, #context-report').count(), 0);
 
     // 3. 主动朗读回答：取消零外发 -> 失败重试 -> 确认只发送可见正文（不含内部思考）-> 停止朗读
     await app.evaluate(() => { globalThis.s5Calls = []; globalThis.s5FailTtsOnce = true; });

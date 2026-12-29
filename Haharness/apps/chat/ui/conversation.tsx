@@ -1,15 +1,14 @@
-import { EvidenceList, RunLog } from './execution.js';
-import { Fragment, useCallback, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { MemoryInfo } from './memory.js';
-import { Body, Link, useAnswer, type Locate } from './answers.js';
+import { Fragment, useCallback, useContext, useMemo, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { MemoryNavigation, Source } from './memory.js';
+import { Body, Link, useAnswer, type InlineCitation, type Locate } from './answers.js';
 import { Prompt, Question } from './mentions.js';
 import { defaultModelId, draftEffort, draftModel, Materials, payload, type SelectParts, type Draft, type DraftMention } from './drafts.js';
 import { ModelEffortPicker } from './model-picker.js';
 import { SpeakControls, VoiceInputPanel } from './voice.js';
-import { ArrowDown, ArrowUp, Check, Copy, Ellipsis, Globe, ListPlus,
+import { ArrowDown, ArrowUp, Check, Copy, FileText, Globe, ListPlus,
   Mic, Pencil, Play, Plus, Quote, RotateCcw, Square } from 'lucide-react';
 import {
+  publicUrl,
   revisionsOf,
   type Annotation,
   type DeepSeekModelId,
@@ -18,8 +17,8 @@ import {
   type Action,
   type Material,
   type ModelOption,
-  type Progress,
   type ReasoningEffort,
+  type Reference,
   type Revision,
   type Segment,
 } from '../src/desktop/protocol.js';
@@ -49,24 +48,6 @@ export interface QueuedItem {
   reason?: string;
 }
 
-function diagnosticSummary(run: Progress): string | undefined {
-  if (!run.id) return undefined;
-  return JSON.stringify({
-    summaryOnly: true,
-    id: run.id,
-    step: run.step,
-    phase: run.phase,
-    ...(run.elapsed !== undefined && { elapsed: run.elapsed }),
-    ...(run.failure && { failure: run.failure }),
-    ...(run.recovery && { recovery: run.recovery }),
-    ...(run.resumed && { resumed: run.resumed }),
-    ...(run.applied !== undefined && { applied: run.applied }),
-    ...(run.research && { research: run.research }),
-    ...(run.excess?.length && { excess: run.excess }),
-    ...(run.rounds?.length && { rounds: run.rounds }),
-  }, null, 2);
-}
-
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [state, setState] = useState('');
   useEffect(() => {
@@ -85,98 +66,190 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   </>;
 }
 
-function MoreMenu({ run }: { run: Progress }) {
-  const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number }>({ left: 0, top: 0 });
-  const [feedback, setFeedback] = useState<{ text: string; error: boolean } | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+type ReplySourceItem =
+  | { kind: 'web'; key: string; url: string; title: string }
+  | { kind: 'file'; key: string; domId: string; title: string; location?: string | undefined; open: () => void }
+  | { kind: 'history'; key: string; ref: Reference; title: string };
 
-  useEffect(() => {
-    if (!feedback) return;
-    const timer = setTimeout(() => setFeedback(null), 2400);
-    return () => clearTimeout(timer);
-  }, [feedback]);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = () => setOpen(false);
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (target && (menu.current?.contains(target) || trigger.current?.contains(target))) return;
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-        trigger.current?.focus();
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('resize', close);
-    window.addEventListener('scroll', close, true);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', close);
-      window.removeEventListener('scroll', close, true);
-    };
-  }, [open]);
-
-  function toggle() {
-    if (open) { setOpen(false); return; }
-    const rect = trigger.current?.getBoundingClientRect();
-    if (!rect) return;
-    const width = 156;
-    const menuHeight = 44;
-    const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.left));
-    const flipUp = window.innerHeight - rect.bottom < menuHeight + 12 && rect.top > menuHeight + 12;
-    setPos(flipUp
-      ? { left, bottom: Math.max(8, window.innerHeight - rect.top + 4) }
-      : { left, top: Math.min(window.innerHeight - menuHeight - 8, Math.max(8, rect.bottom + 4)) });
-    setOpen(true);
+function openAttachmentElement(domId: string) {
+  const el = document.getElementById(domId);
+  if (!el) return;
+  if (el instanceof HTMLDetailsElement) el.open = true;
+  else {
+    const details = el.querySelector<HTMLDetailsElement>('details');
+    if (details) details.open = true;
   }
+  el.scrollIntoView({ block: 'center' });
+}
 
-  async function copyDiagnostic() {
-    setOpen(false);
-    if (!run.id) {
-      setFeedback({ text: '无可用诊断信息', error: true });
-      return;
-    }
-    try {
-      const full = await window.chat.diagnostic(run.id);
-      if (full) {
-        await window.chat.copyText(full);
-        setFeedback({ text: '已复制诊断信息', error: false });
+function useReplySources(user: Message, reply: Message) {
+  const nav = useContext(MemoryNavigation)!;
+  return useMemo(() => {
+    const revisions = revisionsOf(reply);
+    const citations = new Map<string, InlineCitation>();
+    const cited: ReplySourceItem[] = [];
+    const seen = new Set<string>();
+    let badgeSeq = 0;
+
+    const visible = reply.content.replace(/```[\s\S]*?```|`[^`]*`/g, '');
+    const citedMaterialNums = new Set(Array.from(visible.matchAll(/【资料(\d+)】/g), (m) => Number(m[1])));
+
+    const allMaterials: { domId: string; title: string; location?: string | undefined }[] = [
+      ...(user.materials ?? []).map((m, i) => ({ domId: `${user.id}-${i}`, title: m.title, location: m.location })),
+      ...revisions.flatMap((rev) =>
+        (rev.materials ?? []).map((m, i) => ({ domId: `${user.id}-${rev.id}-${i}`, title: m.title, location: m.location }))),
+      ...(reply.reused ?? []).map((m) => ({
+        domId: m.revision ? `${m.source}-${m.revision}-${m.index}` : `${m.source}-${m.index}`,
+        title: m.title,
+        location: m.location,
+      })),
+    ];
+
+    allMaterials.forEach((m, idx) => {
+      const num = idx + 1;
+      const key = `资料${num}`;
+      if (reply.detached) {
+        citations.set(key, { key });
         return;
       }
-      const summary = diagnosticSummary(run);
-      if (!summary) {
-        setFeedback({ text: '无可用诊断信息', error: true });
-        return;
+      const open = () => openAttachmentElement(m.domId);
+      if (citedMaterialNums.has(num)) {
+        const badge = ++badgeSeq;
+        const label = m.location ? `查看文件：${m.title} · ${m.location}` : `查看文件：${m.title}`;
+        citations.set(key, { key, badge, label, onOpen: open });
+        if (!seen.has('file:' + m.domId)) {
+          seen.add('file:' + m.domId);
+          cited.push({ kind: 'file', key: 'file:' + m.domId, domId: m.domId, title: m.title, location: m.location, open });
+        }
+      } else {
+        citations.set(key, { key });
       }
-      await window.chat.copyText(summary);
-      setFeedback({ text: '已复制诊断摘要', error: false });
-    } catch {
-      setFeedback({ text: '复制诊断信息失败', error: true });
-    }
-  }
+    });
 
-  return <>
-    <button ref={trigger} type="button" className="icon more-actions" title="更多操作" aria-label="更多操作"
-      aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
-      <Ellipsis/>
-    </button>
-    {open && createPortal(<div ref={menu} className="reply-menu" role="menu" aria-label="更多回答操作"
-      style={{ left: pos.left, ...(pos.top !== undefined ? { top: pos.top } : { bottom: pos.bottom }) }}>
-      <button type="button" role="menuitem" onClick={() => void copyDiagnostic()}>
-        <Copy/>复制诊断信息
-      </button>
-    </div>, document.body)}
-    {feedback && <small className={'action-feedback' + (feedback.error ? ' error' : '')}
-      role={feedback.error ? 'alert' : 'status'}>{feedback.text}</small>}
-  </>;
+    const locatableRef = (ref?: Reference) => {
+      if (!ref) return undefined;
+      const thread = nav.threads.find((t) => t.id === ref.thread);
+      const msg = thread?.messages.find((m) => m.id === ref.message);
+      if (!thread || !msg) return undefined;
+      if (ref.updated !== undefined && msg.updated !== ref.updated) return undefined;
+      return thread;
+    };
+
+    for (const ev of reply.evidence ?? []) {
+      if (ev.kind === 'note') {
+        if (ev.ref) citations.set(ev.ref, { key: ev.ref });
+        continue;
+      }
+      if (ev.kind === 'history') {
+        const ref = reply.references?.find((r) => r.message === ev.id);
+        const thread = locatableRef(ref);
+        if (ev.cited && ref && thread) {
+          const badge = ev.ref ? ++badgeSeq : undefined;
+          if (ev.ref) {
+            citations.set(ev.ref, {
+              key: ev.ref,
+              badge,
+              label: `查看历史来源：${thread.title}`,
+              onOpen: () => nav.visit(ref),
+            });
+          }
+          if (!seen.has('history:' + ref.message)) {
+            seen.add('history:' + ref.message);
+            cited.push({ kind: 'history', key: 'history:' + ref.message, ref, title: thread.title });
+          }
+        } else if (ev.ref) {
+          citations.set(ev.ref, { key: ev.ref });
+        }
+      }
+    }
+
+    const pageByUrl = new Map<string, { url: string; title: string }>();
+    for (const p of reply.pages ?? []) {
+      const normalized = publicUrl(p.url);
+      if (normalized && !pageByUrl.has(normalized)) {
+        pageByUrl.set(normalized, { url: normalized, title: p.title || normalized });
+      }
+    }
+    const pushWeb = (target: ReplySourceItem[], rawUrl: string, fallbackTitle?: string) => {
+      const normalized = publicUrl(rawUrl);
+      if (!normalized || seen.has('web:' + normalized)) return;
+      seen.add('web:' + normalized);
+      const matched = pageByUrl.get(normalized);
+      target.push({
+        kind: 'web',
+        key: 'web:' + normalized,
+        url: normalized,
+        title: matched?.title || fallbackTitle || new URL(normalized).host,
+      });
+    };
+
+    const webEvidence = (reply.evidence ?? []).filter((e) => e.kind === 'web');
+    if (webEvidence.length > 0) {
+      for (const ev of webEvidence) {
+        if (ev.cited) pushWeb(cited, ev.id);
+      }
+    } else if (pageByUrl.size > 0) {
+      const linkedUrls = new Set(Array.from(visible.matchAll(/\]\((https?:\/\/[^\s)]+)\)/gi), (m) => publicUrl(m[1]!)));
+      for (const [url, info] of pageByUrl) {
+        if (linkedUrls.has(url) || linkedUrls.has(url.split('#')[0]!)) {
+          pushWeb(cited, url, info.title);
+        }
+      }
+    }
+
+    let referenceOnly = false;
+    let sources = cited;
+    if (cited.length === 0 && reply.status !== 'generating') {
+      const fallback: ReplySourceItem[] = [];
+      const readWeb = webEvidence.filter((e) => e.read);
+      if (readWeb.length > 0) {
+        for (const ev of readWeb) pushWeb(fallback, ev.id);
+      } else if (pageByUrl.size > 0) {
+        for (const [url, info] of pageByUrl) pushWeb(fallback, url, info.title);
+      }
+      if (fallback.length > 0) {
+        sources = fallback;
+        referenceOnly = true;
+      }
+    }
+
+    return { citations, sources, referenceOnly };
+  }, [user, reply, nav]);
+}
+
+function SourcesPanel({ sources, referenceOnly }: { sources: readonly ReplySourceItem[]; referenceOnly: boolean }) {
+  if (!sources.length) return null;
+  return <details className="sources-panel">
+    <summary>{referenceOnly ? `参考网页 · ${sources.length}` : `来源 · ${sources.length}`}</summary>
+    {referenceOnly && <small className="sources-note">本次查阅的网页，未在正文中直接标注引用</small>}
+    <div className="sources-list">
+      {sources.map((item) => {
+        if (item.kind === 'web') {
+          let host = item.url;
+          try { host = new URL(item.url).host; } catch { /* ignore */ }
+          return <div key={item.key} className="source-row web">
+            <Globe/>
+            <div className="source-row-body">
+              <Link url={item.url}>{item.title}</Link>
+              <small title={item.url}>{host}</small>
+            </div>
+            <CopyButton label="复制网址" text={item.url}/>
+          </div>;
+        }
+        if (item.kind === 'file') {
+          return <div key={item.key} className="source-row file">
+            <button type="button" className="source-jump" onClick={item.open}>
+              <FileText/>
+              <span>{item.title}{item.location ? ' · ' + item.location : ''}</span>
+            </button>
+          </div>;
+        }
+        return <div key={item.key} className="source-row history">
+          <Source source={item.ref}/>
+        </div>;
+      })}
+    </div>
+  </details>;
 }
 
 type Annotate = (source: string, change: Annotation) => void;
@@ -225,14 +298,12 @@ const Exchange = memo(function Exchange({ user, reply, busy, hasDraft, request, 
   const target = user.id;
   const done = reply.status === 'complete';
   const revisions = revisionsOf(reply);
-  const answer = useAnswer(reply.content, reply.status === 'generating', locate);
+  const { citations, sources, referenceOnly } = useReplySources(user, reply);
+  const answer = useAnswer(reply.content, reply.status === 'generating', locate, citations);
   const status = reply.error ?? (reply.status === 'stopped' ? '已停止生成' :
-    reply.status === 'interrupted' ? '上次生成已中断' : '');
-  const turnMaterials: { domId: string; title: string; location?: string | undefined }[] = [
-    ...(user.materials ?? []).map((m, i) => ({ domId: target + '-' + i, title: m.title, location: m.location })),
-    ...revisions.flatMap((rev) =>
-      (rev.materials ?? []).map((m, i) => ({ domId: `${target}-${rev.id}-${i}`, title: m.title, location: m.location }))),
-  ];
+    reply.status === 'interrupted' ? '上次生成已中断' :
+    reply.status === 'truncated' ? '回答因长度上限中断' : '');
+  const hasCommittedMemory = !done && reply.status !== 'generating' && !!reply.memoryChanges?.length;
   return <article id={user.id}>
     {editor ?? <div className="question-block">
       <div className="question" dir="auto">
@@ -267,49 +338,18 @@ const Exchange = memo(function Exchange({ user, reply, busy, hasDraft, request, 
       </Fragment>;
     })}
     <div className="reply" id={reply.id} role="group" aria-label="Haharness">
-      {(reply.thinking || reply.requestedModel === 'deepseek-v4-pro') && <div className="thinking">
-        {reply.requestedModel === 'deepseek-v4-pro' && <span className="reply-model">{modelShortLabel(reply.requestedModel)}</span>}
-        {reply.thinking && <span>{reply.thinkingConfirmed
-          ? (reply.status === 'generating' && !reply.content ? '深度思考中' : '深度思考') +
-            (reply.thinkingEffort && reply.thinkingEffort !== 'off' ? ' · ' + effortLabels[reply.thinkingEffort] : '')
-          : (reply.status === 'generating' ? '正在请求深度思考' : '未确认深度思考') +
-            (reply.thinkingEffort && reply.thinkingEffort !== 'off' ? ' · ' + effortLabels[reply.thinkingEffort] : '')}</span>}
-      </div>}
-      <RunLog reply={reply}/>
       {answer.content}
-      {reply.detached ? <small className="omitted">资料已删除，此轮已退出上下文。</small> :
-        !!turnMaterials.length && <div className="source-links">
-          <small>本轮资料</small>
-          {turnMaterials.map((m, i) => <button key={m.domId} onClick={() => {
-            const el = document.getElementById(m.domId) as HTMLDetailsElement | null;
-            if (el) { el.open = true; el.scrollIntoView({ block: 'center' }); }
-          }}>资料{i + 1} · {m.title} {m.location} ↗</button>)}
-        </div>}
-      {!reply.detached && !!reply.reused?.length && <div className="source-links"><small>已重新附带</small>
-        {reply.reused.map((m, i) => <button key={i} onClick={() => {
-          const domId = m.revision ? `${m.source}-${m.revision}-${m.index}` : `${m.source}-${m.index}`;
-          const el = document.getElementById(domId) as HTMLDetailsElement | null;
-          if (el) { el.open = true; el.scrollIntoView({ block: 'center' }); }
-        }}>资料{turnMaterials.length + i + 1} · {m.title} {m.location} ↗</button>)}
-      </div>}
-      <MemoryInfo reply={reply}/>
-      <EvidenceList reply={reply}/>
-      {!!reply.pages?.length && <details className="tool-log">
-        <summary>网页来源 · {reply.pages.length}</summary>
-        {reply.pages.map((p) => <div key={p.url} className="tool-source">
-          <Globe/><div><Link url={p.url}>{p.title}</Link><br/>{p.url}</div>
-          <CopyButton label="复制网址" text={p.url}/>
-        </div>)}
-      </details>}
+      {reply.detached && <small className="omitted">资料已删除，此轮已退出上下文。</small>}
+      {reply.status !== 'generating' && <SourcesPanel sources={sources} referenceOnly={referenceOnly}/>}
+      {hasCommittedMemory && <small className="reply-effect">已生效的记忆变更已保留，重试不会重复写入。</small>}
       {reply.status === 'generating' ? <span className="pulse" role="status" aria-label="正在生成"/> :
         confirm ?? <div className="reply-actions">
           {reply.content && <CopyButton text={reply.content} label="复制回复"/>}
           {reply.content && <SpeakControls text={reply.content} disabled={busy}/>}
-          {done ? <>
+          {done ? (
             <button className="icon" title="重新生成" disabled={busy}
               onClick={() => request({ type: 'regenerate', target })}><RotateCcw/></button>
-            {reply.run?.id && <MoreMenu run={reply.run}/>}
-          </> : <>
+          ) : <>
             <span className={reply.status === 'error' ? 'error' : ''}>{status}</span>
             {!reply.detached && reply.content && <button className="refill" disabled={busy}
               onClick={() => request({ type: 'continue', target })}><Play/>继续生成</button>}
@@ -321,7 +361,6 @@ const Exchange = memo(function Exchange({ user, reply, busy, hasDraft, request, 
                 <RotateCcw/>{reply.actions?.length ? '重新执行' : '重试'}</button> :
               <button className="refill" title="重新生成" disabled={busy}
                 onClick={() => request({ type: 'regenerate', target })}><RotateCcw/>重新生成</button>}
-            {reply.run?.id && <MoreMenu run={reply.run}/>}
           </>}
           {answer.toggle}
         </div>}

@@ -1,6 +1,6 @@
 .settings { width: min(600px, 94%); padding: 0; height: min(590px, 88dvh); }
 .settings[open] { display: flex; flex-direction: column; }
-.settings-top, .preference, .memory-title, .memory-event, .note, .confirm-memory, .section-head, .settings-alert, .settings-banner {
+.settings-top, .preference, .memory-title, .note, .confirm-memory, .section-head, .settings-alert, .settings-banner {
   display: flex; align-items: center; gap: 10px;
 }
 .settings-top, .preference, .memory-title, .section-head, .settings-alert, .settings-banner { justify-content: space-between; }
@@ -127,12 +127,9 @@
   margin-top: 5px; padding: 4px 8px; border-left: 2px solid var(--border);
   color: var(--secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere;
 }
-.memory-info, .source { font-size: 12px; color: var(--secondary); }
-.memory-info { margin-top: 10px; }
-.memory-info summary { cursor: pointer; width: fit-content; }
-.memory-event { gap: 6px; margin-bottom: 5px; }
-.memory-event button, .confirm-memory button { padding: 3px 6px; text-decoration: underline; }
-.memory-info .lucide, .settings-content .lucide, .settings-alert .lucide { width: 15px; height: 15px; }
+.source { font-size: 12px; color: var(--secondary); }
+.confirm-memory button { padding: 3px 6px; text-decoration: underline; }
+.settings-content .lucide, .settings-alert .lucide { width: 15px; height: 15px; }
 .source { display: flex; max-width: 100%; margin-top: 4px; }
 .source span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .clear-memory, .confirm-memory { margin-top: 12px; font-size: 12px; }

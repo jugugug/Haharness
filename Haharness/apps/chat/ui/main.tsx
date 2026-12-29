@@ -3,7 +3,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createRoot } from 'react-dom/client';
 import { Ellipsis, Moon, PanelLeft, SquarePen, Sun, Trash2, X } from 'lucide-react';
 import { Composer, QueueCard, Transcript, type QueuedItem } from './conversation.js';
-import { ContextInfo } from './context-info.js';
 import { MemoryNavigation, Settings } from './memory.js';
 import { effectiveSkipFiles, restoreRecoveredParts, revisionsOf, type DeepSeekModelId, type ModelOption, type ReasoningEffort, type Reference, type Revision } from '../src/desktop/protocol.js';
 import { Sidebar, useSidebar } from './sidebar.js';
@@ -598,8 +597,6 @@ function App() {
           runningEffort={runningEffort}
           runningSkipFiles={runningSkipFiles} ready={chat.ready} submit={submit} stop={stopRunning}
           submitError={submitErrors[id]} submitting={!!submittingThreads[id]}/>
-        {current && <ContextInfo key={lastReply?.id} thread={current}
-          jump={(message) => visit({ thread: id, message })}/>}
       </section>
     </main>
     <dialog ref={dialog} onClose={() => { edit(''); confirm(false); exported(''); }}>

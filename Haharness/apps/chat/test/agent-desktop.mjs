@@ -118,21 +118,19 @@ export async function checkAgent(page, app) {
 
   await app.evaluate(() => { globalThis.stage = 'compare'; });
   await start('找出花灯展台的记录，核对前两条原文。');
-  await page.locator('.task-panel').getByText(/已完成 0\/3/).waitFor();
-  await page.locator('.task-panel').getByText('进行中', { exact: true }).waitFor();
-  // CHAT-007: 移除输入框上方运行控制栏、阶段文字、步数、暂停、补充要求按钮及第二输入框
-  assert.equal(await page.locator('.run-bar').count(), 0);
+  await page.getByRole('status', { name: '正在生成' }).waitFor();
+  // CHAT-018: 执行过程、任务清单、工具日志、研究进度与候选计数均不在 Chat 中展示
+  assert.equal(await page.locator('.run-bar, .task-panel, .run-log, .evidence, .research-progress').count(), 0);
   assert.equal(await page.getByRole('button', { name: '补充要求' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: '暂停' }).count(), 0);
   assert.equal(await page.getByLabel('本轮补充要求').count(), 0);
   // 仅右下角一个停止入口
   assert.equal(await page.getByTitle('停止生成').count(), 1);
-  await page.screenshot({ path: 'build/task-running.png', scale: 'css' });
-
-  // 折叠与展开任务面板，确认折叠时可见当前步骤
-  await page.locator('.task-panel > summary').click();
-  await page.locator('.task-panel .task-active-step').waitFor();
-  await page.locator('.task-panel > summary').click();
+  await page.waitForFunction(async () => {
+    const list = await window.chat.list();
+    const target = list.find((t) => t.messages.at(-1)?.status === 'generating');
+    return !!target?.messages.at(-1)?.run?.tasks?.length;
+  });
 
   // 底层暂停能力保留（通过 IPC 验证 pause / resume 语义）
   const activeRun = await page.evaluate(async () => {
@@ -141,7 +139,6 @@ export async function checkAgent(page, app) {
     return { id: target.id, run: target.messages.at(-1).run.id };
   });
   await page.evaluate(({ id, run }) => window.chat.control(id, run, { type: 'pause' }), activeRun);
-  await page.locator('.task-panel').getByText('已暂停').waitFor();
 
   // 在唯一主输入框直接输入并追加到当前任务
   await input.fill('仅报告第一条号码，标明出处。');
@@ -163,39 +160,32 @@ export async function checkAgent(page, app) {
   await page.evaluate(({ id, run }) => window.chat.control(id, run, { type: 'resume' }), activeRun);
   await page.getByTitle('复制回复').waitFor();
   assert.equal(await app.evaluate(() => globalThis.found), 5);
-  assert.doesNotMatch(await page.locator('article').innerText(), /已经过时|call-|history_read/);
+  const articleText = await page.locator('article').innerText();
+  assert.doesNotMatch(articleText, /已经过时|call-|history_read|【r\d+】|候选 5/);
   assert.equal(await input.textContent(), '这是下一轮的草稿');
   await input.fill('');
-  assert.ok(!await page.locator('.run-log').evaluate((el) => el.open));
-  assert.ok(!await page.locator('.task-panel').evaluate((el) => el.open));
-  await page.getByText('候选 5 · 已读 2 · 明确引用 1').click();
-  assert.equal(await page.locator('.evidence-row').count(), 5);
-  await page.screenshot({ path: 'build/desktop-evidence.png', scale: 'css' });
-  await page.locator('.task-panel > summary').first().click();
-  await page.locator('.task-panel').getByText(/已完成 3\/3/).waitFor();
-  await page.locator('.task-panel').evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
-  await page.screenshot({ path: 'build/desktop-plan.png', scale: 'css' });
-  await page.locator('.evidence-row .source').first().click();
+  assert.equal(await page.locator('.run-log, .task-panel, .evidence, .memory-info').count(), 0);
+  // 仅设一个来源入口，只列出明确引用的历史来源，不把未引用候选塞进来源
+  await page.locator('.sources-panel summary', { hasText: /来源 · 1/ }).click();
+  assert.equal(await page.locator('.sources-panel .source-row').count(), 1);
+  await page.locator('.inline-cite').first().click();
   await page.locator('.question').filter({ hasText: '号码为' }).first().waitFor();
 
-  // 复现 0/3 未结清 + 600x480 窄窗长步骤换行检查
+  // 复现未结清任务完成与停止：不展示任务清单，不遗留进行中动画
   await app.evaluate(() => { globalThis.stage = 'unresolved'; });
   await start('核对活动安排时间冲突');
   await page.getByTitle('复制回复').waitFor();
-  await page.locator('.task-panel').getByText('已完成 0/3').waitFor();
-  await page.locator('.task-panel').getByText('回答已结束，步骤未结清').waitFor();
-  assert.equal(await page.locator('.task-panel .tool-spin').count(), 0);
+  assert.equal(await page.locator('.task-panel, .run-log').count(), 0);
   await page.setViewportSize({ width: 600, height: 480 });
-  assert.ok(await page.locator('.task-panel').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
-  await page.screenshot({ path: 'build/task-unresolved.png', scale: 'css' });
+  assert.ok(await page.locator('.viewport').evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
 
-  // 验证用户停止运行与清单取消区分，且不遗留进行中动画
   await app.evaluate(() => { globalThis.stage = 'stop-task'; });
   await start('执行待停止的任务');
-  await page.locator('.task-panel').getByText('待停止的多步工作').waitFor();
+  await page.getByTitle('停止生成').waitFor();
+  await page.waitForTimeout(120);
   await page.getByTitle('停止生成').click();
-  await page.locator('.task-panel > summary').getByText('已停止运行').waitFor();
-  assert.equal(await page.locator('.task-panel .task-step.current').count(), 0);
+  await page.getByText('已停止生成').waitFor();
+  assert.equal(await page.locator('.task-panel, .pulse').count(), 0);
   await page.setViewportSize({ width: 1220, height: 810 });
 
   await page.evaluate(async () => {
@@ -214,58 +204,42 @@ export async function checkAgent(page, app) {
     }
     await button(approve ? '允许本次删除' : '拒绝').click();
     await page.getByTitle('复制回复').waitFor();
+    assert.equal(await page.locator('.memory-event, .memory-info').count(), 0);
     const size = await page.evaluate(async () => (await window.chat.notebook()).notes.length);
     assert.equal(size, approve ? 0 : 1);
   }
 
-  // 自动恢复中直接在主框追加要求中断恢复并完成任务
+  // 自动恢复中直接在主框追加要求中断恢复并完成任务（后台恢复不显示执行日志）
   await app.evaluate(() => { globalThis.stage = 'late-revision'; });
   await start('浏览之前的展台记录');
-  await page.getByText('保留结果，重新整理').waitFor();
+  await page.waitForFunction(async () => {
+    const list = await window.chat.list();
+    const cur = list.find((t) => t.messages.at(-1)?.status === 'generating');
+    return cur?.messages.at(-1)?.run?.recovery === 'summary';
+  });
   await input.fill('只核对青松区');
   await input.press('Enter');
   await page.getByText('已按补充要求核对。').waitFor();
-  await page.locator('.run-log summary').first().click();
-  await page.getByText('恢复已被新要求中断').waitFor();
-  await page.getByText('修订 1', { exact: true }).waitFor();
-  await page.getByText('回看原文', { exact: true }).waitFor();
-  await page.locator('.revision-row').last().scrollIntoViewIfNeeded();
-  await page.screenshot({ path: 'build/revision-budget.png', scale: 'css' });
+  assert.equal(await page.locator('.run-log, .revision-row').count(), 0);
 
-  // 双次失败：通过「更多（···）」菜单复制诊断信息（无常驻长文字诊断按钮）
+  // 双次失败：明确告知失败原因并提供继续任务 / 重新执行，不暴露 DSML 或诊断菜单
   await app.evaluate(() => { globalThis.stage = 'double-failure'; });
   await start('请回顾展台编号');
-  await page.locator('.reply-actions .more-actions').waitFor();
-  assert.equal(await page.locator('.reply-actions').getByText('复制诊断信息').count(), 0);
-  await page.locator('.run-log summary').first().click();
-  await page.getByText('调用格式异常，未执行该请求').waitFor();
+  await page.getByText('自动恢复未能生成有效回答。').waitFor();
+  assert.equal(await page.locator('.reply-actions .more-actions, .run-log').count(), 0);
   assert.doesNotMatch(await page.locator('article').innerText(), /DSML/);
   assert.equal(await button('继续生成').count(), 0);
   await page.screenshot({ path: 'build/recovery-failed.png', scale: 'css' });
   await app.evaluate(() => { globalThis.stage = 'resume-task'; });
-  await app.evaluate(({ clipboard }) => {
-    const original = clipboard.writeText;
-    clipboard.writeText = async s => { globalThis.diagnostic = s; };
-    globalThis.undoDiagnostic = () => { clipboard.writeText = original; };
-  });
-  try {
-    await page.locator('.reply-actions .more-actions').click();
-    await page.getByRole('menuitem', { name: '复制诊断信息' }).click();
-    await page.getByText('已复制诊断信息', { exact: true }).waitFor();
-    const diagnostic = await app.evaluate(() => globalThis.diagnostic);
-    assert.match(diagnostic, /MODEL_PROTOCOL_INVALID/);
-    assert.doesNotMatch(diagnostic, /DSML|展台|核验号码/);
-  } finally { await app.evaluate(() => globalThis.undoDiagnostic()); }
   await button('继续任务').click();
   await page.getByText('已从来源恢复。').waitFor();
   await page.setViewportSize({ width: 1220, height: 810 });
   await page.getByTitle('浅色外观').click();
+  // 后台单次恢复成功：直接呈现答案，不打扰用户
   await app.evaluate(() => { globalThis.stage = 'recover'; });
   await start('再次查看展台编号');
   await page.getByText('已恢复并整理展台记录。').waitFor();
-  await page.locator('.run-log summary').first().click();
-  await page.getByText('保留结果，重新整理').waitFor();
-  await page.getByText(/上次查询还有后续页面/).waitFor();
+  assert.equal(await page.locator('.run-log, .run-result').count(), 0);
   await page.screenshot({ path: 'build/recovery-success.png', scale: 'css' });
 }
 
@@ -319,158 +293,85 @@ export async function checkDiagnostics(page, app, profile) {
     };
   });
 
-  // 使用受控剪贴板替身记录诊断写入（不影响系统剪贴板）
-  await app.evaluate(({ clipboard }) => {
-    const saved = clipboard.writeText;
-    globalThis.diagCopied = [];
-    globalThis.diagFailCopy = false;
-    clipboard.writeText = async (s) => {
-      if (globalThis.diagFailCopy) throw new Error('clipboard denied');
-      globalThis.diagCopied.push(s);
-    };
-    globalThis.restoreDiagClip = () => { clipboard.writeText = saved; };
-  });
+  // 1. 普通聊天：底部按钮严格依次为 复制回复、朗读回答、重新生成，无诊断菜单、无日志、无思考标签，正文数字与代码原样保留
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await input.fill('普通测试提问-SECRET-PROMPT');
+  await input.press('Enter');
+  const a1 = page.locator('article').nth(0);
+  await a1.getByTitle('复制回复').waitFor();
+  const titles = await a1.locator('.reply-actions > button').evaluateAll((btns) => btns.map((b) => b.title));
+  assert.deepEqual(titles, ['复制回复', '朗读回答', '重新生成']);
+  assert.equal(await a1.locator('.reply-actions .more-actions, .run-log, .thinking').count(), 0);
 
-  const openAndCopyDiag = async (article, expectedFeedback) => {
-    const more = article.locator('.reply-actions .more-actions');
-    await more.scrollIntoViewIfNeeded();
-    await more.click();
-    const menu = page.locator('.reply-menu');
-    await menu.waitFor();
-    // 菜单完全处于视口内且只有「复制诊断信息」一项
-    assert.equal(await menu.getByRole('menuitem').count(), 1);
-    const inside = await menu.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      return r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth + 1 && r.bottom <= window.innerHeight + 1;
-    });
-    assert.ok(inside, '更多菜单不应超出视口');
-    await menu.getByRole('menuitem', { name: '复制诊断信息' }).click();
-    await article.locator('.reply-actions .action-feedback').filter({ hasText: expectedFeedback }).waitFor();
-    return app.evaluate(() => globalThis.diagCopied.at(-1));
-  };
+  // 2. 四次工具调用正常完成：只展示正文，不展示工具日志、任务清单或诊断菜单
+  await app.evaluate(() => { globalThis.diagMode = 'four-tools'; });
+  await input.fill('四步工具正常完成测试');
+  await input.press('Enter');
+  const a2 = page.locator('article').nth(1);
+  await a2.getByText('四次工具正常完成正文-SECRET-BODY').waitFor();
+  assert.equal(await a2.locator('.reply-actions .more-actions, .run-log, .task-panel').count(), 0);
 
+  // 3. 深度思考正常完成：不展示思考标签或内部推理
+  await app.evaluate(() => { globalThis.diagMode = 'normal'; });
+  await page.locator('.composer .model-picker-trigger').click();
+  await page.locator('.model-popover').getByRole('radio', { name: '高', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await input.fill('深度思考测试');
+  await input.press('Enter');
+  const a3 = page.locator('article').nth(2);
+  await a3.getByTitle('复制回复').waitFor();
+  assert.equal(await a3.locator('.thinking, .reply-model, .reply-actions .more-actions').count(), 0);
+  assert.doesNotMatch(await a3.innerText(), /secret-thought/);
+
+  // 4. 主动停止 & 截断均保留各自操作按钮且无诊断菜单
+  await app.evaluate(() => { globalThis.diagMode = 'hang'; });
+  await input.fill('测试主动停止');
+  await input.press('Enter');
+  const a4 = page.locator('article').nth(3);
+  await a4.getByText('将被停止的正文').waitFor();
+  await page.getByTitle('停止生成').click();
+  await a4.getByText('已停止生成').waitFor();
+  await a4.getByRole('button', { name: '继续生成' }).waitFor();
+  assert.equal(await a4.locator('.reply-actions .more-actions').count(), 0);
+
+  await app.evaluate(() => { globalThis.diagMode = 'truncate'; });
+  await input.fill('测试截断状态');
+  await input.press('Enter');
+  const a5 = page.locator('article').nth(4);
+  await a5.getByRole('button', { name: '继续生成' }).waitFor();
+  assert.equal(await a5.locator('.reply-actions .more-actions').count(), 0);
+
+  // 5. 报错后重试仍正常恢复
+  await app.evaluate(() => { globalThis.diagMode = 'error-once'; });
+  await input.fill('测试报错与重试');
+  await input.press('Enter');
+  const a6 = page.locator('article').nth(5);
+  await a6.getByText(/HTTP 429/).waitFor();
+  await a6.getByRole('button', { name: '重试', exact: true }).click();
+  await a6.getByText('普通完成回复-SECRET-REPLY').waitFor();
+  assert.equal(await a6.locator('.reply-actions .more-actions').count(), 0);
+
+  // 6. 注入旧版无 run 消息，重载后正常可读且无诊断菜单
+  const dbFile = join(profile, 'chats.sqlite');
+  const sql = new DatabaseSync(dbFile);
   try {
-    // 1. 普通聊天：底部按钮严格依次为 复制回复、朗读回答、重新生成、更多（···），无常驻诊断长文字
-    await page.keyboard.press('Control+n');
-    await page.locator('.intro').waitFor();
-    await input.fill('普通测试提问-SECRET-PROMPT');
-    await input.press('Enter');
-    const a1 = page.locator('article').nth(0);
-    await a1.getByTitle('复制回复').waitFor();
-    const titles = await a1.locator('.reply-actions > button').evaluateAll((btns) => btns.map((b) => b.title));
-    assert.deepEqual(titles, ['复制回复', '朗读回答', '重新生成', '更多操作']);
-    assert.equal(await a1.locator('.reply-actions').getByText('复制诊断信息').count(), 0);
-    const diagNormal = JSON.parse(await openAndCopyDiag(a1, '已复制诊断信息'));
-    assert.equal(diagNormal.phase, 'completed');
-    assert.ok(diagNormal.id && Array.isArray(diagNormal.trace));
-    assert.doesNotMatch(JSON.stringify(diagNormal), /SECRET-PROMPT|SECRET-REPLY|offline-test/);
+    const legacyStore = sqliteMemory(sql, 'chat');
+    const legacyId = '11111111-1111-4111-8111-111111111111';
+    legacyStore.change([
+      { put: { scope: legacyId, id: 'title', kind: 'thread', source: 'desktop', text: '旧无记录会话', metadata: {} }, at: Date.now() + 1000 },
+      { put: { scope: legacyId, id: '22222222-2222-4222-8222-222222222222', kind: 'message', source: 'desktop', text: '旧问题',
+        metadata: { parent: null, role: 'user', created: 1, status: 'complete' } }, at: 1 },
+      { put: { scope: legacyId, id: '33333333-3333-4333-8333-333333333333', kind: 'message', source: 'desktop', text: '旧回答无run字段',
+        metadata: { parent: '22222222-2222-4222-8222-222222222222', role: 'assistant', created: 2, status: 'complete' } }, at: 2 },
+    ]);
+  } finally { sql.close(); }
 
-    // 2. 正常完成四次工具调用（CHAT-008 原复现用例）且无修订，也有稳定菜单入口
-    await app.evaluate(() => { globalThis.diagMode = 'four-tools'; });
-    await input.fill('四步工具正常完成测试');
-    await input.press('Enter');
-    const a2 = page.locator('article').nth(1);
-    await a2.getByText('四次工具正常完成正文-SECRET-BODY').waitFor();
-    const diagTools = JSON.parse(await openAndCopyDiag(a2, '已复制诊断信息'));
-    assert.equal(diagTools.phase, 'completed');
-    assert.ok(diagTools.trace.filter((e) => e.kind === 'tool').length === 4);
-    assert.doesNotMatch(JSON.stringify(diagTools), /SECRET-BODY|四步验证/);
-
-    // 3. 深度思考正常完成
-    await app.evaluate(() => { globalThis.diagMode = 'normal'; });
-    await page.locator('.composer .model-picker-trigger').click();
-    await page.locator('.model-popover').getByRole('radio', { name: '高', exact: true }).click();
-    await page.keyboard.press('Escape');
-    await input.fill('深度思考测试');
-    await input.press('Enter');
-    const a3 = page.locator('article').nth(2);
-    await a3.getByTitle('复制回复').waitFor();
-    const diagThink = JSON.parse(await openAndCopyDiag(a3, '已复制诊断信息'));
-    assert.equal(diagThink.phase, 'completed');
-    assert.doesNotMatch(JSON.stringify(diagThink), /secret-thought/);
-
-    // 4. 主动停止 & 截断均保留各自操作按钮且支持诊断菜单
-    await app.evaluate(() => { globalThis.diagMode = 'hang'; });
-    await input.fill('测试主动停止');
-    await input.press('Enter');
-    const a4 = page.locator('article').nth(3);
-    await a4.getByText('将被停止的正文').waitFor();
-    await page.getByTitle('停止生成').click();
-    await a4.getByText('已停止生成').waitFor();
-    await a4.getByRole('button', { name: '继续生成' }).waitFor();
-    const diagStopped = JSON.parse(await openAndCopyDiag(a4, '已复制诊断信息'));
-    assert.equal(diagStopped.failure, 'USER_CANCELLED');
-
-    await app.evaluate(() => { globalThis.diagMode = 'truncate'; });
-    await input.fill('测试截断状态');
-    await input.press('Enter');
-    const a5 = page.locator('article').nth(4);
-    await a5.getByRole('button', { name: '继续生成' }).waitFor();
-    const diagTrunc = JSON.parse(await openAndCopyDiag(a5, '已复制诊断信息'));
-    assert.equal(diagTrunc.failure, 'MODEL_TRUNCATED');
-
-    // 5. 报错后重试：核对重试前后运行 ID 切换
-    await app.evaluate(() => { globalThis.diagMode = 'error-once'; });
-    await input.fill('测试报错与重试');
-    await input.press('Enter');
-    const a6 = page.locator('article').nth(5);
-    await a6.getByText(/HTTP 429/).waitFor();
-    const diagErr = JSON.parse(await openAndCopyDiag(a6, '已复制诊断信息'));
-    assert.equal(diagErr.failure, 'MODEL_RATE_LIMIT');
-    await a6.getByRole('button', { name: '重试', exact: true }).click();
-    await a6.getByText('普通完成回复-SECRET-REPLY').waitFor();
-    const diagRetried = JSON.parse(await openAndCopyDiag(a6, '已复制诊断信息'));
-    assert.notEqual(diagRetried.id, diagErr.id);
-    assert.equal(diagRetried.phase, 'completed');
-
-    // 6. 模拟完整诊断记录过期（> 14 天）+ 注入无 run 的旧消息
-    const dbFile = join(profile, 'chats.sqlite');
-    const sql = new DatabaseSync(dbFile);
-    try {
-      // 将第一条的 run_trace 标记为 15 天前（过期）
-      sql.prepare('UPDATE run_trace SET started = ? WHERE id = ?').run(Date.now() - 15 * 86400000, diagNormal.id);
-      // 注入一条旧版无 run 的历史会话
-      const legacyStore = sqliteMemory(sql, 'chat');
-      const legacyId = '11111111-1111-4111-8111-111111111111';
-      legacyStore.change([
-        { put: { scope: legacyId, id: 'title', kind: 'thread', source: 'desktop', text: '旧无记录会话', metadata: {} }, at: Date.now() + 1000 },
-        { put: { scope: legacyId, id: '22222222-2222-4222-8222-222222222222', kind: 'message', source: 'desktop', text: '旧问题',
-          metadata: { parent: null, role: 'user', created: 1, status: 'complete' } }, at: 1 },
-        { put: { scope: legacyId, id: '33333333-3333-4333-8333-333333333333', kind: 'message', source: 'desktop', text: '旧回答无run字段',
-          metadata: { parent: '22222222-2222-4222-8222-222222222222', role: 'assistant', created: 2, status: 'complete' } }, at: 2 },
-      ]);
-    } finally { sql.close(); }
-
-    // 过期后点击「复制诊断信息」应降级为「已复制诊断摘要」
-    const diagFallback = JSON.parse(await openAndCopyDiag(a1, '已复制诊断摘要'));
-    assert.equal(diagFallback.summaryOnly, true);
-    assert.equal(diagFallback.id, diagNormal.id);
-    assert.doesNotMatch(JSON.stringify(diagFallback), /SECRET-PROMPT|SECRET-REPLY/);
-
-    // 7. 暗色主题 + 600x480 窄窗下检查菜单可见与复制失败路径
-    await page.setViewportSize({ width: 600, height: 480 });
-    await page.getByTitle('深色外观').click();
-    await page.locator('html.dark').waitFor();
-    await a6.locator('.reply-actions .more-actions').scrollIntoViewIfNeeded();
-    await a6.locator('.reply-actions .more-actions').click();
-    await page.locator('.reply-menu').waitFor();
-    await page.screenshot({ path: 'build/chat008-menu-dark-narrow.png', scale: 'css' });
-    await app.evaluate(() => { globalThis.diagFailCopy = true; });
-    await page.getByRole('menuitem', { name: '复制诊断信息' }).click();
-    await a6.locator('.reply-actions .action-feedback.error').filter({ hasText: '复制诊断信息失败' }).waitFor();
-    await app.evaluate(() => { globalThis.diagFailCopy = false; });
-
-    // 8. 重载后检查旧版无 run 消息不显示空菜单
-    await page.setViewportSize({ width: 1220, height: 810 });
-    await page.getByTitle('浅色外观').click();
-    await page.reload();
-    await page.locator('.prompt').waitFor();
-    await page.getByTitle('旧无记录会话').click();
-    await page.getByText('旧回答无run字段').waitFor();
-    assert.equal(await page.locator('.reply-actions .more-actions').count(), 0);
-  } finally {
-    await app.evaluate(() => globalThis.restoreDiagClip());
-  }
+  await page.reload();
+  await page.locator('.prompt').waitFor();
+  await page.getByTitle('旧无记录会话').click();
+  await page.getByText('旧回答无run字段').waitFor();
+  assert.equal(await page.locator('.reply-actions .more-actions').count(), 0);
 }
 
 // 第二轮修复（CHAT-011、CHAT-012、CHAT-013、CHAT-015、CHAT-016）的真实 Electron 交互回归。
@@ -858,7 +759,7 @@ export async function checkSecondRoundDesktop(page, app) {
   await app.evaluate(() => { globalThis.r2StreamText = '重试继承思考回复。'; });
   await page.locator('article').nth(3).getByRole('button', { name: '重试', exact: true }).click();
   await page.locator('article').nth(3).getByText('重试继承思考回复。').waitFor();
-  await page.locator('article').nth(3).locator('.thinking').getByText('深度思考').waitFor();
+  assert.equal(await page.locator('article').nth(3).locator('.thinking').count(), 0);
   assert.equal(await app.evaluate(() => globalThis.r2Requests.at(-1).thinking), 'enabled', 'CHAT-015: 重试应沿用原回答的深度思考设置');
 
   // === 5. CHAT-016 (无工具普通聊天追加不显示 0 次工具日志、不重复追加文案、明暗窄窗截图 + 诊断仍可用) ===
@@ -912,28 +813,14 @@ export async function checkSecondRoundDesktop(page, app) {
   await page.getByTitle('浅色外观').click();
   await page.setViewportSize({ width: 1220, height: 810 });
 
-  // 重开后检查历史仍无零调用日志、不重复，且仍可通过「更多」复制诊断
+  // 重开后检查历史仍无零调用日志、不重复，且无诊断菜单
   await page.reload();
   await page.locator('.prompt').waitFor();
   await page.getByTitle('写一个轻松的小故事').click();
   await page.getByText('逆行的怀表').waitFor();
-  assert.equal(await page.locator('.run-log').count(), 0);
+  assert.equal(await page.locator('.run-log, .reply-actions .more-actions').count(), 0);
   const reloadedArt = await page.locator('article').innerText();
   assert.equal(reloadedArt.split('保留开头，改成悬疑风格').length - 1, 1);
-  await app.evaluate(({ clipboard }) => {
-    const saved = clipboard.writeText;
-    clipboard.writeText = async (s) => { globalThis.r2Diag = s; };
-    globalThis.undoR2Diag = () => { clipboard.writeText = saved; };
-  });
-  try {
-    await page.locator('.reply-actions .more-actions').click();
-    await page.getByRole('menuitem', { name: '复制诊断信息' }).click();
-    await page.getByText('已复制诊断信息', { exact: true }).waitFor();
-    const diag = JSON.parse(await app.evaluate(() => globalThis.r2Diag));
-    assert.ok(diag.id && Array.isArray(diag.rounds) && diag.rounds.at(-1).applied >= 3);
-  } finally {
-    await app.evaluate(() => globalThis.undoR2Diag());
-  }
 }
 
 // 第三轮修复（CHAT-011 连续追加复选框保持与重做保持、CHAT-013 文件/图片/引用完整恢复与二次重生成保留恢复卡）桌面回归。

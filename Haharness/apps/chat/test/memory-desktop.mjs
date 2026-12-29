@@ -183,10 +183,9 @@ export async function checkMemory3Desktop(page, app, restart) {
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();
 
-  // 检查底部记忆事件，点击「已更新关于你」的「查看」直达「个性化」页
-  const events = page.locator('.memory-event');
-  assert.equal(await events.count(), 2);
-  await events.first().getByText('查看', { exact: true }).click();
+  // CHAT-018: AI 更新记忆后不在 Chat 中显示通知、徽标或替代提示，设置内仍可完整查看与管理
+  assert.equal(await page.locator('.memory-event, .memory-info').count(), 0);
+  await settingsBtn().click();
   await dialog().waitFor();
   assert.equal(await tab('个性化').getAttribute('aria-pressed'), 'true');
 
