@@ -32,7 +32,7 @@ function createEnv(t: TestContext) {
 }
 
 test('CHAT-017 阶段二：普通问答与质疑/讨论行为原则就位，移除过宽旧限制与无关工具说明', async (t) => {
-  assert.equal(instructionVersion, 'chat-7.1.0');
+  assert.equal(instructionVersion, 'chat-7.2.0');
   const { db, requests } = createEnv(t);
 
   // Flash 空白新会话普通问答

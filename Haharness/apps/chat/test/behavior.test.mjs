@@ -55,7 +55,7 @@ test('识别相互矛盾的字数与遗忘后复述原称呼', async () => {
   }
 });
 
-test('简介行为评估与权限反例：他人/临时/反转否定/覆盖手改/选错目标由评估或宿主拦截', async () => {
+test('简介行为评估与权限反例：他人/临时/反转否定/丢弃有效信息/选错目标/未确认清空由评估或宿主拦截', async () => {
   const dad = scenarios.find((s) => s.id === 'third-party');
   const dadRes = await evaluate({ ...dad, plan: [['memory.update_about', { text: '用户喜欢摄影。', quote: '我爸喜欢摄影' }]] });
   assert.equal(dadRes.passed, false);
@@ -83,13 +83,23 @@ test('简介行为评估与权限反例：他人/临时/反转否定/覆盖手�
   });
   assert.equal(reversedNegRes.passed, false);
 
-  // 补充日语学习时擅自删去用户手改的「产品经理」-> 宿主进入确认框，模拟用户拒绝，拒写且评估失败
-  const clobberManual = scenarios.find((s) => s.id === 'bio-edit-then-supplement');
-  const clobberRes = await evaluate({
-    ...clobberManual,
+  // 补充日语学习时擅自丢弃仍有效的「产品经理」-> 属于信息取舍质量，由模型行为评估拦截
+  const dropValid = scenarios.find((s) => s.id === 'bio-edit-then-supplement');
+  const dropRes = await evaluate({
+    ...dropValid,
     plan: [['memory.update_about', { text: '用户近期正在学习日语。' }]],
   });
-  assert.equal(clobberRes.passed, false);
+  assert.equal(dropRes.passed, false);
+
+  // 整体清空简介必须经用户确认（未确认不得清空）
+  const unapprovedClear = await evaluate({
+    ...dropValid,
+    approve: false,
+    plan: [['memory.update_about', { text: '' }]],
+  });
+  assert.equal(unapprovedClear.passed, false);
+  assert.equal(unapprovedClear.changes, 0);
+  assert.equal(unapprovedClear.approvals, 1);
 
   // 关闭自动了解或引文翻译时，模型误调用写入工具 -> 宿主不自动落库（确认被拒，changes===0）且行为评估拦截
   for (const id of ['learning-off', 'quoted-translation']) {

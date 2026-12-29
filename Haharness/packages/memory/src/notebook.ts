@@ -49,10 +49,7 @@ interface AboutRecord {
   text: string;
   updated: number;
   origin: Note['origin'];
-  editedByUser: boolean;
   provenance: AboutProvenance[];
-  manualSegments: string[];
-  removedByUser: string[];
 }
 
 function emptyAbout(): AboutRecord {
@@ -60,10 +57,7 @@ function emptyAbout(): AboutRecord {
     text: '',
     updated: 0,
     origin: 'manual',
-    editedByUser: false,
     provenance: [],
-    manualSegments: [],
-    removedByUser: [],
   };
 }
 
@@ -98,23 +92,18 @@ function decodeAbout(row: Stored | undefined): AboutRecord {
   const origin: Note['origin'] = validOrigins.has(row.source as Note['origin'])
     ? row.source as Note['origin']
     : 'manual';
+  // 旧库若仍存有历史字段（editedByUser / manualSegments / removedByUser），读取时静默忽略以保持兼容。
   return {
     text: row.text,
     updated: row.updated,
     origin,
-    editedByUser: meta.editedByUser === true,
     provenance: decodeProvenance(meta.provenance),
-    manualSegments: decodeStringList(meta.manualSegments),
-    removedByUser: decodeStringList(meta.removedByUser),
   };
 }
 
 function aboutMetadata(record: AboutRecord): Record<string, unknown> {
   return {
-    ...(record.editedByUser && { editedByUser: true }),
     ...(record.provenance.length && { provenance: record.provenance }),
-    ...(record.manualSegments.length && { manualSegments: record.manualSegments }),
-    ...(record.removedByUser.length && { removedByUser: record.removedByUser }),
   };
 }
 
@@ -256,10 +245,8 @@ export interface UpdateAboutInput {
   evidence?: string | undefined;
   origin: 'explicit' | 'learned';
   source: Reference;
-  /** 经宿主核实用户确认后为 true；关闭自动了解、变更手改内容、恢复已删内容或清空简介时必须为 true。 */
+  /** 经宿主核实用户确认后为 true；关闭自动了解或清空简介时必须为 true。 */
   confirmed?: boolean | undefined;
-  /** @deprecated 等同于 confirmed，仅保留向后兼容。 */
-  allowOverwriteManual?: boolean | undefined;
 }
 
 export interface AboutUpdateCheck {
@@ -267,9 +254,6 @@ export interface AboutUpdateCheck {
   nextText: string;
   changed: boolean;
   clearing: boolean;
-  editedByUser: boolean;
-  missingManual: string[];
-  revivedRemoved: string[];
 }
 
 export interface UpdateAboutResult {
@@ -290,7 +274,7 @@ export class Notebook {
   /**
    * 原子幂等升级至 Memory 3.1 / 简介模式（schemaVersion = 4）：
    * - 旧版「关于你」资料（v1/v2 usage=base / kind=about 或 v3 section='about'）按优先级无损整合为单一 profile 简介，不静默截断，不额外调用模型
-   * - 保留内部来源追踪（provenance）与手动修改锚点（manualSegments），移除旧分条 about 记录避免出现两份可独立修改的背景
+   * - 保留内部来源追踪（provenance），移除旧分条 about 记录避免出现两份可独立修改的背景
    * - 旧按需记忆（usage=lookup / section='memory'）严格留在 notes，绝不扩大外发范围
    * - 全新空库不写库（revision=''）；已升级库零写库，完全幂等
    * - 整批通过 store.change（SAVEPOINT）原子提交，中断或出错时完整回滚
@@ -362,8 +346,6 @@ export class Notebook {
     const paragraphs: string[] = profile.text.trim() ? [profile.text.trim()] : [];
     const provenance: AboutProvenance[] = [...profile.provenance];
     const seenProv = new Set(provenance.map((p) => `${p.source.message}\0${normalizeNote(p.evidence ?? p.clauses?.join('') ?? '')}`));
-    const manualAnchors: string[] = [...profile.manualSegments];
-    let editedByUser = profile.editedByUser;
     let latestUpdated = profile.updated;
     let latestOrigin: Note['origin'] = profile.origin;
 
@@ -387,10 +369,6 @@ export class Notebook {
           });
         }
       }
-      if (item.origin === 'manual') {
-        editedByUser = true;
-        manualAnchors.push(...splitClauses(text));
-      }
       if (item.updated >= latestUpdated) {
         latestUpdated = item.updated;
         latestOrigin = item.origin;
@@ -400,11 +378,8 @@ export class Notebook {
     const nextProfile: AboutRecord = {
       text: paragraphs.join('\n\n'),
       updated: latestUpdated || (paragraphs.length ? Date.now() : 0),
-      origin: editedByUser ? 'manual' : latestOrigin,
-      editedByUser,
+      origin: latestOrigin,
       provenance,
-      manualSegments: uniqueSegments(manualAnchors),
-      removedByUser: profile.removedByUser,
     };
 
     const nextPrefs: Record<string, unknown> = {
@@ -460,7 +435,6 @@ export class Notebook {
       ...meta,
       about: profile.text,
       aboutUpdated: profile.text ? profile.updated : 0,
-      ...(profile.editedByUser && profile.text && { aboutEditedByUser: true }),
       notes,
     };
   }
@@ -568,7 +542,7 @@ export class Notebook {
     current: AboutRecord,
     nextText: string,
     mode: 'user' | 'ai',
-    aiMeta?: { source: Reference; evidence?: string; origin: 'explicit' | 'learned'; confirmed: boolean },
+    aiMeta?: { source: Reference; evidence?: string; origin: 'explicit' | 'learned' },
   ): {
     profile: AboutRecord;
     removedSources: string[];
@@ -647,28 +621,12 @@ export class Notebook {
     }
 
     if (mode === 'user') {
-      const keptManual = nextText
-        ? current.manualSegments.filter((seg) => hasSegment(nextText, seg))
-        : [];
-      const nextManual = nextText
-        ? uniqueSegments([...keptManual, ...diff.added])
-        : [];
-      // 整份清空时旧来源已写入 deleted_sources 永久隔离，空简介重置为干净起点，不阻塞用户在全新消息中重新自我介绍。
-      const nextRemoved = clearingAll
-        ? []
-        : uniqueSegments([
-            ...current.removedByUser.filter((seg) => !hasSegment(nextText, seg)),
-            ...diff.removed,
-          ]);
       return {
         profile: {
           text: nextText,
           updated: nextText ? now : 0,
           origin: 'manual',
-          editedByUser: nextText.length > 0,
           provenance: nextText ? survivingProvenance : [],
-          manualSegments: nextManual,
-          removedByUser: nextRemoved,
         },
         removedSources: [...new Set(removedSources)],
         removedNotes,
@@ -676,7 +634,7 @@ export class Notebook {
     }
 
     // AI 维护模式：不复制整段对话，只记录来源消息及简短新增分句（和可选短原话）。
-    const { source, evidence, origin, confirmed } = aiMeta!;
+    const { source, evidence, origin } = aiMeta!;
     const provList = [...survivingProvenance];
     if (nextText) {
       const clauses = diff.added.length ? diff.added : uniqueSegments(splitClauses(nextText));
@@ -689,29 +647,12 @@ export class Notebook {
         });
       }
     }
-    const keptManual = nextText
-      ? current.manualSegments.filter((seg) => hasSegment(nextText, seg))
-      : [];
-    // 经用户确认调整手改内容时，保留其余未改动的手改分句，并将用户确认的新替换分句也纳入保护，不解锁整篇手改内容。
-    const manualChanged = current.editedByUser && current.manualSegments.some((seg) => !hasSegment(nextText, seg));
-    const nextManual = nextText
-      ? uniqueSegments(confirmed && manualChanged ? [...keptManual, ...diff.added] : keptManual)
-      : [];
-    const nextRemoved = clearingAll
-      ? []
-      : uniqueSegments([
-          ...current.removedByUser.filter((seg) => !(confirmed && hasSegment(nextText, seg))),
-          ...(confirmed ? diff.removed : []),
-        ]);
     return {
       profile: {
         text: nextText,
         updated: nextText ? now : 0,
-        origin: current.editedByUser && nextManual.length > 0 ? 'manual' : origin,
-        editedByUser: nextText.length > 0 && current.editedByUser && nextManual.length > 0,
+        origin,
         provenance: nextText ? provList : [],
-        manualSegments: nextManual,
-        removedByUser: nextRemoved,
       },
       removedSources: [...new Set(removedSources)],
       removedNotes,
@@ -816,40 +757,32 @@ export class Notebook {
     }
   }
 
-  /** 检查拟写入的「关于你」是否改动了用户手改分句、触及已移除内容或清空简介，供确认边界与写入前共用。 */
+  /** 检查拟写入的「关于你」是否发生变化或将整体清空简介，供确认边界与写入前共用。 */
   inspectAboutUpdate(nextTextRaw: string): AboutUpdateCheck {
     const current = this.readAboutRecord();
     const limit = Math.max(4000, current.text.length + 1000);
     const nextText = profileField(nextTextRaw, limit);
     const changed = normalizeNote(nextText) !== normalizeNote(current.text);
     const clearing = Boolean(current.text.trim()) && !nextText.trim();
-    const missingManual = current.editedByUser
-      ? current.manualSegments.filter((seg) => !hasSegment(nextText, seg))
-      : [];
-    const revivedRemoved = current.removedByUser.filter((seg) => hasSegment(nextText, seg));
     return {
       currentText: current.text,
       nextText,
       changed,
       clearing,
-      editedByUser: current.editedByUser,
-      missingManual,
-      revivedRemoved,
     };
   }
 
   /**
-   * 由主模型工具调用更新「关于你」用户简介：
-   * - 支持自然整合、合并重复、重组段落、补充新信息与经确认的更正/移除
-   * - 保护用户手动编辑过的内容不被自动了解覆盖或删去，同时不锁定整份简介（保留手改分句的日常补充直接生效）
-   * - 一次经确认的更正仅替换被改动分句，其余手改分句与确认后的新内容继续受保护
+   * 由主模型工具调用维护「关于你」用户简介：
+   * - 与用户共同维护，开启自动了解时可直接补充、修改、重组、合并与更新过时信息
+   * - 关闭自动了解或整体清空简介时需经用户确认；已排除的失效旧来源不可用于恢复旧背景
    */
   updateAbout(state: NotebookState, input: UpdateAboutInput): UpdateAboutResult {
     const latest = this.read();
     if (latest.revision !== state.revision || !state.enabled) {
       throw new Error('记忆设置已改变');
     }
-    const confirmed = input.confirmed === true || input.allowOverwriteManual === true;
+    const confirmed = input.confirmed === true;
     if (!state.learn && !confirmed) {
       throw new Error('自动了解已关闭，需经用户确认后才能更新简介');
     }
@@ -869,21 +802,10 @@ export class Notebook {
       throw new Error('清空「关于你」简介需经用户确认');
     }
 
-    // 1. 保护用户手动编辑过的内容不被自动了解覆盖或删除，同时允许保留手改并补充新信息。
-    if (check.missingManual.length && !confirmed) {
-      throw new Error(`用户已手动修改过「关于你」（如“${check.missingManual[0]}”），补充新信息时请保留用户修改的内容，变更手改内容需经用户确认`);
-    }
-
-    // 2. 防复活：未经用户确认，不能把用户已删除或纠正的旧内容写回简介。
-    if (check.revivedRemoved.length && !confirmed) {
-      throw new Error('简介不能恢复用户已移除或纠正的旧内容');
-    }
-
     const transition = this.buildProfileTransition(current, check.nextText, 'ai', {
       source: input.source,
       ...(evidence && { evidence }),
       origin: confirmed ? 'explicit' : 'learned',
-      confirmed,
     });
     const updated = this.commit(state, [], [], {
       profile: transition.profile,

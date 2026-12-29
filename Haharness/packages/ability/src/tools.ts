@@ -2,7 +2,7 @@ import type { Ability } from './discovery.js';
 import type { RunContext } from '@haharness/hacore';
 
 // 同一组字段生成模型描述和本地校验。当前只开放扁平对象。
-type Field = ({ type: 'string'; maxLength: number } | { type: 'integer'; minimum: number; maximum: number }) &
+type Field = ({ type: 'string'; maxLength: number; allowEmpty?: boolean } | { type: 'integer'; minimum: number; maximum: number }) &
   { optional?: boolean; description?: string };
 type Fields = Record<string, Field>;
 type Value<F> = F extends { type: 'string' } ? string : number;
@@ -55,8 +55,12 @@ export function defineTool<const F extends Fields>(spec: ToolInfo & {
         field.minimum > field.maximum)) throw new TypeError('无效工具字段');
     return [key, Object.freeze({ ...field })] as const;
   });
-  const properties = Object.freeze(Object.fromEntries(entries.map(([key, { optional: _, ...schema }]) =>
-    [key, Object.freeze(schema)])));
+  const properties = Object.freeze(Object.fromEntries(entries.map(([key, field]) => {
+    const schema = { ...field } as Record<string, unknown>;
+    delete schema.optional;
+    delete schema.allowEmpty;
+    return [key, Object.freeze(schema)];
+  })));
   const required = Object.freeze(entries.filter(([, f]) => !f.optional).map(([key]) => key));
   return Object.freeze({
     ...info, effects: Object.freeze({ ...info.effects }),
@@ -67,7 +71,7 @@ export function defineTool<const F extends Fields>(spec: ToolInfo & {
         if (!Object.hasOwn(input, key)) return !!field.optional;
         const v = input[key];
         return field.type === 'string'
-          ? typeof v === 'string' && !!v.trim() && v.length <= field.maxLength
+          ? typeof v === 'string' && (field.allowEmpty || !!v.trim()) && v.length <= field.maxLength
           : typeof v === 'number' && Number.isSafeInteger(v) && v >= field.minimum && v <= field.maximum;
       });
     },

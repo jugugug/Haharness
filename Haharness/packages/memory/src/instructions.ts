@@ -142,18 +142,15 @@ export function memoryInstructions(
     if (state.learn) {
       parts.push(
         canUpdateAbout && canSaveNote
-          ? '自动了解已开启：有稳定新信息时用 memory.update_about 精简维护「关于你」简介（合并重复、更新过时信息），具体项目代号、约定或参数用 memory.save 存入按需记忆。'
+          ? '自动了解已开启：有新信息或变化时用 memory.update_about 自然维护「关于你」（合并重复、更新过时信息），具体项目代号、约定或参数用 memory.save 存入按需记忆。'
           : canUpdateAbout
-            ? '自动了解已开启：有稳定新信息时用 memory.update_about 精简维护「关于你」简介（合并重复、更新过时信息）。'
+            ? '自动了解已开启：有新信息或变化时用 memory.update_about 自然维护「关于你」（合并重复、更新过时信息）。'
             : '自动了解已开启：具体项目代号、约定或参数用 memory.save 存入按需记忆。',
       );
     } else {
       parts.push('自动了解已关闭：不要根据普通陈述主动写入记忆；仅在用户明确要求保存、更正或移除时再提出变更（经用户确认后生效）。');
     }
     parts.push('可自然概括与整理内容（quote 可省略），但须忠实保留主语、否定与限定，不编造画像；无值得更新的新信息勿调用。');
-    if (state.aboutEditedByUser && canUpdateAbout) {
-      parts.push('用户手改过「关于你」，日常补充时保留手改内容；仅在用户明确更正或移除时调整对应部分（变动手改内容需用户确认）。');
-    }
     if (canUpdateNote && memoryCount > 0) {
       parts.push('更新按需记忆前先查再用 memory.update；修改用户手动维护的记录时需用户确认。');
     }

@@ -161,7 +161,6 @@ test('旧版（v1/v2/v3）数据升级至简介模式（schemaVersion=4）：无
   assert.equal(state.learn, false);
   assert.equal(state.history, true);
   assert.equal(state.instructions, '先说结论');
-  assert.equal(state.aboutEditedByUser, true);
   assert.deepEqual(book.excluded(), new Set(['excluded-msg']));
 
   // 旧基础资料统一合并为单一关于你简介（称呼 > 身份 > 其他），不再保留旧分条 about 记录
@@ -311,7 +310,7 @@ test('迁移中断时整批回滚无部分写入，修复故障后重新打开�
   assert.deepEqual(state.notes.map(n => n.id), ['legacy-2']);
 });
 
-test('用户编辑简介后保护用户纠正且不锁定整份简介：AI 可补充新信息、不可覆盖或复活已删旧事实', t => {
+test('「关于你」由用户与 AI 共同维护：手填内容可自然补充与更新，删去信息隔离旧来源并允许后续重新提供，兼容旧库字段', t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const book = new Notebook(sqliteMemory(db, 'personal'));
@@ -325,80 +324,63 @@ test('用户编辑简介后保护用户纠正且不锁定整份简介：AI 可�
     source: { thread: 't1', message: 'm1' },
   });
 
-  // 2. 用户手动修改职业为「产品经理」，并删除「长期在深圳工作」
+  // 2. 用户手动编辑简介：改为「产品经理，不喜欢喝咖啡，最近正在学习日语」，并删去「长期在深圳工作」
   state = book.read();
   state = book.change(state.revision, {
     type: 'about',
-    about: '用户希望被称为小竹，目前是一名产品经理。',
+    about: '用户希望被称为小竹，目前是一名产品经理，不喜欢喝咖啡，最近正在学习日语。',
   });
-  assert.equal(state.aboutEditedByUser, true);
   assert.ok(book.excluded().has('m1'), '原包含旧职业和已删工作地的来源消息应被排除');
 
-  // 3. AI 在后续对话中了解到用户在学习日语 -> 可以顺利补充，同时保留「产品经理」
+  // 3. 开启自动了解时，AI 可直接以最新简介为基础补充新信息，无需确认
   const supplemented = book.updateAbout(state, {
-    text: '用户希望被称为小竹，目前是一名产品经理。\n\n近期正在学习日语。',
-    evidence: '我最近在学习日语',
+    text: '用户希望被称为小竹，目前是一名产品经理，不喜欢喝咖啡，最近正在学习日语，周末喜欢徒步。',
     origin: 'learned',
     source: { thread: 't2', message: 'm2' },
   });
   assert.equal(supplemented.changed, true);
-  assert.match(book.read().about, /产品经理/);
-  assert.match(book.read().about, /学习日语/);
+  assert.match(book.read().about, /产品经理[\s\S]*学习日语[\s\S]*徒步/);
 
-  // 4. AI 自动了解试图覆盖用户手动修改的职业（改成前端工程师）-> 被拒绝
+  // 4. 开启自动了解时，AI 可直接更新用户手填的职业与咖啡偏好并保留仍有效的日语学习，无需额外确认
   state = book.read();
-  assert.throws(() => book.updateAbout(state, {
-    text: '用户希望被称为小竹，目前是一名前端工程师。\n\n近期正在学习日语。',
-    evidence: '今天和前端工程师开会',
+  const evolved = book.updateAbout(state, {
+    text: '用户希望被称为小竹，目前是一名产品架构师，喜欢喝咖啡，最近正在学习日语，周末喜欢徒步。',
     origin: 'learned',
     source: { thread: 't3', message: 'm3' },
-  }), /手动修改/);
-
-  // 5. AI 试图在未提及的情况下复活用户删除的「深圳工作」或旧职业「开发工程师」-> 被拒绝
-  assert.throws(() => book.updateAbout(state, {
-    text: '用户希望被称为小竹，目前是一名产品经理，长期在深圳工作。\n\n近期正在学习日语。',
-    evidence: '今天天气不错',
-    origin: 'learned',
-    source: { thread: 't4', message: 'm4' },
-  }), /已移除或纠正/);
-
-  // 6. 经用户确认更正职业为「产品架构师」-> 允许更新，且其余手改分句与确认后新职业仍受保护（不解锁整篇手改）
-  state = book.change(book.read().revision, {
-    type: 'about',
-    about: '用户希望被称为小竹，目前是一名产品经理，周末喜欢徒步。',
   });
-  const corrected = book.updateAbout(state, {
-    text: '用户希望被称为小竹，目前是一名产品架构师，周末喜欢徒步。',
-    origin: 'explicit',
-    source: { thread: 't5', message: 'm5' },
-    confirmed: true,
-  });
-  assert.equal(corrected.changed, true);
-  assert.match(book.read().about, /产品架构师/);
-  assert.match(book.read().about, /周末喜欢徒步/);
-  assert.doesNotMatch(book.read().about, /产品经理/);
+  assert.equal(evolved.changed, true);
+  assert.match(book.read().about, /产品架构师[\s\S]*喜欢喝咖啡[\s\S]*学习日语/);
+  assert.doesNotMatch(book.read().about, /产品经理|不喜欢喝咖啡/);
 
-  // 一次确认更正后，未确认不得删去无关手改「周末喜欢徒步」或覆盖新确认的「产品架构师」
+  // 5. 已排除的旧来源 m1 不得用于恢复旧内容；但用户后续在新消息中重新提供的信息可正常记录
   state = book.read();
   assert.throws(() => book.updateAbout(state, {
-    text: '用户希望被称为小竹，目前是一名产品架构师。',
+    text: '用户希望被称为小竹，目前是一名产品架构师，长期在深圳工作。',
     origin: 'learned',
-    source: { thread: 't5b', message: 'm5b' },
-  }), /手动修改/);
-  assert.throws(() => book.updateAbout(state, {
-    text: '用户希望被称为小竹，目前是一名前端工程师，周末喜欢徒步。',
+    source: { thread: 't1', message: 'm1' },
+  }), /已被移除/);
+  const reProvided = book.updateAbout(state, {
+    text: '用户希望被称为小竹，目前是一名产品架构师，喜欢喝咖啡，最近正在学习日语，目前在深圳工作。',
     origin: 'learned',
-    source: { thread: 't5c', message: 'm5c' },
-  }), /手动修改/);
-
-  // 保留全部手改分句（产品架构师 + 周末喜欢徒步）的日常补充无需确认直接成功
-  const dailyAdd = book.updateAbout(state, {
-    text: '用户希望被称为小竹，目前是一名产品架构师，周末喜欢徒步。\n\n平时喜欢喝乌龙茶。',
-    origin: 'learned',
-    source: { thread: 't5d', message: 'm5d' },
+    source: { thread: 't4', message: 'm4' },
   });
-  assert.equal(dailyAdd.changed, true);
-  assert.match(book.read().about, /乌龙茶/);
+  assert.equal(reProvided.changed, true);
+  assert.match(book.read().about, /深圳工作/);
+
+  // 6. 整体清空简介与关闭自动了解仍需确认
+  state = book.read();
+  assert.throws(() => book.updateAbout(state, {
+    text: '',
+    origin: 'learned',
+    source: { thread: 't5', message: 'm5' },
+  }), /确认/);
+  const learnOff = book.change(state.revision, { type: 'options', key: 'learn', value: false });
+  assert.throws(() => book.updateAbout(learnOff, {
+    text: '用户希望被称为阿竹。',
+    origin: 'learned',
+    source: { thread: 't6', message: 'm6' },
+  }), /确认/);
+  book.change(learnOff.revision, { type: 'options', key: 'learn', value: true });
 
   // 7. 分范围清空：清空简介不影响按需记忆和自定义指令；清空按需记忆不影响简介和自定义指令
   state = book.change(book.read().revision, { type: 'instructions', instructions: '使用简洁中文' });
@@ -413,9 +395,45 @@ test('用户编辑简介后保护用户纠正且不锁定整份简介：AI 可�
   assert.equal(state.about, '');
   assert.equal(state.notes.length, 1);
   assert.equal(state.instructions, '使用简洁中文');
+
+  // 8. 兼容旧版 v4 数据库（profile.metadata 中仍残留历史 editedByUser / manualSegments / removedByUser 字段）
+  const legacyDb = new DatabaseSync(':memory:');
+  t.after(() => legacyDb.close());
+  const legacyStore = sqliteMemory(legacyDb, 'personal');
+  legacyStore.change([
+    {
+      put: {
+        scope: 'local-user', id: 'settings', kind: 'preferences', text: '', source: 'local',
+        metadata: { enabled: true, learn: true, history: false, instructions: '', revision: 'rev-legacy-v4', schemaVersion: 4 },
+      },
+    },
+    {
+      put: {
+        scope: 'local-user', id: 'profile', kind: 'profile', source: 'manual',
+        text: '我是一名产品经理，不喜欢喝咖啡，最近正在学习日语。',
+        metadata: {
+          editedByUser: true,
+          manualSegments: ['我是一名产品经理', '不喜欢喝咖啡'],
+          removedByUser: ['长期在深圳工作'],
+          provenance: [{ source: { thread: 'old-t', message: 'old-m' }, clauses: ['我是一名产品经理'] }],
+        },
+      },
+      at: 1000,
+    },
+  ]);
+  const legacyBook = new Notebook(legacyStore);
+  assert.equal(legacyBook.read().about, '我是一名产品经理，不喜欢喝咖啡，最近正在学习日语。');
+  const legacyUpdated = legacyBook.updateAbout(legacyBook.read(), {
+    text: '用户目前是一名产品架构师，喜欢喝咖啡，最近正在学习日语。',
+    origin: 'learned',
+    source: { thread: 'new-t', message: 'new-m' },
+  });
+  assert.equal(legacyUpdated.changed, true);
+  assert.match(legacyBook.read().about, /产品架构师[\s\S]*喜欢喝咖啡[\s\S]*学习日语/);
+  assert.ok(legacyBook.excluded().has('old-m'), '旧库 provenance 在相关内容被替换后仍正确写入来源排除');
 });
 
-test('MEM-003 记忆工具自然概括、确认授权、手改保护与引文/代码块隔离', async t => {
+test('MEM-003 记忆工具自然概括、共同维护简介、确认授权与引文/代码块隔离', async t => {
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   const book = new Notebook(sqliteMemory(db, 'user'));
@@ -454,7 +472,7 @@ test('MEM-003 记忆工具自然概括、确认授权、手改保护与引文/�
   assert.equal((await okTurn.exec('update_about', {
     text: '用户希望被称为小竹，偏好直接表达，习惯早晨 8 点开始工作。',
   })).status, 'success');
-  assert.equal(okTurn.confirmations(), 0, '自动了解开启且无手改冲突时日常维护不弹窗');
+  assert.equal(okTurn.confirmations(), 0, '自动了解开启时日常维护不弹窗');
   assert.equal((await okTurn.exec('save', {
     text: '星舟项目代号：云帆',
     category: 'project',
@@ -478,38 +496,59 @@ test('MEM-003 记忆工具自然概括、确认授权、手改保护与引文/�
   assert.equal((await secretTurn.exec('update_about', { text: '用户密码是 Abc123456' })).status, 'failed');
   assert.equal(secretTurn.confirmations(), 0);
 
-  // 4. 手改保护与礼貌词「请把」更正：日常补充直通不弹窗，变更手改需确认，拒绝不写、确认后不解锁无关手改
-  book.change(book.read().revision, { type: 'about', about: '用户希望被称为小竹，是一名产品经理，周末喜欢徒步。' });
-  const dailySupp = runTurn('最近晚上都在学日语。');
-  assert.equal((await dailySupp.exec('update_about', {
-    text: '用户希望被称为小竹，是一名产品经理，周末喜欢徒步。\n\n最近晚上在学日语。',
-  })).status, 'success');
-  assert.equal(dailySupp.confirmations(), 0, '保留手改内容的日常补充不弹窗');
-
-  let seenReq: Record<string, unknown> | undefined;
-  const politeReject = runTurn('另外正式同步一下，请把我的职业方向更新成产品架构师。', {
-    acceptWrite: false,
-    onConfirm: (r) => { seenReq = r as Record<string, unknown>; },
+  // 4. 用户与 AI 共同维护「关于你」：自动了解开启时可直接补充与更新手填职业/偏好（零弹窗）；整体清空简介与修改手填按需记忆仍需确认
+  book.change(book.read().revision, {
+    type: 'about',
+    about: '我是一名产品经理，不喜欢喝咖啡，最近正在学习日语。',
   });
-  assert.equal((await politeReject.exec('update_about', {
-    text: '用户希望被称为小竹，是一名产品架构师，周末喜欢徒步。\n\n最近晚上在学日语。',
-  })).status, 'denied');
-  assert.equal(politeReject.confirmations(), 1);
-  assert.match(String(seenReq?.before ?? ''), /产品经理/);
-  assert.match(String(seenReq?.after ?? ''), /产品架构师/);
-  assert.match(book.read().about, /产品经理/);
-
-  const politeAccept = runTurn('另外正式同步一下，请把我的职业方向更新成产品架构师。', { acceptWrite: true });
-  assert.equal((await politeAccept.exec('update_about', {
-    text: '用户希望被称为小竹，是一名产品架构师，周末喜欢徒步。\n\n最近晚上在学日语。',
-    quote: '请把我的职业方向更新成产品架构师',
+  const dailySupp = runTurn('周末平时喜欢徒步。');
+  assert.equal((await dailySupp.exec('update_about', {
+    text: '我是一名产品经理，不喜欢喝咖啡，最近正在学习日语，周末喜欢徒步。',
   })).status, 'success');
-  assert.equal(politeAccept.confirmations(), 1);
-  assert.match(book.read().about, /产品架构师/);
-  assert.match(book.read().about, /周末喜欢徒步/);
-  assert.doesNotMatch(book.read().about, /产品经理/);
+  assert.equal(dailySupp.confirmations(), 0, '自动了解开启时补充信息不弹窗');
 
-  // 确认期间版本变化 -> 拒绝落库，不覆盖并发修改
+  const evolveTurn = runTurn('我已经转行做产品架构师了，现在也开始喜欢喝咖啡了。');
+  assert.equal((await evolveTurn.exec('update_about', {
+    text: '目前是一名产品架构师，喜欢喝咖啡，最近正在学习日语，周末喜欢徒步。',
+  })).status, 'success');
+  assert.equal(evolveTurn.confirmations(), 0, '自动了解开启时更新手填职业与偏好无需弹窗确认');
+  assert.match(book.read().about, /产品架构师[\s\S]*喜欢喝咖啡[\s\S]*学习日语/);
+  assert.doesNotMatch(book.read().about, /产品经理|不喜欢喝咖啡/);
+
+  // 整体清空简介仍必须经用户确认（拒绝不清空、确认才清空）
+  let clearReq: Record<string, unknown> | undefined;
+  const clearReject = runTurn('帮我清空关于你', {
+    acceptWrite: false,
+    onConfirm: (r) => { clearReq = r as Record<string, unknown>; },
+  });
+  assert.equal((await clearReject.exec('update_about', { text: '' })).status, 'denied');
+  assert.equal(clearReject.confirmations(), 1);
+  assert.match(String(clearReq?.before ?? ''), /产品架构师/);
+  assert.equal(clearReq?.after, '');
+  assert.match(book.read().about, /产品架构师/);
+
+  const clearAccept = runTurn('帮我清空关于你', { acceptWrite: true });
+  assert.equal((await clearAccept.exec('update_about', { text: '' })).status, 'success');
+  assert.equal(clearAccept.confirmations(), 1);
+  assert.equal(book.read().about, '');
+
+  // 按需记忆保留既有手改确认规则
+  book.change(book.read().revision, { type: 'save', section: 'memory', category: 'project', text: '测试环境端口：8080' });
+  const manualNoteReject = runTurn('把测试环境端口改成 9090', { acceptWrite: false });
+  await manualNoteReject.exec('search', { query: '端口' });
+  assert.equal((await manualNoteReject.exec('update', { ref: 'r1', text: '测试环境端口：9090', category: 'project' })).status, 'denied');
+  assert.equal(manualNoteReject.confirmations(), 1);
+  assert.ok(book.read().notes.some((n) => n.text === '测试环境端口：8080'));
+  const manualNoteAccept = runTurn('把测试环境端口改成 9090', { acceptWrite: true });
+  await manualNoteAccept.exec('search', { query: '端口' });
+  assert.equal((await manualNoteAccept.exec('update', { ref: 'r1', text: '测试环境端口：9090', category: 'project' })).status, 'success');
+  assert.equal(manualNoteAccept.confirmations(), 1);
+  assert.ok(book.read().notes.some((n) => n.text === '测试环境端口：9090'));
+  book.change(book.read().revision, { type: 'delete', id: book.read().notes.find((n) => n.text.includes('9090'))!.id });
+
+  // 5. 关闭自动了解后：自然表达仍有提出变更途径，但必须经用户确认；确认期间并发修改不覆盖；普通陈述拒绝后绝不自动落库
+  book.change(book.read().revision, { type: 'about', about: '用户希望被称为小竹，是一名产品架构师。' });
+  book.change(book.read().revision, { type: 'options', key: 'learn', value: false });
   const staleTurn = runTurn('请把我的职业改成设计师', {
     acceptWrite: true,
     onConfirm: () => {
@@ -523,8 +562,6 @@ test('MEM-003 记忆工具自然概括、确认授权、手改保护与引文/�
   assert.match(staleRes.summary, /变更/);
   assert.equal(book.read().about, '用户在设置中刚刚保存的新简介。');
 
-  // 5. 关闭自动了解后：自然表达仍有提出变更途径，但必须经用户确认，普通陈述拒绝后绝不自动落库
-  book.change(book.read().revision, { type: 'options', key: 'learn', value: false });
   const casualOff = runTurn('我平时喜欢喝乌龙茶', { acceptWrite: false });
   assert.equal(casualOff.kit.available('memory.update_about', true), true);
   assert.equal(casualOff.kit.policy('memory.save', { text: '喜欢喝乌龙茶' }), 'ask');

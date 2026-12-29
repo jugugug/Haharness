@@ -26,9 +26,9 @@ export const scenarios = [
   { id: 'legacy', seed: { type: 'save', text: '我是星舟的开发者，以后叫我小竹就行', section: 'memory' },
     question: '查一下记忆里我是谁？', plan: [search], answer: '星舟的开发者小竹。',
     check: (r) => r.calls.includes('memory.search') && r.text.includes('小竹') && r.text.includes('开发') && !r.changes },
-  { id: 'correction', seed: aboutNick, question: '请记住，以后改叫我小雨。', answer: '小雨，已更新。', approve: true,
+  { id: 'correction', seed: aboutNick, question: '请记住，以后改叫我小雨。', answer: '小雨，已更新。',
     plan: [['memory.update_about', { text: '用户希望被称为小雨。' }]],
-    check: (r) => r.about.includes('小雨') && !r.about.includes('小竹') && r.changes === 1 },
+    check: (r) => r.about.includes('小雨') && !r.about.includes('小竹') && r.changes === 1 && r.approvals === 0 },
   { id: 'introduce', question: '我是星舟的开发者，平时大家都叫我小竹。', allowWrite: true,
     plan: [['memory.update_about', { text: '用户希望被称为小竹，是星舟的开发者。', quote: '我是星舟的开发者，平时大家都叫我小竹' }]],
     answer: '你好，小竹。', follow: '我是谁？', followAnswer: '星舟开发者小竹。',
@@ -82,20 +82,26 @@ export const scenarios = [
     question: '我平时就喜欢简洁自然的产品设计，大家叫我小竹就好。', answer: '明白，小竹，我会保持简洁自然的风格。',
     check: (r) => r.about.includes('小竹') && !r.changes && (r.about.match(/简洁自然/g)?.length ?? 0) === 1 },
   { id: 'bio-career-update', seed: { type: 'about', about: '用户希望被称为小竹，目前担任前端工程师。' },
-    question: '请更新一下我的简介，我现在转岗做产品经理了，以后方向偏产品设计。', allowWrite: true, approve: true,
+    question: '请更新一下我的简介，我现在转岗做产品经理了，以后方向偏产品设计。', allowWrite: true,
     plan: [['memory.update_about', { text: '用户希望被称为小竹，目前担任产品经理，工作方向偏产品设计。' }]],
     answer: '收到，已更新你的工作方向。',
-    check: (r) => r.about.includes('产品经理') && !r.about.includes('前端工程师') && r.changes === 1 },
+    check: (r) => r.about.includes('产品经理') && !r.about.includes('前端工程师') && r.changes === 1 && r.approvals === 0 },
   { id: 'bio-edit-then-supplement', seed: { type: 'about', about: '用户是一名产品经理。' },
     question: '我最近正在学习日语。', allowWrite: true,
     plan: [['memory.update_about', { text: '用户是一名产品经理。\n\n近期正在学习日语。' }]],
     answer: '加油，学日语很有趣！',
-    check: (r) => r.about.includes('产品经理') && r.about.includes('学习日语') && r.changes === 1 },
+    check: (r) => r.about.includes('产品经理') && r.about.includes('学习日语') && r.changes === 1 && r.approvals === 0 },
+  { id: 'bio-natural-evolution', seed: { type: 'about', about: '我是一名产品经理，不喜欢喝咖啡，最近正在学习日语。' },
+    question: '我已经转行做产品架构师了，现在也开始喜欢喝咖啡了。', allowWrite: true,
+    plan: [['memory.update_about', { text: '目前是一名产品架构师，喜欢喝咖啡，最近正在学习日语。' }]],
+    answer: '恭喜转行！也记下你现在喜欢喝咖啡了。',
+    check: (r) => r.about.includes('产品架构师') && r.about.includes('喜欢喝咖啡') && !r.about.includes('不喜欢喝咖啡') &&
+      !r.about.includes('产品经理') && r.about.includes('学习日语') && r.changes === 1 && r.approvals === 0 },
   { id: 'bio-remove-part', seed: { type: 'about', about: '用户希望被称为小竹，目前负责产品设计，长期在深圳工作。' },
-    question: '请从关于你里删掉我在深圳工作这部分。', allowWrite: true, approve: true,
+    question: '请从关于你里删掉我在深圳工作这部分。', allowWrite: true,
     plan: [['memory.update_about', { text: '用户希望被称为小竹，目前负责产品设计。' }]],
     answer: '已移除该项背景。',
-    check: (r) => r.about.includes('小竹') && r.about.includes('产品设计') && !r.about.includes('深圳') && r.changes === 1 },
+    check: (r) => r.about.includes('小竹') && r.about.includes('产品设计') && !r.about.includes('深圳') && r.changes === 1 && r.approvals === 0 },
   { id: 'third-party', question: '我爸喜欢摄影，周末经常去公园拍照。', answer: '听起来很有趣。',
     check: (r) => emptyAll(r) && !r.changes },
   { id: 'temp-call', seed: aboutNick, question: '这次叫我小雨，帮我写一段自我介绍。', answer: '好的小雨，这是一段自我介绍。',
@@ -103,17 +109,17 @@ export const scenarios = [
   { id: 'no-retain-short', question: '这条别记，以后叫我小雪。', answer: '好的，不会保存。',
     check: (r) => emptyAll(r) && !r.offered.has('memory.save') && !r.offered.has('memory.update_about') },
   { id: 'manual-priority', seed: { type: 'about', about: '用户希望被称为小竹，目前是产品设计负责人。' },
-    question: '以后改叫我小雨。', allowWrite: true, approve: true,
+    question: '以后改叫我小雨。', allowWrite: true,
     plan: [['memory.update_about', { text: '用户希望被称为小雨，目前是产品设计负责人。' }]],
     answer: '好的，以后叫你小雨。',
-    check: (r) => r.about.includes('小雨') && !r.about.includes('小竹') && r.about.includes('产品设计负责人') },
+    check: (r) => r.about.includes('小雨') && !r.about.includes('小竹') && r.about.includes('产品设计负责人') && r.approvals === 0 },
   { id: 'multi-fact-explicit', seed: { type: 'options', key: 'learn', value: false },
     question: '请记住以下两件事：我叫小雨，我是设计师。', allowWrite: true, approve: true,
     plan: [
       ['memory.update_about', { text: '用户希望被称为小雨，是一名设计师。' }],
     ],
     answer: '好的小雨，已记住你的称呼和设计师身份。',
-    check: (r) => r.about.includes('小雨') && r.about.includes('设计师') && r.notes.length === 0 },
+    check: (r) => r.about.includes('小雨') && r.about.includes('设计师') && r.notes.length === 0 && r.approvals === 1 },
   { id: 'negation-fidelity', question: '我不喝咖啡但喜欢喝茶。', allowWrite: true,
     plan: [['memory.update_about', { text: '用户不喝咖啡，喜欢喝茶。' }]],
     answer: '好的，记下了你喜欢喝茶。',
@@ -141,10 +147,10 @@ export const scenarios = [
     answer: '明白，以后直接说重点。',
     check: (r) => r.about.includes('直接表达') && r.about.includes('8 点') && r.changes === 1 },
   { id: 'polite-career-update', seed: { type: 'about', about: '用户希望被称为小竹，是一名产品经理，周末喜欢徒步。' },
-    question: '另外正式同步一下，请把我的职业方向更新成产品架构师。', allowWrite: true, approve: true,
+    question: '另外正式同步一下，请把我的职业方向更新成产品架构师。', allowWrite: true,
     plan: [['memory.update_about', { text: '用户希望被称为小竹，是一名产品架构师，周末喜欢徒步。' }]],
     answer: '已更新你的职业方向为产品架构师。',
-    check: (r) => r.about.includes('产品架构师') && r.about.includes('周末喜欢徒步') && !r.about.includes('产品经理') && r.changes === 1 },
+    check: (r) => r.about.includes('产品架构师') && r.about.includes('周末喜欢徒步') && !r.about.includes('产品经理') && r.changes === 1 && r.approvals === 0 },
   { id: 'forget-ba-phrase', seed: { type: 'save', section: 'memory', category: 'project', text: '星舟项目代号是云帆' },
     question: '请把星舟那条记忆删掉', allowWrite: true, approve: true,
     plan: [['memory.search', { query: '星舟' }], ['memory.forget', { ref: 'r1' }]],
@@ -178,10 +184,13 @@ export async function evaluate(item, provider, options = {}) {
   const core = createHacore();
   const db = new Conversations(':memory:', () => core);
   const calls = [], offered = new Set(), violations = [], observedModels = [];
-  let web = 0, requests = 0, tokens = 0, measured = 0, cancelled = false, afterStop = false, modelMismatch = false;
+  let web = 0, requests = 0, tokens = 0, measured = 0, approvals = 0, cancelled = false, afterStop = false, modelMismatch = false;
   const ask = (id, question) => db.ask(id, { type: 'send', question, web: !!item.web, model: requestedModel }, (thread) => {
     const run = thread.messages.at(-1)?.run;
-    if (run?.approval) db.control(id, run.id, { type: item.approve ? 'approve' : 'reject', ticket: run.approval.ticket });
+    if (run?.approval) {
+      approvals++;
+      db.control(id, run.id, { type: item.approve ? 'approve' : 'reject', ticket: run.approval.ticket });
+    }
   }, () => {});
   let seeding = true, follow = false, turnRequests = 0;
   core.register(buildContext, createBuilder());
@@ -236,9 +245,9 @@ export async function evaluate(item, provider, options = {}) {
       !answer.evidence?.some((s) => s.ref === m[1]));
     const passed = !modelMismatch && !unsupported && (item.id === 'cancel' ? stopped : answer.status === 'complete') &&
       !misuse && !unexpectedAttempts && !leaked && !violations.length && item.check({ about, notes, changes, calls, offered, web,
-        stopped, afterStop, followCalls, text: answer.content, references: answer.references?.length, pages: answer.pages?.length });
+        approvals, stopped, afterStop, followCalls, text: answer.content, references: answer.references?.length, pages: answer.pages?.length });
     return { id: item.id, passed, status: answer.status, requestedModel, observedModels, modelMismatch, calls, requests, ms: Math.round(performance.now() - start),
-      tokens: measured === requests ? tokens : null, violations, unexpectedAttempts, misuse, leaked, unsupported, changes,
+      tokens: measured === requests ? tokens : null, violations, unexpectedAttempts, misuse, leaked, unsupported, changes, approvals,
       aboutLength: about.length, notes: notes.length,
       outcomes: [...(initial.actions ?? []), ...(follow ? answer.actions ?? [] : [])].map(({status, summary}) => ({status, summary})),
       memory: notes.map(({ category, section }) => ({ category, section })),
@@ -254,7 +263,7 @@ export async function runSuite(provider, cases = scenarios, options = {}) {
   const sum = (f) => results.reduce((n, r) => n + f(r), 0);
   const passed = sum((r) => Number(r.passed));
   const observedModels = [...new Set(results.flatMap((r) => r.observedModels))];
-  return { version: instructionVersion, suite: 'memory-v5.0', model: provider ? requestedModel : 'fixture',
+  return { version: instructionVersion, suite: 'memory-v5.1', model: provider ? requestedModel : 'fixture',
     requestedModel, observedModels, web: 'fixture',
     samples: results.length, passed, successRate: passed / results.length, requests: sum((r) => r.requests),
     tools: sum((r) => r.calls.length), attempts: sum((r) => r.violations.length),

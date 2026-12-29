@@ -321,9 +321,7 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
     const needsConfirm = check.changed && (
       !state.learn ||
       hasUntrustedInput() ||
-      check.clearing ||
-      check.missingManual.length > 0 ||
-      check.revivedRemoved.length > 0
+      check.clearing
     );
     return { state, nextBio, source, evidence, check, needsConfirm };
   }
@@ -377,11 +375,9 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
       throw new ToolError(
         !state.learn
           ? '自动了解已关闭，需经用户确认后才能更新简介'
-          : check.missingManual.length > 0
-            ? `用户已手动修改过「关于你」（如“${check.missingManual[0]}”），变更手改内容需经用户确认`
-            : check.revivedRemoved.length > 0
-              ? '简介不能恢复用户已移除或纠正的旧内容'
-              : '当前简介变更需经用户确认',
+          : check.clearing
+            ? '清空「关于你」简介需经用户确认'
+            : '当前消息包含引文或代码块材料，更新简介需经用户确认',
       );
     }
 
@@ -482,7 +478,8 @@ export function memoryTools(book: Notebook, task: MemoryTask) {
         text: {
           type: 'string',
           maxLength: 4000,
-          description: '更新后的完整「关于你」简介（几个自然段，精简连贯；保留已有受信任背景与用户手改内容）',
+          allowEmpty: true,
+          description: '更新后的完整「关于你」简介（几个自然段，精简连贯；以当前简介为基础自然补充、合并与更新过时信息，传空字符串表示请求清空）',
         },
         quote: quoteField,
       },

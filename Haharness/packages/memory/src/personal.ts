@@ -49,8 +49,6 @@ export interface NotebookState extends Preferences {
   about: string;
   /** 「关于你」最后更新时间（无内容时为 0） */
   aboutUpdated: number;
-  /** 用户是否手动编辑过当前简介（仅用于保护用户修改，不锁定 AI 继续维护其他信息） */
-  aboutEditedByUser?: boolean;
   /** 按需记忆条目（旧版 section='about' 已迁移至 about 简介） */
   notes: Note[];
 }

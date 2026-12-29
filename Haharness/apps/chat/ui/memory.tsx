@@ -379,7 +379,7 @@ export function Settings({ initial, close, dark, toggleTheme }: {
       </>}
       {tab === '记忆' && <>
         {option('enabled', '使用个人记忆', '开启后，「关于你」简介随对话默认提供，「记忆」由助手按需查阅。关闭后停止提供与读写，不影响自定义指令。相关内容将发送给 DeepSeek。')}
-        {option('learn', '自动了解你', '助手会在对话中持续维护「关于你」简介并按需记录具体信息，尊重你手动修改的内容。关闭后仅在你明确要求时保存或更新。')}
+        {option('learn', '自动了解你', '助手会在对话中与你共同维护「关于你」简介并按需记录具体信息，随新情况自然更新。关闭后仅在经你确认时保存或更新。')}
         {option('history', '参考历史对话', '允许助手按需检索其他会话，将选中片段发送给 DeepSeek。')}
         <div className="memory-title">
           <div>

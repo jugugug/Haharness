@@ -82,7 +82,19 @@ export async function checkMemory3Desktop(page, app, restart) {
             function: {
               name: 'memory_update_about',
               arguments: JSON.stringify({
-                text: '用户希望被称为小竹，目前担任产品经理，正在开发星舟应用。\n\n用户重视简洁自然的产品体验，喜欢直接、有独立判断的交流方式，近期正在学习日语。',
+                text: '用户希望被称为小竹，目前担任产品经理，不喜欢喝咖啡，正在开发星舟应用。\n\n用户重视简洁自然的产品体验，喜欢直接、有独立判断的交流方式，近期正在学习日语。',
+              }),
+            },
+          }];
+          return new Response('data: ' + JSON.stringify({ model: 'offline', choices: [{ delta: { tool_calls }, finish_reason: 'tool_calls' }] }) + '\n\ndata: [DONE]\n\n');
+        }
+        if (userText.includes('我已经转行做产品架构师了，现在也开始喜欢喝咖啡了') && last.role === 'user') {
+          const tool_calls = [{
+            index: 0, id: 'm3-evolve', type: 'function',
+            function: {
+              name: 'memory_update_about',
+              arguments: JSON.stringify({
+                text: '用户希望被称为小竹，目前担任产品架构师，喜欢喝咖啡，正在开发星舟应用。\n\n用户重视简洁自然的产品体验，喜欢直接、有独立判断的交流方式，近期正在学习日语。',
               }),
             },
           }];
@@ -192,11 +204,11 @@ export async function checkMemory3Desktop(page, app, restart) {
   await dialog().locator('.instruction-actions .save:disabled').waitFor();
   await page.screenshot({ path: 'build/mem2-about-filled-light.png', scale: 'css' });
 
-  // 3. 点击「编辑」进入全文编辑状态，截图 3（编辑状态），修改职业为「产品经理」并保存
+  // 3. 点击「编辑」进入全文编辑状态，截图 3（编辑状态），修改职业为「产品经理」并填写「不喜欢喝咖啡」后保存
   await dialog().getByRole('button', { name: '编辑', exact: true }).click();
   const aboutEditor = dialog().getByLabel('关于你', { exact: true });
   await aboutEditor.waitFor();
-  await aboutEditor.fill('用户希望被称为小竹，目前担任产品经理，正在开发星舟应用。\n\n用户重视简洁自然的产品体验，喜欢直接、有独立判断的交流方式。');
+  await aboutEditor.fill('用户希望被称为小竹，目前担任产品经理，不喜欢喝咖啡，正在开发星舟应用。\n\n用户重视简洁自然的产品体验，喜欢直接、有独立判断的交流方式。');
   await page.screenshot({ path: 'build/mem2-about-edit-light.png', scale: 'css' });
   await dialog().locator('.about-editor').getByRole('button', { name: '保存', exact: true }).click();
   await dialog().locator('.about-bio', { hasText: /产品经理/ }).waitFor();
@@ -208,7 +220,7 @@ export async function checkMemory3Desktop(page, app, restart) {
   assert.equal(await dialog().getByText(/产品经理/).count(), 0);
   await closeSettings().click();
 
-  // 4. 用户编辑简介后继续聊天：AI 补充「学习日语」并保留用户修改的「产品经理」
+  // 4. 开启自动了解时，用户与 AI 共同维护简介：先补充「学习日语」，再直接更新手填的职业与咖啡偏好（均无需弹窗确认）
   await page.keyboard.press('Control+n');
   await page.locator('.intro').waitFor();
   await input().fill('我最近正在学习日语。');
@@ -216,6 +228,18 @@ export async function checkMemory3Desktop(page, app, restart) {
   await page.locator('.markdown strong').waitFor();
   await app.evaluate(() => globalThis.finish());
   await page.getByTitle('复制回复').waitFor();
+
+  await page.keyboard.press('Control+n');
+  await page.locator('.intro').waitFor();
+  await input().fill('我已经转行做产品架构师了，现在也开始喜欢喝咖啡了。');
+  await input().press('Enter');
+  await page.locator('.markdown strong').waitFor();
+  assert.equal(await page.locator('.approval').count(), 0, '开启自动了解时更新手填职业与偏好无需弹窗确认');
+  await app.evaluate(() => globalThis.finish());
+  await page.getByTitle('复制回复').waitFor();
+  const evolvedBio = await page.evaluate(async () => (await window.chat.notebook()).about);
+  assert.match(evolvedBio, /产品架构师[\s\S]*喜欢喝咖啡[\s\S]*学习日语/);
+  assert.doesNotMatch(evolvedBio, /产品经理|不喜欢喝咖啡/);
 
   // 5. 新开无关会话检查实际模型请求：只提供单份自然「关于用户」简介，无 JSON 元数据，无按需项目代号
   await app.evaluate(() => { globalThis.mem3Requests = []; });
@@ -230,8 +254,8 @@ export async function checkMemory3Desktop(page, app, restart) {
   const sys1 = req1.messages[0].content;
   const user1 = req1.messages[1].content;
   assert.match(sys1, /默认先给结论，回答直接、保持简洁中文/);
-  assert.doesNotMatch(sys1, /星舟应用|产品经理/);
-  assert.match(user1, /关于用户\n\n用户希望被称为小竹，目前担任产品经理，正在开发星舟应用。\n\n用户重视简洁自然的产品体验，喜欢直接、有独立判断的交流方式，近期正在学习日语。/);
+  assert.doesNotMatch(sys1, /星舟应用|产品架构师/);
+  assert.match(user1, /关于用户\n\n用户希望被称为小竹，目前担任产品架构师，喜欢喝咖啡，正在开发星舟应用。\n\n用户重视简洁自然的产品体验，喜欢直接、有独立判断的交流方式，近期正在学习日语。/);
   assert.doesNotMatch(user1, /"来源"|"类型"|"维护方式"|云帆/);
 
   // 6. 深色模式常规 + 600x480 窄窗无横向溢出检查 + 截图 4（深色模式）

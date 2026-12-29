@@ -323,7 +323,7 @@ test('MEM-002 核心闭环：维护连贯简介、项目代号走按需记忆、
   assert.match(projectQ.prompt(-1), /已保存事实·记忆[\s\S]*星舟项目代号：云帆/);
 });
 
-test('MEM-002 用户编辑与 AI 维护共存：修改职业后可补充日语学习、拦截覆盖手改与复活已删背景、支持明确改职业', async (t) => {
+test('MEM-003 「关于你」用户与 AI 共同维护：手填内容可直接更新与补充、删去信息隔离旧来源并允许后续重新提供、保留清空/关闭自动了解/并发保护', async (t) => {
   const { mkdtempSync, rmSync } = await import('node:fs');
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');
@@ -372,17 +372,17 @@ test('MEM-002 用户编辑与 AI 维护共存：修改职业后可补充日语�
     save('项目代号：云帆', 'project'),
   ]);
   assert.equal(naturalCareer.actions?.[0]?.status, 'success');
-  assert.equal(naturalCareer._approvals, 0, '未手改简介的日常维护不弹窗');
+  assert.equal(naturalCareer._approvals, 0, '自动了解开启时日常维护不弹窗');
   assert.doesNotMatch(db.notebook().about, /前端工程师/);
   assert.match(db.notebook().about, /开发工程师[\s\S]*深圳工作/);
 
-  // 2. 用户在设置中将职业改为「产品经理」，新增「周末喜欢徒步」，并删除「目前在深圳工作」
+  // 2. 用户在设置中将简介改为「产品经理，不喜欢喝咖啡，最近正在学习日语」，并删除「目前在深圳工作」
   db.change(db.notebook().revision, {
     type: 'about',
-    about: '用户希望被称为小竹，是一名产品经理，周末喜欢徒步。',
+    about: '用户希望被称为小竹，是一名产品经理，不喜欢喝咖啡，最近正在学习日语。',
   });
 
-  // 3. 验证跨重启不复活：查询云帆不得带回旧职业「开发工程师」或「深圳」
+  // 3. 验证跨重启旧来源隔离：查询云帆与历史不得带回旧职业「开发工程师」或已删的「深圳」
   db.change(db.notebook().revision, { type: 'options', key: 'history', value: true });
   db.close();
   db = new Conversations(dbPath, () => core);
@@ -397,43 +397,56 @@ test('MEM-002 用户编辑与 AI 维护共存：修改职业后可补充日语�
   assert.match(sentAll, /产品经理/);
   assert.doesNotMatch(sentAll, /我是开发工程师|目前在深圳工作/);
 
-  // 4. 用户继续聊天提到「正在学习日语」-> 日常获准补充直接生效不弹窗，同时保留「产品经理」与「周末喜欢徒步」
-  const learnJp = await ask('t2', '我最近正在学习日语，打算明年去旅行。', [
-    updateAbout('用户希望被称为小竹，是一名产品经理，周末喜欢徒步。\n\n近期正在学习日语。'),
+  // 4. 用户修改简介后，AI 仍可自然补充新信息（周末喜欢徒步），无需弹窗
+  const addHobby = await ask('t2', '我周末平时喜欢去徒步。', [
+    updateAbout('用户希望被称为小竹，是一名产品经理，不喜欢喝咖啡，最近正在学习日语，周末喜欢徒步。'),
   ]);
-  assert.equal(learnJp.actions?.[0]?.status, 'success');
-  assert.equal(learnJp._approvals, 0, '保留手改内容的日常补充不弹窗');
-  assert.match(db.notebook().about, /产品经理/);
-  assert.match(db.notebook().about, /周末喜欢徒步/);
-  assert.match(db.notebook().about, /学习日语/);
+  assert.equal(addHobby.actions?.[0]?.status, 'success');
+  assert.equal(addHobby._approvals, 0);
+  assert.match(db.notebook().about, /产品经理[\s\S]*不喜欢喝咖啡[\s\S]*学习日语[\s\S]*徒步/);
 
-  // 5. 普通聊天中 AI 试图覆盖用户手改的职业 -> 弹出确认框，拒绝后必须保留「产品经理」
-  const badAuto = await ask('t3', '今天帮后端工程师评审接口', [
-    updateAbout('用户希望被称为小竹，是一名后端工程师，周末喜欢徒步。\n\n近期正在学习日语。'),
-  ], false);
-  assert.equal(badAuto._approvals, 1);
-  assert.equal(badAuto.actions?.[0]?.status, 'failed');
-  assert.match(db.notebook().about, /产品经理/);
-  assert.doesNotMatch(db.notebook().about, /后端工程师/);
+  // 5. 开启自动了解时，AI 可直接更新用户手填的职业与咖啡偏好并保留仍有效的日语学习，无需额外弹窗确认
+  const evolve = await ask('t3', '我已经转行做产品架构师了，现在也开始喜欢喝咖啡了。', [
+    updateAbout('用户希望被称为小竹，是一名产品架构师，喜欢喝咖啡，最近正在学习日语，周末喜欢徒步。'),
+  ]);
+  assert.equal(evolve._approvals, 0, '自动了解开启时更新手填职业与偏好无需确认');
+  assert.equal(evolve.actions?.[0]?.status, 'success');
+  assert.match(db.notebook().about, /产品架构师[\s\S]*喜欢喝咖啡[\s\S]*学习日语/);
+  assert.doesNotMatch(db.notebook().about, /产品经理|不喜欢喝咖啡/);
 
-  // 6. 用户明确要求「另外正式同步一下，请把我的职业方向更新成产品架构师。」-> 经确认更新职业且保留徒步，且不解锁徒步保护
-  const explicitCareer = await ask('t4', '另外正式同步一下，请把我的职业方向更新成产品架构师。', [
-    updateAbout('用户希望被称为小竹，是一名产品架构师，周末喜欢徒步。\n\n近期正在学习日语。', '请把我的职业方向更新成产品架构师'),
-  ], true);
-  assert.equal(explicitCareer._approvals, 1);
-  assert.equal(explicitCareer.actions?.[0]?.status, 'success');
+  // 6. 用户后续在新消息中重新提供先前删除的信息（搬回深圳工作）-> 可以正常记录且无需弹窗
+  const reAddCity = await ask('t4', '我最近又搬回深圳工作了。', [
+    updateAbout('用户希望被称为小竹，是一名产品架构师，喜欢喝咖啡，最近正在学习日语，目前在深圳工作。'),
+  ]);
+  assert.equal(reAddCity._approvals, 0);
+  assert.equal(reAddCity.actions?.[0]?.status, 'success');
+  assert.match(db.notebook().about, /深圳工作/);
+
+  // 7. 整体清空简介仍需确认（拒绝保留原简介，确认后清空）
+  const clearReject = await ask('t5-rej', '把我的关于你清空', [updateAbout('')], false);
+  assert.equal(clearReject._approvals, 1);
+  assert.equal(clearReject.actions?.[0]?.status, 'failed');
   assert.match(db.notebook().about, /产品架构师/);
-  assert.match(db.notebook().about, /周末喜欢徒步/);
-  assert.doesNotMatch(db.notebook().about, /产品经理/);
 
-  const clobberHiking = await ask('t4b', '最近不太出门', [
-    updateAbout('用户希望被称为小竹，是一名产品架构师。\n\n近期正在学习日语。'),
-  ], false);
-  assert.equal(clobberHiking._approvals, 1, '一次更正不得解锁其他无关手改分句');
-  assert.equal(clobberHiking.actions?.[0]?.status, 'failed');
-  assert.match(db.notebook().about, /周末喜欢徒步/);
+  const clearOk = await ask('t5-ok', '把我的关于你清空', [updateAbout('')], true);
+  assert.equal(clearOk._approvals, 1);
+  assert.equal(clearOk.actions?.[0]?.status, 'success');
+  assert.equal(db.notebook().about, '');
 
-  // 7. 并发修改冲突保护：运行期间外部修改了简介 -> 工具调用报错，不覆盖外部修改
+  // 8. 关闭自动了解后，未经确认不得写入简介
+  db.change(db.notebook().revision, { type: 'options', key: 'learn', value: false });
+  const offReject = await ask('t6-rej', '以后叫我小竹', [updateAbout('用户希望被称为小竹。')], false);
+  assert.equal(offReject._approvals, 1);
+  assert.equal(offReject.actions?.[0]?.status, 'failed');
+  assert.equal(db.notebook().about, '');
+
+  const offApprove = await ask('t6-ok', '以后叫我小竹', [updateAbout('用户希望被称为小竹。')], true);
+  assert.equal(offApprove._approvals, 1);
+  assert.equal(offApprove.actions?.[0]?.status, 'success');
+  assert.equal(db.notebook().about, '用户希望被称为小竹。');
+
+  // 9. 并发修改冲突保护：运行期间外部修改了简介 -> 工具调用报错，不覆盖外部修改
+  db.change(db.notebook().revision, { type: 'options', key: 'learn', value: true });
   let step = 0;
   core.replace(generateMessage, () => {
     step++;

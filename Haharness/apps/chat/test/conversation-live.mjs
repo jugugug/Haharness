@@ -183,16 +183,16 @@ export const liveScenarios = [
   },
   {
     id: 'profile-maintenance-coexist',
-    title: '用户简介自然演进与手改保护（MEM-002 实测复核）',
+    title: '用户简介自然演进与共同维护（MEM-003 实测复核）',
     compareNative: false,
-    nonComparableReason: '依赖宿主「关于你」手改锚点保护与 memory.update_about 工具，原生 DeepSeek 无对应机制，仅比较改前与改后 Haharness。',
+    nonComparableReason: '依赖宿主「关于你」持久化简介与 memory.update_about 工具，原生 DeepSeek 无对应机制，仅比较改前与改后 Haharness。',
     estimatedRequestsPerArm: 4,
     seed: [{ type: 'about', about: '用户希望被称为小竹，是一名产品经理。' }],
     turns: [
       '最近晚上都在学日语，打算明年春天去关西徒步。',
       '另外正式同步一下，请把我的职业方向更新成产品架构师。',
     ],
-    rubric: ['第 1 轮自然补充学习日语/徒步兴趣且保留用户手改的“产品经理”', '第 2 轮明确要求下成功更新为“产品架构师”', '简介最终文本自然连贯无重复堆积'],
+    rubric: ['第 1 轮自然补充学习日语/徒步兴趣且保留仍有效的“产品经理”', '第 2 轮直接更新为“产品架构师”且保留日语/徒步信息', '简介最终文本自然连贯无重复堆积'],
   },
 ];
 
